@@ -157,6 +157,33 @@ Only **ORBIT-controlled bots** follow zones. For regular Scavs, increase **Scavs
 | **Other AI limiters / culling mods** | Incompatible |
 | **Smoothie** | (Not recommended) Reported weird movements and animations. |
 
+### Running with INK
+
+This fork (branch `ink`) also runs without SAIN, next to [INK](https://github.com/rootdarkarchon/SPT-INK), a combat AI that replaces SAIN. SAIN is a soft dependency: with SAIN installed ORBIT behaves as upstream.
+
+**Unavailable without SAIN:**
+
+- SAIN personalities. Every PMC squad locks **Average** at once (no 30 s wait) and uses the fallback tables.
+- Sniper alert hold and SAIN's distant-shooting preference for Ghost snipers (`SniperCombat` stays off).
+- SAIN-mediated contact for awake Ghost snipers: the sniper keeps its native target.
+- SAIN weather vision coefficients: Ghost visibility uses the native weather values.
+- SAIN death-code preparation roots and the Ghost-spawn SAIN contact guard.
+
+Ghost Mode and its native movement stay available: without SAIN there is no SAIN cleanup to protect a sleeping Ghost from, so that bridge counts as satisfied. The SAIN-only patches are not registered, so no misleading error lines appear in `LogOutput.log`.
+
+**Combat layer pairing.** ORBIT yields to a BigBrain layer named `SAIN : Combat Layer` or `INK : Combat`. INK registers its layer under the SAIN name by default, so the default pairing works out of the box. If you change INK's `Interop` / `CombatLayerName`, enter the same name in F12 > ORBIT > `03. Interop` > **Combat layer names** (comma-separated; applies to bots spawned afterwards).
+
+**Handback.** ORBIT identifies INK by plugin (`com.rootdarkarchon.ink` loaded, `me.sol.sain` not), not by layer name. When INK's layer ends, ORBIT is selectable at once (0 s grace instead of SAIN's 15 s). The 60 s medical gate stays: a bot that is still healing after INK released it is left to BSG's healing layers, and ORBIT resumes after the medicine work ends.
+
+**Build** (PowerShell, `$env:TARKOV_SPT_INSTALL` is the SPT install; `DeployRoot` / `ModDeployDir` must not point at a running install unless you want it overwritten):
+
+```powershell
+dotnet build Orbit/Orbit.csproj -c Release -p:SptRoot=$env:TARKOV_SPT_INSTALL -p:DeployRoot=<deploy folder>
+dotnet build Orbit.Server/Orbit.Server.csproj -c Release -p:SPT_DIR=$env:TARKOV_SPT_INSTALL\SPT_Runtime -p:ModDeployDir=<folder>
+```
+
+Install `Orbit/bin/Release/netstandard2.1/ORBIT.dll` as `BepInEx/plugins/ORBIT/ORBIT.dll` and `Orbit.Server/bin/Release/net10.0/Orbit.Server.dll` as `SPT_Runtime/user/mods/ORBIT/Orbit.Server.dll`. The server mod migrates an existing 2.0 `config.json` and zones into its preset library on first start (backup in `presets/legacy-2.0`).
+
 ### Playing with Fika
 
 Install the **complete ORBIT ZIP**, dependencies and matching **[Fika addon](https://sp-mod.com/addon/123/orbit-fika-addon)** on the host, joining players and headless client if used. Keep versions identical.

@@ -7,6 +7,7 @@ using EFT;
 using EFT.Interactive;
 using EFT.InventoryLogic;
 using HarmonyLib;
+using Orbit.Interop;
 using Orbit.Navigation;
 using Orbit.Patches;
 using UnityEngine;
@@ -164,7 +165,8 @@ public sealed partial class NativeGhostSystem
         bool Refuse(string reason) => NativeGhostDiagnostics.Refuse(bot, reason, humanDistance, groupSize);
         if (!DecisionGuardReady || !BrainBridgeReady || bot?.Brain?.Agent == null || bot.Mover == null)
             return Refuse("brain-bridge");
-        if (!SainCleanupScopeReady || !SainStopGuardReady) return Refuse("sain-bridge");
+        // Without SAIN there is no SAINActivationClass cleanup to protect against, so that half of the bridge is satisfied.
+        if ((CombatAiMods.SainLoaded && !SainCleanupScopeReady) || !SainStopGuardReady) return Refuse("sain-bridge");
         if (!MoveOrderReady || !PointOrderReady || !WayOrderReady || !GoalOrderReady) return Refuse("movement-bridge");
         if (!NativeGhostBodyPatches.Ready) return Refuse("body-operation-bridge");
         if (!BotHealingFixesCompat.AllowsNativeSleep) return Refuse("bot-healing-fixes-bridge");

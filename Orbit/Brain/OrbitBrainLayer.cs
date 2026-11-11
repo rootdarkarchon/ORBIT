@@ -7,6 +7,7 @@ using DrakiaXYZ.BigBrain.Brains;
 using EFT;
 using Orbit.Core;
 using Orbit.Entities;
+using Orbit.Interop;
 using Orbit.Helpers;
 using UnityEngine;
 
@@ -26,7 +27,8 @@ internal class IdleAction(BotOwner botOwner) : CustomLogic(botOwner)
 
 /// <summary>
 /// BigBrain layer registered against every non-combat brain we care about. Priority 19 sits below SAIN Combat
-/// (20) so an enemy contact preempts it, and above PatrolAssault (0) so it owns idle/loot/quest behaviour.
+/// (20) and INK's combat layer (105) so an enemy contact preempts it, and above PatrolAssault (0) so it owns
+/// idle/loot/quest behaviour.
 ///
 /// Per-bot construction either attaches an Agent (and overrides BSG's mover + door-collision) or stays inert
 /// when the bot's role is excluded by the faction-mod takeover / vanilla-scavs / vanilla-goons toggles.
@@ -40,9 +42,12 @@ public class OrbitBrainLayer : CustomLayer
     private readonly bool _excluded;
     private readonly Collider _botCollider;
 
-    // Tracks SAIN combat layer state from OnLayerChanged. Replaces BotOwner.Memory.LastEnemyTimeSeen which
-    // SAIN keeps fresh long past actual combat (sticky enemy memory), trapping ORBIT off.
-    private const string SainCombatLayerName = "SAIN : Combat Layer";
+    // Tracks the combat layer (SAIN's, INK's or a user-listed name) from OnLayerChanged. Replaces
+    // BotOwner.Memory.LastEnemyTimeSeen which SAIN keeps fresh long past actual combat (sticky enemy memory),
+    // trapping ORBIT off. INK registers its layer under SAIN's name by default, so who owns the layer is decided
+    // by plugin presence (CombatAiMods), not by name.
+    private static readonly string[] BuiltInCombatLayerNames = { "SAIN : Combat Layer", "INK : Combat" };
+    private static HashSet<string> _combatLayerNames = new(BuiltInCombatLayerNames);
     private bool _sainCombatActive;
     private float _sainCombatEndedAt = float.NegativeInfinity;
     private float _nextHandoffWarningAt;
@@ -64,6 +69,24 @@ public class OrbitBrainLayer : CustomLayer
     private static bool _vanillaRogues;
     private static bool _vanillaBloodhounds;
     internal static bool LegacyUntarHunts { get; set; }
+
+    /// <summary>
+    /// Replaces the user-listed combat layer names (comma-separated, from the F12 Interop entry). The built-in names
+    /// always stay recognised.
+    /// </summary>
+    public static void SetExtraCombatLayerNames(string names)
+    {
+        var set = new HashSet<string>(BuiltInCombatLayerNames);
+        if (!string.IsNullOrWhiteSpace(names))
+        {
+            foreach (var part in names.Split(','))
+            {
+                var name = part.Trim();
+                if (name.Length > 0) set.Add(name);
+            }
+        }
+        _combatLayerNames = set;
+    }
 
     public static void AddExcludedRoleSubstring(string sub)
     {
@@ -221,7 +244,7 @@ public class OrbitBrainLayer : CustomLayer
         var wasActive = _agent.IsActive;
         _agent.IsActive = false;
         var layerName = layer.Name();
-        var sainCombatNow = layerName == SainCombatLayerName;
+        var sainCombatNow = _combatLayerNames.Contains(layerName);
         if (_sainCombatActive && !sainCombatNow)
             _sainCombatEndedAt = Time.time;
         _sainCombatActive = sainCombatNow;
@@ -290,7 +313,11 @@ public class OrbitBrainLayer : CustomLayer
             return true;
         }
         var timeSinceSainCombatEnded = _sainCombatActive ? 0f : Time.time - _sainCombatEndedAt;
-        var inCombatWindow = _sainCombatActive || timeSinceSainCombatEnded < 15f;
+        // INK's layer is current only while INK holds control and it releases explicitly, so BigBrain's own selection
+        // already says "combat": ORBIT is selectable the moment INK lets go (0 s grace, no stale-flag window). Real SAIN
+        // keeps its sticky enemy memory, hence the 15 s window. The 60 s meds gate below stays for both: it is keyed on
+        // actual medical work, so a bot that is still healing after INK released it is left to the BSG healing layers.
+        var inCombatWindow = !CombatAiMods.InkReplacesSain && (_sainCombatActive || timeSinceSainCombatEnded < 15f);
         var medsWorking = BotOwner.Medecine.Using || BotOwner.Medecine.SurgicalKit.HaveWork || BotOwner.Medecine.FirstAid.Have2Do;
         var isHealing = medsWorking && (_sainCombatActive || timeSinceSainCombatEnded < 60f);
         var isInCombat = BotOwner.Memory.IsUnderFire || inCombatWindow;

@@ -33,7 +33,7 @@ namespace Orbit;
 [BepInPlugin(PluginGuid, PluginName, OrbitVersion)]
 [BepInDependency("xyz.drakia.bigbrain")]
 [BepInDependency("xyz.drakia.waypoints")]
-[BepInDependency("me.sol.sain")]
+[BepInDependency("me.sol.sain", BepInDependency.DependencyFlags.SoftDependency)]
 [SuppressMessage("ReSharper", "MemberCanBePrivate.Global")]
 public class Plugin : BaseUnityPlugin
 {
@@ -55,6 +55,7 @@ public class Plugin : BaseUnityPlugin
     public static ConfigEntry<bool> PerfLogging;
     public static ConfigEntry<bool> DoorCaptureEnabled;
     public static ConfigEntry<KeyboardShortcut> DoorCaptureKey;
+    public static ConfigEntry<string> CombatLayerNames;
 
     // Faction-mod plugin GUIDs — same Chainloader detection raid-review uses.
     private const string UntarPluginGuid = "com.untargh.tacticaltoaster";
@@ -146,10 +147,11 @@ public class Plugin : BaseUnityPlugin
         EnableSafe(new GhostSpawnActivationPatch());
         EnableSafe(new GhostSpawnContactPatch());
         EnableSafe(new GhostSpawnFirstSightPatch());
-        EnableSafe(new GhostSpawnSainContactPatch());
+        if (CombatAiMods.SainLoaded) EnableSafe(new GhostSpawnSainContactPatch());
         EnableSafe(new DormantBrainThrottlePatch());
         EnableSafe(new NativeGhostDecisionPatch());
-        EnableSafe(new NativeGhostSainCleanupPatch());
+        // SAIN-only: without SAIN there is no cleanup to guard (NativeGhostSystem.CanSleep treats the bridge as satisfied).
+        if (CombatAiMods.SainLoaded) EnableSafe(new NativeGhostSainCleanupPatch());
         EnableSafe(new NativeGhostSainStopPatch());
         EnableSafe(new NativeGhostMoveOrderPatch());
         EnableSafe(new NativeGhostPointOrderPatch());
@@ -162,7 +164,7 @@ public class Plugin : BaseUnityPlugin
         NativeGhostBodyPatches.Enable();
         BotHealingFixesCompat.Enable();
         SanitarPatrolMedicinePatch.Enable();
-        SniperSainDecisionPatch.Enable();
+        if (CombatAiMods.SainLoaded) SniperSainDecisionPatch.Enable();
         EnableSafe(new SniperContactRangePatch());
         LootPatrolResumePatch.Enable();
         EnableSafe(new DormantDamageProbePatch());
@@ -359,6 +361,13 @@ public class Plugin : BaseUnityPlugin
         Config.Bind(authoring, "Last door capture", string.Empty, new ConfigDescription("Result of the last capture.",
             null, new ConfigurationManagerAttributes { Order = 0, HideDefaultButton = true,
                 CustomDrawer = _ => GUILayout.Label(DoorCaptureTool.Status, new GUIStyle(GUI.skin.label) { wordWrap = true }) }));
+
+        const string interop = "03. Interop";
+        CombatLayerNames = Config.Bind(interop, "Combat layer names", string.Empty, new ConfigDescription(
+            "Extra BigBrain combat layer names (comma-separated) ORBIT yields to, next to the built-in 'SAIN : Combat Layer' and 'INK : Combat'. Set it to INK's Interop/CombatLayerName when you changed that setting. Applies to bots spawned afterwards.",
+            null, new ConfigurationManagerAttributes { Order = 0 }));
+        OrbitBrainLayer.SetExtraCombatLayerNames(CombatLayerNames.Value);
+        CombatLayerNames.SettingChanged += (_, _) => OrbitBrainLayer.SetExtraCombatLayerNames(CombatLayerNames.Value);
     }
 
     private static void DrawDebugExportButton(ConfigEntryBase entry)

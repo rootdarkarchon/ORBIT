@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using EFT;
 using Orbit.Entities;
 using Orbit.Sain;
+using Orbit.Interop;
 using Orbit.Systems;
 using Orbit.Tasks.Actions;
 using Orbit.Helpers;
@@ -182,12 +183,18 @@ public class SquadRegistry(SquadData squadData, StrategyManager strategyManager,
         squad.Archetype = PersonalityArchetype.Average;
         squad.Personality = null;
         squad.SainResolutionPending = false;
-        if (isPmc && (ServerConfig.Personalities.Enabled))
+        if (isPmc && ServerConfig.Personalities.Enabled && CombatAiMods.SainLoaded)
         {
             squad.SainResolutionPending = true;
             squad.SainResolveDeadline = UnityEngine.Time.time + SainResolveTimeoutSeconds;
             Log.Info($"{squad} PMC personality resolution deferred — strategy retries every tick, {SainResolveTimeoutSeconds:F0}s from first member activation before locking to Average");
             return squad; // skip MainObjectiveBuilder until resolved (see TryResolvePersonality)
+        }
+        else if (isPmc && ServerConfig.Personalities.Enabled)
+        {
+            // No SAIN: nothing will ever attach a personality, so lock Average now instead of idling for the resolve deadline.
+            squad.Personality = PersonalityProfile.Roll(squad.Archetype);
+            Log.Info($"{squad} PMC personality locked: SAIN absent → {squad.Archetype} | extract={squad.Personality.ExtractLootThreshold:N0}₽ coverage={squad.Personality.LootCoverage:P0} mains={squad.Personality.MainCount} sprint={squad.Personality.SprintPropensity:F1}");
         }
 
         // Roll the squad's main objectives at creation. Builder is player-blind and self-contained — skips

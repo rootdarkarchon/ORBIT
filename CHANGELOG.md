@@ -1,3 +1,17 @@
+# ORBIT 3.1.0 for INK (branch `ink`)
+
+Changes on top of ORBIT 3.1.0 so it runs next to INK without SAIN. Behaviour with SAIN installed is unchanged. See "Running with INK" in the README.
+
+## Running with INK
+
+- SAIN (`me.sol.sain`) is a soft dependency, so BepInEx no longer skips ORBIT when SAIN is absent.
+- Ghost Mode stays available without SAIN: the SAIN cleanup bridge counts as satisfied instead of refusing every sleep with `sain-bridge`.
+- Without SAIN, PMC squads lock the Average personality at once instead of waiting 30 s.
+- ORBIT recognises combat layers by name set: `SAIN : Combat Layer` and `INK : Combat`, plus the new F12 entry `03. Interop` > `Combat layer names` for a custom INK `Interop/CombatLayerName`.
+- When INK is loaded and SAIN is not, ORBIT is selectable as soon as INK's combat layer ends (0 s grace instead of 15 s). The 60 s medical gate is unchanged. With SAIN loaded the 15 s grace stays.
+- The SAIN-only patches (cleanup guard, Ghost-spawn contact guard, sniper decision and alert patches) are not registered without SAIN, so `LogOutput.log` has no failed-patch lines for them.
+- Unavailable without SAIN: SAIN personalities, sniper alert hold, SAIN-mediated awake Ghost sniper contact, SAIN weather vision coefficients, SAIN death-code preparation roots.
+
 # ORBIT 3.1.0
 
 For SPT 4.1.x. Changes since ORBIT 3.0.0. Fika addon 1.2.0 remains compatible and unchanged.
