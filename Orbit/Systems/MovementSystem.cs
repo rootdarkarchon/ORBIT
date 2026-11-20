@@ -1052,7 +1052,9 @@ public partial class MovementSystem
             // Without this gate, every bot in a hallway would pop every door they brush past just because
             // the door is within voxel range. See IsBotApproachingDoor for the rationale (the old
             // segment-intersection test missed ~80 % of doors in practice).
-            if (!IsBotApproachingDoor(agent, doorLink)) continue;
+            // A soft-stuck bot pressed against a shut leaf on its path opens it without needing speed: the forward
+            // test can't see a door the bot is wedged on (raid 15: 221 s against a double-door leaf).
+            if (!IsBotApproachingDoor(agent, doorLink) && !IsStuckAgainstDoor(agent, doorLink)) continue;
 
             // Locked doors: only PMCs may attempt to unlock. Scavs/bosses/ raiders don't carry door keys in
             // their loadouts, and even if ExecuteInteraction silently fails without a key, letting every bot poll the
@@ -1404,14 +1406,8 @@ public partial class MovementSystem
 
         // Bot's forward direction — prefer the path's next-corner direction, fall back to live
         // velocity for bots whose nav is driven by BSG directly.
-        var movement = agent.Movement;
-        Vector3 forward;
-        if (movement.HasPath && movement.Path != null
-            && movement.CurrentCorner < movement.Path.Length)
-        {
-            forward = movement.Path[movement.CurrentCorner] - agentPos;
-        }
-        else
+        var forward = PathHeading(agent, agentPos);
+        if (forward.sqrMagnitude < 0.04f)
         {
             forward = agent.Player?.Velocity ?? Vector3.zero;
         }
@@ -1445,6 +1441,66 @@ public partial class MovementSystem
                 return true;
         }
         return false;
+    }
+
+    /// <summary>
+    /// XZ vector to the first path corner at least 0.2 m from the bot, or zero. Corners at/near the bot don't give
+    /// a heading: a fresh path starts with corner 0 = the bot's own position (AssignPath resets CurrentCorner to 0
+    /// and HandleDoors runs before corner advancement), so a bot re-pathed every tick never had a forward vector.
+    /// </summary>
+    private static Vector3 PathHeading(Agent agent, Vector3 agentPos)
+    {
+        var movement = agent.Movement;
+        if (!movement.HasPath || movement.Path == null) return Vector3.zero;
+        for (var c = movement.CurrentCorner; c < movement.Path.Length; c++)
+        {
+            var toCorner = movement.Path[c] - agentPos;
+            toCorner.y = 0f;
+            if (toCorner.sqrMagnitude >= 0.04f) return toCorner;
+        }
+        return Vector3.zero;
+    }
+
+    private const float StuckDoorSeconds = 0.5f;
+    private const float StuckDoorReachSqr = 1.25f * 1.25f;
+    private const float StuckDoorMinCos = 0.5f; // within 60° of the path heading
+    private const float StuckTimerStaleSeconds = 0.2f; // soft-stuck gap that drops the timer
+
+    /// <summary>
+    /// Soft-stuck for <see cref="StuckDoorSeconds"/> with the door panel within arm's reach AND on the path
+    /// ahead (either leaf of a double door: each leaf is its own voxel door link). Needs no velocity, so it
+    /// covers a bot wedged on a shut leaf whose forward ray misses the threshold. "Ahead" = the panel's
+    /// closest point within 60° of the heading to the next corner, or that corner lies beyond the doorway.
+    /// </summary>
+    private static bool IsStuckAgainstDoor(Agent agent, NavMeshDoorLink doorLink)
+    {
+        var soft = agent.Stuck.Soft;
+        // SoftStuckRemediation only runs after HandleDoors in the tick and drops a stale timer on its next
+        // update; a timer left over from before the agent went inactive (e.g. INK layer) must not count.
+        if (soft.Timer < StuckDoorSeconds || Time.time - soft.LastUpdate > StuckTimerStaleSeconds) return false;
+        var collider = doorLink.Door.Collider;
+        if (collider == null) return false;
+        var agentPos = agent.Position;
+        var chest = agentPos + Vector3.up;
+        var closest = collider.bounds.ClosestPoint(chest);
+        if ((closest - chest).sqrMagnitude > StuckDoorReachSqr) return false;
+
+        var heading = PathHeading(agent, agentPos);
+        var hasHeading = heading.sqrMagnitude >= 0.04f;
+        var crosses = hasHeading
+            && PathHelper.Segments2dIntersectXZ(agentPos, agentPos + heading, doorLink.Close1, doorLink.Close2_Normal);
+        var toDoor = closest - agentPos;
+        toDoor.y = 0f;
+        // Panel right at/around the bot's centre: pressed against it, count as ahead.
+        var touching = toDoor.sqrMagnitude < 0.01f;
+        var dot = hasHeading && !touching ? Vector3.Dot(heading.normalized, toDoor.normalized) : 0f;
+        var open = hasHeading && (crosses || touching || dot >= StuckDoorMinCos);
+        if (!soft.DoorGateLogged)
+        {
+            soft.DoorGateLogged = true;
+            Log.Info($"STUCK DOOR GATE: {agent} door={doorLink.Door.Id} corner={(hasHeading ? (agentPos + heading).ToString("F2") : "none")} dot={dot:F2} crosses={(crosses ? "yes" : "no")} touching={(touching ? "yes" : "no")} opened={(open ? "yes" : "no")}");
+        }
+        return open;
     }
 
     private const float DoorColliderRayLength = 1.5f;
@@ -2041,7 +2097,7 @@ public partial class MovementSystem
 
     private class StuckRemediation(MovementSystem movementSystem, List<Player> humanPlayers)
     {
-        private readonly SoftStuckRemediation _softRemediation = new(0.2f);
+        private readonly SoftStuckRemediation _softRemediation = new(StuckTimerStaleSeconds);
         private readonly HardStuckRemediation _hardRemediation = new(movementSystem, humanPlayers, 0.2f);
 
         public void Update(Agent agent)

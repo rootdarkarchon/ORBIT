@@ -176,12 +176,15 @@ public class SoftStuck
     public SoftStuckStatus Status = SoftStuckStatus.None;
     public float LastUpdate;
     public float Timer;
+    /// <summary>Stuck-door gate decision already logged this episode (cleared by <see cref="Reset"/>).</summary>
+    public bool DoorGateLogged;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void Reset()
     {
         Status = SoftStuckStatus.None;
         Timer = 0f;
+        DoorGateLogged = false;
     }
 
     public override string ToString()
