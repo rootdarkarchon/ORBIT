@@ -586,7 +586,82 @@ public static class WeaponSwapper
             Log.Warning($"WeaponSwap.Swap({nick}, {itemA.LocalizedName()}@{descA} ↔ {itemB.LocalizedName()}@{descB}): build FAILED — {op.Error}");
             return false;
         }
-        return await RunGuardedTransactionAsync(bot, op, $"Swap({itemA.LocalizedName()}@{descA} ↔ {itemB.LocalizedName()}@{descB})", nick, ct);
+        // Whatever the transaction reports (done, refused after the transaction began, or timed out and fast-forwarded), the weapon slots may now hold other weapons than the game's
+        // per-slot BotWeaponInfo was built for: bring those entries in line with what the slots hold now.
+        var weaponSlots = itemA is Weapon || itemB is Weapon ? WeaponSlotsOf(bot, addrA, addrB) : null;
+        try
+        {
+            return await RunGuardedTransactionAsync(bot, op, $"Swap({itemA.LocalizedName()}@{descA} ↔ {itemB.LocalizedName()}@{descB})", nick, ct);
+        }
+        finally
+        {
+            if (weaponSlots != null) SyncWeaponInfo(bot, weaponSlots, nick);
+        }
+    }
+
+    /// <summary>The bot's own weapon slots (primary 1, primary 2, holster) the two addresses are slots of; null when neither is one.</summary>
+    private static List<EquipmentSlot> WeaponSlotsOf(BotOwner bot, ItemAddress addrA, ItemAddress addrB)
+    {
+        List<EquipmentSlot> slots = null;
+        AddWeaponSlot(bot, addrA, ref slots);
+        AddWeaponSlot(bot, addrB, ref slots);
+        return slots;
+    }
+
+    private static void AddWeaponSlot(BotOwner bot, ItemAddress address, ref List<EquipmentSlot> slots)
+    {
+        try
+        {
+            var slot = address?.Container as Slot;
+            if (slot == null) return;
+            var owner = address.GetOwnerOrNull();
+            if (owner == null || !ReferenceEquals(owner, bot.GetPlayer?.InventoryController)) return;
+            if (!System.Enum.TryParse(slot.ID, out EquipmentSlot kind)) return;
+            if (kind != EquipmentSlot.FirstPrimaryWeapon && kind != EquipmentSlot.SecondPrimaryWeapon && kind != EquipmentSlot.Holster) return;
+            slots ??= new List<EquipmentSlot>(2);
+            if (!slots.Contains(kind)) slots.Add(kind);
+        }
+        catch (System.Exception e)
+        {
+            Log.Debug($"WeaponSwap.WeaponSlotsOf: address not readable ({e.Message})");
+        }
+    }
+
+    /// <summary>
+    /// Rebuilds the weapon manager's cached BotWeaponInfo of the swapped slots from the weapon each slot holds now. BSG builds one per slot, once (BotWeaponManager.UpdateFirearmsController adds it
+    /// only while the slot has no entry), and the BotReload inside it keeps the weapon it was created for. After a swap, or a swap whose transaction timed out and was fast-forwarded, the slot holds
+    /// another weapon, so the reload logic stayed bound to the old one: a revolver was then reloaded through a magazine reload (INK raid 16, Fika's ReloadWithAmmo NRE on the missing chamber).
+    /// A draw would only rebuild a missing entry later (and BotWeaponSelector.TryChangeToSlot can refuse for a while), so the entry is replaced here, and BotWeaponManager._currentWeaponInfo is pointed
+    /// at the new one when it was the replaced one. An entry that already matches its slot is kept (its reload state stays). An empty slot loses its entry.
+    /// </summary>
+    private static void SyncWeaponInfo(BotOwner bot, List<EquipmentSlot> slots, string nick)
+    {
+        try
+        {
+            var manager = bot.WeaponManager;
+            var info = manager?.info;
+            var equipment = bot.GetPlayer?.InventoryController?.Inventory?.Equipment;
+            if (info == null || equipment == null) return;
+            foreach (var slot in slots)
+            {
+                info.TryGetValue(slot, out var old);
+                var held = equipment.GetSlot(slot)?.ContainedItem as Weapon;
+                if (held == null)
+                {
+                    if (old != null && info.Remove(slot)) Log.Debug($"WeaponSwap.Swap({nick}): {slot} is empty, dropped its weapon info");
+                    continue;
+                }
+                if (old != null && ReferenceEquals(old.weapon, held)) continue;
+                var fresh = new BotWeaponInfo(bot, held, slot, manager.ChangeToMode);
+                info[slot] = fresh;
+                if (old != null && ReferenceEquals(manager._currentWeaponInfo, old)) manager._currentWeaponInfo = fresh;
+                Log.Debug($"WeaponSwap.Swap({nick}): rebuilt the weapon info of {slot} for {held.LocalizedName()}");
+            }
+        }
+        catch (System.Exception e)
+        {
+            Log.Warning($"WeaponSwap.Swap({nick}): syncing the weapon info THREW {e.Message}");
+        }
     }
 
     /// <summary>Dry run of <see cref="MoveIntoSlotAsync"/>: same simulated operation, thrown away.</summary>
