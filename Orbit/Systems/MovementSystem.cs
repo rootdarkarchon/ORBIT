@@ -182,6 +182,11 @@ public partial class MovementSystem
                     agent.Objective.Status = ObjectiveStatus.Failed;
                     continue;
                 }
+                if (!AvoidRescuedEdges(agent, job, out var defer))
+                {
+                    if (defer) _moveJobs.Enqueue((agent, job, revision));
+                    continue;
+                }
                 StartMovement(agent, job);
                 TrackGhostPathInvalid(agent, job);
             }
@@ -797,6 +802,14 @@ public partial class MovementSystem
         if (movement.Path == null || movement.PathRevision != revision
             || (agent.Position - beforeRecovery).sqrMagnitude > .04f)
         { StopAwakeInput(agent, "recovery-route-changed"); return; }
+
+        // Support gate: never take a step the floor under the next 0.45 m (0.75 m sprinting) does not carry.
+        if (BotGroundPlacement.IsLedgeAhead(player, moveVector,
+                player.Physical.Sprinting ? LedgeLookaheadSprint : LedgeLookahead, out var ledge, out var ledgeReason))
+        {
+            RefuseLedge(agent, ledge, ledgeReason);
+            return;
+        }
 
         // Decide after advancing corners and computing steering, so the old corner does not
         // request sprint while the body needs to turn toward the next segment.
@@ -1498,7 +1511,7 @@ public partial class MovementSystem
         if (!soft.DoorGateLogged)
         {
             soft.DoorGateLogged = true;
-            Log.Info($"STUCK DOOR GATE: {agent} door={doorLink.Door.Id} corner={(hasHeading ? (agentPos + heading).ToString("F2") : "none")} dot={dot:F2} crosses={(crosses ? "yes" : "no")} touching={(touching ? "yes" : "no")} opened={(open ? "yes" : "no")}");
+            Log.Warning($"STUCK DOOR GATE: {agent} door={doorLink.Door.Id} corner={(hasHeading ? (agentPos + heading).ToString("F2") : "none")} dot={dot:F2} crosses={(crosses ? "yes" : "no")} touching={(touching ? "yes" : "no")} opened={(open ? "yes" : "no")}");
         }
         return open;
     }
@@ -1765,28 +1778,93 @@ public partial class MovementSystem
         Log.Debug($"{agent} movement recovery: new route from landing={agent.Position} target={destination} revision={movement.PathRevision}");
     }
 
-    private void TryReturnToValidatedAnchor(Agent agent)
+    /// <summary>
+    /// Teleports the body back to its last supported NavMesh anchor. <paramref name="trigger"/> is what
+    /// <see cref="OrbitMovementRecovery.ObserveSupport"/> or the below-anchor check reported, or null for the
+    /// 2 s standing-off-mesh rule. An airborne trigger skips the combat, hands, probe-budget and human-visibility
+    /// gates, but only while the anchor is the place the body walked from a moment ago (within
+    /// <see cref="FastReturnMetres"/> of where it left the ground and at most <see cref="FastReturnSeconds"/>
+    /// old); a farther or older anchor goes through the gated path like any other return.
+    /// </summary>
+    private void TryReturnToValidatedAnchor(Agent agent, string trigger)
     {
         var recovery = agent.Stuck.Recovery;
-        if (agent.Bot.Memory.IsUnderFire || agent.Bot.Memory.GoalEnemy != null
-            || GhostBodyTransition.Busy(agent.Player) || !recovery.ProbeDue(agent.Position)
-            || !recovery.TryReturnPoint(out var point) || !TeleportSafe(agent, _humanPlayers)) return;
-        // Check the destination too: recovering a hidden body must not make it appear in view.
-        foreach (var human in _humanPlayers)
+        var context = agent.Player.MovementContext;
+        if (context == null) return;
+        if (trigger == null)
         {
-            if (human?.HealthController is not { IsAlive: true }) continue;
-            if ((human.Position - point).sqrMagnitude <= 100f) return;
-            var head = human.PlayerBones.Head.Original.position;
-            for (var height = 0.3f; height <= 1.8f; height += 0.6f)
-                if (!Physics.Linecast(head, point + Vector3.up * height, out _, TeleportVisLayerMask.value)) return;
+            if (!recovery.StandingOffMesh) return;
+            trigger = OrbitMovementRecovery.TriggerOffMesh;
         }
-        recovery.BeginProbe(agent.Position);
+        var airborne = trigger == OrbitMovementRecovery.TriggerUnsupportedFall
+            || trigger == OrbitMovementRecovery.TriggerFreefall;
+        if (airborne && !recovery.FallAttemptDue()) return;
+        var reason = recovery.TryReturnPoint(out var point);
+        if (reason != null)
+        {
+            ReportAnchorReturnBlocked(agent, trigger, reason);
+            return;
+        }
+        var edge = recovery.AbandonedPoint(trigger);
+        var fast = airborne && recovery.AnchorWithin(edge, FastReturnMetres, FastReturnSeconds);
+        if (!fast)
+        {
+            if (agent.Bot.Memory.IsUnderFire || agent.Bot.Memory.GoalEnemy != null)
+            {
+                ReportAnchorReturnBlocked(agent, trigger, "combat");
+                return;
+            }
+            if (GhostBodyTransition.Busy(agent.Player))
+            {
+                ReportAnchorReturnBlocked(agent, trigger, "hands-busy");
+                return;
+            }
+            if (!recovery.ProbeDue(agent.Position)) return;
+            if (!TeleportSafe(agent, _humanPlayers))
+            {
+                ReportAnchorReturnBlocked(agent, trigger, "human-near-or-watching");
+                return;
+            }
+            if (!IsRescueDestinationHidden(point))
+            {
+                ReportAnchorReturnBlocked(agent, trigger, "destination-visible");
+                return;
+            }
+            recovery.BeginProbe(agent.Position);
+        }
         var from = agent.Position;
+        var grounded = context.IsGrounded;
+        var freefall = context.FreefallTime;
         if (!BotLandingGuard.TryRecover(agent.Bot, point, "anchor-return", () => ResumeGroundPlacement(agent)))
-        { recovery.ProbeFailed(); return; }
+        {
+            if (!fast) recovery.ProbeFailed();
+            ReportAnchorReturnBlocked(agent, trigger, "placement-rejected");
+            return;
+        }
         recovery.Recovered(agent.Position);
+        // Keep where the body actually landed (placement can pick a nearby point instead of the anchor) as
+        // the next return point, instead of waiting for a new supported interval.
+        if (OrbitMovementRecovery.TrySample(agent.Position, out var landed) && !BotLandingGuard.IsRejected(agent.Bot, landed))
+            recovery.SeedAnchor(landed);
+        // Only a fall proves the NavMesh over-promises at that edge. A body standing off the mesh may simply
+        // have been pushed, so its first off-mesh sample says nothing about the route.
+        if (airborne) recovery.Avoid.Add(edge);
         ResetAfterRescue(agent);
-        Log.Warning($"{agent} movement recovery: returned to validated NavMesh anchor from={from} to={agent.Position} surface={point}");
+        Log.Warning($"{agent} movement recovery: returned to validated NavMesh anchor trigger={trigger} from={from} to={agent.Position} surface={point} "
+            + $"edge={edge} fast={fast} grounded={grounded} freefall={freefall:F2}s");
+    }
+
+    private const float FastReturnMetres = 8f;
+    private const float FastReturnSeconds = 5f;
+
+    /// <summary>One line per episode (a few distinct reasons at most): why a wanted anchor return did not happen.</summary>
+    private static void ReportAnchorReturnBlocked(Agent agent, string trigger, string reason)
+    {
+        var recovery = agent.Stuck.Recovery;
+        if (!recovery.ShouldReportBail(reason)) return;
+        var context = agent.Player.MovementContext;
+        Log.Warning($"{agent} movement recovery: anchor return blocked trigger={trigger} reason={reason} position={agent.Position} "
+            + $"anchor={(recovery.HasAnchor ? recovery.Anchor.ToString("F2") : "none")} grounded={context?.IsGrounded} freefall={context?.FreefallTime:F2}s");
     }
 
     private bool RescueTeleportToConnectedPoint(Agent agent, Vector3 objectivePos, int startRing = 0)
@@ -2169,13 +2247,16 @@ public partial class MovementSystem
 
             switch (stuck.Status)
             {
-                case SoftStuckStatus.None when stuck.Timer >= VaultAttemptDelay:
+                // Vault and jump only from a grounded body: from one in the air they start a second,
+                // uncontrolled fall (Customs raid 18, jumps at the pit floor). IsGrounded rather than the strict
+                // HasSupport gap, which stairs and rubble can miss.
+                case SoftStuckStatus.None when stuck.Timer >= VaultAttemptDelay && agent.Player.MovementContext?.IsGrounded == true:
                     agent.Movement.AwakeMotion.TraceRecovery(agent, "vault-request", stuck.Timer, distanceMoved, stuckThreshold);
                     Log.Debug($"{agent} is stuck, attempting to vault.");
                     stuck.Status = SoftStuckStatus.Vaulting;
                     agent.Player.MovementContext?.TryVaulting();
                     break;
-                case SoftStuckStatus.Vaulting when stuck.Timer >= JumpAttemptDelay:
+                case SoftStuckStatus.Vaulting when stuck.Timer >= JumpAttemptDelay && agent.Player.MovementContext?.IsGrounded == true:
                     agent.Movement.AwakeMotion.TraceRecovery(agent, "jump-request", stuck.Timer, distanceMoved, stuckThreshold);
                     agent.Movement.AwakeMotion.Jump.Request(agent);
                     Log.Debug($"{agent} is stuck, attempting to jump.");

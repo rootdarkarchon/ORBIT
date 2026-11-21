@@ -8,11 +8,34 @@ namespace Orbit.Systems;
 
 public partial class MovementSystem
 {
+    /// <summary>
+    /// Per-tick body-support watch for an awake bot. The anchor and off-mesh state refresh on their own 0.25 s
+    /// cadence; the support-loss triggers (airborne without floor, free fall, below the anchor) return the
+    /// body to the anchor immediately, the 2 s standing-off-mesh rule keeps covering a body that stands on a
+    /// floor the NavMesh does not describe.
+    /// </summary>
     private void ObserveAwakeRecovery(Agent agent, bool allowReturn = true)
     {
         using var timing = MeasureMovement(TransitionPhase.MovementRecovery, "recovery anchor", agent);
-        if (agent.Stuck.Recovery.Observe(agent.Position, agent.Bot?.Mover) && allowReturn)
-            TryReturnToValidatedAnchor(agent);
+        var recovery = agent.Stuck.Recovery;
+        var refreshed = recovery.Observe(agent.Position, agent.Bot?.Mover);
+        // Always tracked, so an airborne episode that begins inside a native jump or vault keeps its clock.
+        var trigger = recovery.ObserveSupport(agent.Player, agent.Position, allowReturn);
+        if (!allowReturn) return;
+        // Only a body that stands on a floor the NavMesh does not describe, or has sunk below the floor
+        // near the anchor. Airborne bodies (legal drops included) are left to ObserveSupport.
+        if (trigger == null && refreshed && recovery.BelowAnchor(agent.Position) && StandsUnsupported(agent.Player, recovery.Anchor))
+            trigger = OrbitMovementRecovery.TriggerBelowAnchor;
+        if (trigger != null || refreshed) TryReturnToValidatedAnchor(agent, trigger);
+    }
+
+    private static bool StandsUnsupported(Player player, Vector3 anchor)
+    {
+        if (player.MovementContext?.IsGrounded != true) return false;
+        if (!BotGroundPlacement.HasSupport(player)) return true;
+        // A supported body is only "below the floor" of the anchor when it is right under it.
+        var delta = player.Position - anchor;
+        return delta.x * delta.x + delta.z * delta.z <= 9f && BotGroundPlacement.IsBelowFloor(player, anchor);
     }
 
     private static bool CanRecoverAirborneFall(Player player)

@@ -1,3 +1,4 @@
+using EFT;
 using UnityEngine;
 using UnityEngine.AI;
 
@@ -21,6 +22,130 @@ internal sealed class OrbitMovementRecovery
     private int _rescueCount, _rescueIndex;
     internal bool HandoffPending { get; private set; }
     private float _nextHandoffProbe, _nextHandoffReport;
+
+    // Support-loss tracking; the trigger names are what the recovery log lines print.
+    internal const string TriggerUnsupportedFall = "unsupported-fall";
+    internal const string TriggerFreefall = "freefall";
+    internal const string TriggerBelowAnchor = "below-anchor";
+    internal const string TriggerOffMesh = "off-mesh";
+    private const float AirborneSeconds = 0.3f;
+    private const float FreefallSeconds = 0.65f;
+    private const float FloorBelowRange = 2.2f;
+    private const float BelowAnchorMetres = 0.75f;
+    private const float FallAttemptSeconds = 0.5f;
+    private const float FallSuppressSeconds = 1f;
+    private float _airborneSince = -1f, _suppressFallUntil, _nextFallAttempt;
+    private Vector3 _lastGrounded, _airborneFrom, _offMeshFrom;
+    private bool _hasGrounded;
+    private string _bailReason;
+    private int _bailCount;
+    private float _onMeshSince = -1f;
+
+    /// <summary>Places this bot must not route over again (rescued edges, refused ledge corners).</summary>
+    internal readonly AvoidPoints Avoid = new();
+
+    /// <summary>Earliest time another detour search may run after one found no way around an avoided place.</summary>
+    internal float NextDetourAt;
+
+    private float _nextLedgeReport;
+
+    /// <summary>One ledge-gate line per five seconds and bot.</summary>
+    internal bool ShouldReportLedge()
+    {
+        if (Time.time < _nextLedgeReport) return false;
+        _nextLedgeReport = Time.time + 5f;
+        return true;
+    }
+
+    private float _nextReplanReport;
+
+    /// <summary>One re-plan line per five seconds and bot.</summary>
+    internal bool ShouldReportReplan()
+    {
+        if (Time.time < _nextReplanReport) return false;
+        _nextReplanReport = Time.time + 5f;
+        return true;
+    }
+
+    /// <summary>
+    /// Per-tick body-support watch. Returns the trigger that says the body lost support and must go back to the
+    /// last supported anchor now, or null. Triggers: continuously airborne for <see cref="AirborneSeconds"/>
+    /// with no floor within <see cref="FloorBelowRange"/> below the feet (<see cref="TriggerUnsupportedFall"/>),
+    /// or <c>MovementContext.FreefallTime</c> past <see cref="FreefallSeconds"/>
+    /// (<see cref="TriggerFreefall"/>, a drop deeper than a survivable hop). Reads two context fields per tick;
+    /// the floor ray only runs once the body has been airborne for <see cref="AirborneSeconds"/>.
+    /// </summary>
+    /// <param name="airborneAllowed">False while a native jump, vault or climb owns the body.</param>
+    internal string ObserveSupport(Player player, Vector3 position, bool airborneAllowed)
+    {
+        var context = player?.MovementContext;
+        if (context == null || !BotGroundPlacement.Finite(position)) return null;
+        if (context.IsGrounded)
+        {
+            _airborneSince = -1f;
+            _lastGrounded = position;
+            _hasGrounded = true;
+            return null;
+        }
+        var now = Time.time;
+        if (_airborneSince < 0f)
+        {
+            _airborneSince = now;
+            _airborneFrom = _hasGrounded ? _lastGrounded : position;
+        }
+        if (!airborneAllowed || now < _suppressFallUntil || now - _airborneSince < AirborneSeconds) return null;
+        if (context.FreefallTime >= FreefallSeconds) return TriggerFreefall;
+        return BotGroundPlacement.HasFloorBelow(player, FloorBelowRange) ? null : TriggerUnsupportedFall;
+    }
+
+    /// <summary>The anchor lies within <paramref name="metres"/> (horizontally) of the point and is at most <paramref name="seconds"/> old.</summary>
+    internal bool AnchorWithin(Vector3 point, float metres, float seconds)
+    {
+        if (!HasAnchor || Time.time - _anchorAt > seconds) return false;
+        var dx = Anchor.x - point.x;
+        var dz = Anchor.z - point.z;
+        return dx * dx + dz * dz <= metres * metres;
+    }
+
+    /// <summary>True when the body is off the NavMesh and more than <see cref="BelowAnchorMetres"/> below the anchor.</summary>
+    internal bool BelowAnchor(Vector3 position)
+        => !OnMesh && HasAnchor && Anchor.y - position.y > BelowAnchorMetres;
+
+    /// <summary>The 2 s rule: standing (or lying) off the NavMesh for <c>2 s</c>.</summary>
+    internal bool StandingOffMesh
+        => !OnMesh && OffMeshSince >= 0f && Time.time - OffMeshSince >= 2f;
+
+    /// <summary>Spaces the placement attempts of airborne triggers; they skip the shared probe budget.</summary>
+    internal bool FallAttemptDue()
+    {
+        if (Time.time < _nextFallAttempt) return false;
+        _nextFallAttempt = Time.time + FallAttemptSeconds;
+        return true;
+    }
+
+    /// <summary>
+    /// Where the body left support for <paramref name="trigger"/>: the last grounded position before the
+    /// airborne episode, or the first off-mesh observation (at most a quarter second after leaving the mesh).
+    /// </summary>
+    internal Vector3 AbandonedPoint(string trigger)
+        => trigger is TriggerUnsupportedFall or TriggerFreefall ? _airborneFrom : _offMeshFrom;
+
+    /// <summary>True for the first few distinct bail reasons of one episode, so the log gets one line per episode.</summary>
+    internal bool ShouldReportBail(string reason)
+    {
+        if (_bailCount >= 3 || reason == _bailReason) return false;
+        _bailReason = reason;
+        _bailCount++;
+        return true;
+    }
+
+    /// <summary>Anchors the freshly returned body: the return point is a validated, supported NavMesh point.</summary>
+    internal void SeedAnchor(Vector3 point)
+    {
+        HasAnchor = true;
+        Anchor = point;
+        _anchorAt = Time.time;
+    }
 
     internal void CancelHandoff() => HandoffPending = false;
 
@@ -100,10 +225,23 @@ internal sealed class OrbitMovementRecovery
         if (!OnMesh)
         {
             _supportedSince = -1f;
-            if (OffMeshSince < 0f) OffMeshSince = Time.time;
+            _onMeshSince = -1f;
+            if (OffMeshSince < 0f)
+            {
+                OffMeshSince = Time.time;
+                _offMeshFrom = position;
+            }
             return true;
         }
         OffMeshSince = -1f;
+        // A body that flickers across the mesh edge is still one episode: re-arm the bail log only after
+        // three steady seconds on the mesh.
+        if (_onMeshSince < 0f) _onMeshSince = Time.time;
+        if (Time.time - _onMeshSince >= 3f)
+        {
+            _bailReason = null;
+            _bailCount = 0;
+        }
         // Grounded state and a physical support check must agree before this can become a return point.
         // A supported interval prevents the teleport frame from certifying its own destination.
         if (!BotGroundPlacement.HasSupport(mover._owner?.GetPlayer)
@@ -146,12 +284,16 @@ internal sealed class OrbitMovementRecovery
         mover._prevPosLinkedTime = Time.time;
     }
 
-    internal bool TryReturnPoint(out Vector3 point)
+    /// <summary>
+    /// Null when the anchor can be returned to, else why not: <c>no-anchor</c>, <c>anchor-stale</c> (older than
+    /// 30 s, never send a bot back to a distant historical spawn) or <c>anchor-off-mesh</c>.
+    /// </summary>
+    internal string TryReturnPoint(out Vector3 point)
     {
         point = default;
-        // Never send a bot back to a distant historical spawn, or undo a brief jump/vault.
-        return !OnMesh && OffMeshSince >= 0f && Time.time - OffMeshSince >= 2f
-            && HasAnchor && Time.time - _anchorAt <= 30f && TrySample(Anchor, out point);
+        if (!HasAnchor) return "no-anchor";
+        if (Time.time - _anchorAt > 30f) return "anchor-stale";
+        return TrySample(Anchor, out point) ? null : "anchor-off-mesh";
     }
 
     internal static bool TrySample(Vector3 position, out Vector3 point)
@@ -161,6 +303,41 @@ internal sealed class OrbitMovementRecovery
             || !Finite(hit.position) || (hit.position - position).sqrMagnitude > 0.75f * 0.75f
             || Mathf.Abs(hit.position.y - position.y) > 0.5f) return false;
         point = hit.position;
+        return true;
+    }
+
+    /// <summary>
+    /// True when the NavMesh itself covers <paramref name="position"/>: a mesh point within 0.1 m horizontally
+    /// (up to 0.5 m in height, since the mesh can sit off the physical floor). Unlike <see cref="TrySample"/> it
+    /// does not snap to a nearby mesh, so it separates a mesh that over-promises from a probe point that merely
+    /// lies near walkable ground.
+    /// </summary>
+    internal static bool OnMeshAt(Vector3 position)
+    {
+        if (!Finite(position) || !NavMesh.SamplePosition(position, out var hit, 0.5f, NavMesh.AllAreas))
+            return false;
+        float dx = hit.position.x - position.x;
+        float dz = hit.position.z - position.z;
+        return dx * dx + dz * dz <= 0.01f;
+    }
+
+    private float _ledgeAt = -100f;
+    private Vector3 _ledgePoint;
+    private int _ledgeRepeats;
+
+    /// <summary>
+    /// Registers a ledge refusal. True from the second refusal at the same spot (within 1 m, 15 s), when
+    /// asking for the same route again cannot help.
+    /// </summary>
+    internal bool LedgeRepeated(Vector3 point)
+    {
+        var dx = point.x - _ledgePoint.x;
+        var dz = point.z - _ledgePoint.z;
+        _ledgeRepeats = Time.time - _ledgeAt < 15f && dx * dx + dz * dz < 1f ? _ledgeRepeats + 1 : 1;
+        _ledgeAt = Time.time;
+        _ledgePoint = point;
+        if (_ledgeRepeats < 2) return false;
+        _ledgeRepeats = 0;
         return true;
     }
 
@@ -200,6 +377,11 @@ internal sealed class OrbitMovementRecovery
         _nextCheck = 0f;
         _supportedSince = -1f;
         HasAnchor = false;
+        _bailReason = null;
+        _bailCount = 0;
+        // The teleport lands a quarter metre above the floor; that hop is not a new fall.
+        _airborneSince = -1f;
+        _suppressFallUntil = Time.time + FallSuppressSeconds;
     }
 
     internal void Suspend()
@@ -210,5 +392,7 @@ internal sealed class OrbitMovementRecovery
         OnMesh = false;
         OffMeshSince = -1f;
         _nextCheck = 0f;
+        _airborneSince = -1f;
+        _hasGrounded = false;
     }
 }

@@ -12,6 +12,14 @@ Changes on top of ORBIT 3.1.0 so it runs next to INK without SAIN. Behaviour wit
 - The SAIN-only patches (cleanup guard, Ghost-spawn contact guard, sniper decision and alert patches) are not registered without SAIN, so `LogOutput.log` has no failed-patch lines for them.
 - Unavailable without SAIN: SAIN personalities, sniper alert hold, SAIN-mediated awake Ghost sniper contact, SAIN weather vision coefficients, SAIN death-code preparation roots.
 
+## Bots no longer walk off ledges (INK decisions 47, 48)
+
+- Ledge gate: before every step the path follower probes the floor 0.45 m ahead (0.75 m sprinting). No floor, or a drop that is not a certified landing on the NavMesh (at most 1 m onto a gentle floor, or up to 1.2 m when the landing passes the ground-placement check), refuses the step unless a knee-high obstacle blocks it anyway. The bot re-plans instead and logs one `LEDGE GATE` line.
+- Support loss returns the bot to its last supported NavMesh anchor at once: airborne for 0.3 s with no floor within 2.2 m below, or `FreefallTime` past 0.65 s. A grounded body off the NavMesh more than 0.75 m below the anchor on a floor the mesh does not describe returns too, and the 2 s rule for a body that stands off the NavMesh stays. Airborne returns skip the combat, hands, probe-budget and human-visibility gates only while the anchor is within 8 m of where the body left the ground and at most 5 s old. The landing point becomes the next return point.
+- The edge a fall started at, and a ledge corner the NavMesh claims is walkable, is avoided for 3 minutes: a new route that passes within 1 m of it is replanned through a NavMesh point to the side (one search per frame), or refused (movement Failed, 10 s backoff). The bot no longer re-walks the same edge.
+- Soft-stuck vault and jump only start from a grounded body.
+- `STUCK DOOR GATE` and every blocked anchor return (`anchor return blocked trigger=... reason=...`, at most three distinct reasons per episode, re-armed after 3 s steady on the mesh) are logged at Warning, so they show with quiet logging. `DoorWatch ... initiated` stays at Info.
+
 # ORBIT 3.1.0
 
 For SPT 4.1.x. Changes since ORBIT 3.0.0. Fika addon 1.2.0 remains compatible and unchanged.
