@@ -20,6 +20,11 @@ Changes on top of ORBIT 3.1.0 so it runs next to INK without SAIN. Behaviour wit
 - Soft-stuck vault and jump only start from a grounded body.
 - `STUCK DOOR GATE` and every blocked anchor return (`anchor return blocked trigger=... reason=...`, at most three distinct reasons per episode, re-armed after 3 s steady on the mesh) are logged at Warning, so they show with quiet logging. `DoorWatch ... initiated` stays at Info.
 
+## The weapon swap no longer leaves the weapon selector stuck, and yields to INK's combat layer (INK raid 22)
+
+- The session-end weapon redraw after a swap called the vanilla `BotWeaponSelector.SetSlotItem` with an empty callback. That sets `IsChanging` and only the vanilla `OnWeaponTaken` clears it and rebinds the bot's weapon manager to the new hands controller, so every bot that swapped a weapon kept `IsChanging` set for the rest of the raid and a weapon manager on a released controller. It calls `TakeMainWeapon()` (the vanilla callback) now.
+- The swap, its fast-forward of the hands on a transaction timeout, the session-end redraw and the Ghost hands resync run only while ORBIT's layer owns the bot (`Agent.IsActive`; a dormant ghost keeps it set). A session cancelled because INK's combat layer took the bot used to run the session-end redraw anyway.
+
 # ORBIT 3.1.0
 
 For SPT 4.1.x. Changes since ORBIT 3.0.0. Fika addon 1.2.0 remains compatible and unchanged.

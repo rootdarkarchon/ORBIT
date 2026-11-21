@@ -1406,7 +1406,11 @@ public partial class OrbitLootHandler : MonoBehaviour, ILootHandler
 
     /// <summary>
     /// End-of-session sync. Bot is no longer in the loot animation cycle: fast-forward the hands controller
-    /// and call SetSlotItem so BSG re-picks and draws the new best weapon.
+    /// and ask the selector for the main weapon with BSG's own callback. The callback matters: the vanilla
+    /// <c>BotWeaponSelector.SetSlotItem</c> sets <c>IsChanging</c> and only <c>OnWeaponTaken</c> clears it and rebinds
+    /// the weapon manager to the new hands controller, so an empty callback (the old code) left <c>IsChanging</c> set
+    /// for good and the manager on a released controller (INK raid 22, kata SPT-INK). Skipped for a bot ORBIT's layer
+    /// no longer owns (see <c>LootActorGuard.OrbitOwnsBody</c>).
     /// </summary>
     private void SyncBotWeaponStateAtSessionEnd()
     {
@@ -1417,8 +1421,8 @@ public partial class OrbitLootHandler : MonoBehaviour, ILootHandler
             if (player == null) return;
             try { player.HandsController?.FastForwardCurrentState(); }
             catch (System.Exception ffEx) { Log.Warning($"OrbitLootHandler.SyncBotWeaponStateAtSessionEnd({Nick}): FastForward THREW {ffEx.Message}"); }
-            try { _bot.WeaponManager?.Selector?.SetSlotItem(new Callback<IHandsController>(_ => { }), true); }
-            catch (System.Exception ssEx) { Log.Warning($"OrbitLootHandler.SyncBotWeaponStateAtSessionEnd({Nick}): SetSlotItem THREW {ssEx.Message}"); }
+            try { _bot.WeaponManager?.Selector?.TakeMainWeapon(); }
+            catch (System.Exception ssEx) { Log.Warning($"OrbitLootHandler.SyncBotWeaponStateAtSessionEnd({Nick}): TakeMainWeapon THREW {ssEx.Message}"); }
             Log.Debug($"OrbitLootHandler.SyncBotWeaponStateAtSessionEnd({Nick}): triggered weapon-draw animation after {_swappedWeaponIds.Count} swapped weapon(s)");
         }
         catch (System.Exception e)

@@ -11,7 +11,7 @@ internal static class GhostHandsRecovery
 {
     internal static void Tick(Agent agent)
     {
-        if (!agent.GhostHandsResync || agent.IsDormant || Time.time < agent.GhostHandsRetryAt) return;
+        if (!agent.GhostHandsResync || agent.IsDormant || !agent.IsActive || Time.time < agent.GhostHandsRetryAt) return;
         agent.GhostHandsRetryAt = Time.time + 1f;
         var bot = agent.Bot;
         var player = agent.Player;

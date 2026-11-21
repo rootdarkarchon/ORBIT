@@ -62,7 +62,7 @@ public partial class OrbitLootHandler
         if (!OwnsSession(ct)) return false;
         if (HasLiveOwner && !DormantMode)
         {
-            if (_swappedWeaponIds.Count > 0) SyncBotWeaponStateAtSessionEnd();
+            if (_swappedWeaponIds.Count > 0 && LootActorGuard.OrbitOwnsBody(_bot)) SyncBotWeaponStateAtSessionEnd();
             UnfreezeBotAfterLootSession();
         }
         LootTaskRunning = false;
