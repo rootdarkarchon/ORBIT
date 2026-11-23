@@ -147,7 +147,7 @@ public partial class MovementSystem
     // door, so every later bot stands in front of it. A leaf that has not moved for LeftLeafStillSeconds is settled to
     // the pose it is nearer to (DoorWatch only covers interactions ORBIT started itself).
     private const float LeftLeafStillSeconds = 1f;
-    private const float LeftLeafHeldStillSeconds = 4f; // InteractingPlayer still set, or the leaf still at its start angle: the game may be mid-animation
+    private const float LeftLeafHeldStillSeconds = 4f; // a live InteractingPlayer on the Interacting leaf, or the leaf still at its start angle: the game may be mid-animation
     private const float LeftLeafRestDegrees = 1f; // the leaf is "at its start angle" within this of the Open or Shut pose
     private const float LeftLeafHumanMeters = 6f; // a player this close to the door may be operating it (remote interactions set no InteractingPlayer)
     private const float LeftLeafMovedDegrees = 0.25f;
@@ -171,7 +171,7 @@ public partial class MovementSystem
     /// </summary>
     private void TrackInteractingLeaf(Agent agent, Door door)
     {
-        if (!door.enabled || !door.Operatable || HumanNearDoor(door)) return;
+        if (!door.enabled || !door.Operatable || OperationInteraction.IsOwned(door) || HumanNearDoor(door)) return;
 
         var id = door.GetInstanceID();
         var now = Time.time;
@@ -189,7 +189,7 @@ public partial class MovementSystem
 
         track.LastSeen = now;
         _leafTracks[id] = track;
-        var held = door.InteractingPlayer != null;
+        var held = IsHeldByPlayer(door);
         var shutAngle = door.GetAngle(EDoorState.Shut);
         var openAngle = door.GetAngle(EDoorState.Open);
         // A leaf still at its start pose has not begun to move: the game waits 0.5 s plus the handle animation first, and a key unlock stands longer.
@@ -299,16 +299,31 @@ public partial class MovementSystem
         var doorPos = door.transform.position;
         var dx = doorPos.x - position.x;
         var dz = doorPos.z - position.z;
-        Log.Warning($"DOOR SKIP: {agent} door={door.Id} reason={reason} state={door.DoorState} operatable={door.Operatable} enabled={door.enabled} held={(door.InteractingPlayer != null ? "yes" : "no")} angle={door.CurrentAngle:F1} dist={Mathf.Sqrt(dx * dx + dz * dz):F2}m dy={doorPos.y - position.y:F2}m stuck={agent.Stuck.Soft.DoorWindow:F2}s");
+        Log.Warning($"DOOR SKIP: {agent} door={door.Id} reason={reason} state={door.DoorState} operatable={door.Operatable} enabled={door.enabled} held={(IsHeldByPlayer(door) ? "yes" : "no")} angle={door.CurrentAngle:F1} dist={Mathf.Sqrt(dx * dx + dz * dz):F2}m dy={doorPos.y - position.y:F2}m stuck={agent.Stuck.Soft.DoorWindow:F2}s");
+    }
+
+    /// <summary>
+    /// True while a player is operating the interactive object: its state is Interacting AND <c>InteractingPlayer</c> is set and
+    /// alive. The game never clears <c>InteractingPlayer</c> (it stays the last user after the interaction ends), so a Shut or
+    /// Open door with a user is NOT held; vanilla's BotDoorOpener does not read it at all, it goes by the state and
+    /// <c>Operatable</c> only (raid 30: 94 DOOR SKIPs "held-by-player state=Shut", 69 of them with the stuck
+    /// window at 0.75 s or more, so bots stood against shut doors for the rest of the raid).
+    /// </summary>
+    internal static bool IsHeldByPlayer(WorldInteractiveObject door)
+    {
+        if (door.DoorState != EDoorState.Interacting) return false;
+        var user = door.InteractingPlayer;
+        if (user == null) return false;
+        return user is not Player player || player.HealthController is { IsAlive: true };
     }
 
     /// <summary>Why the state guard of HandleDoors refused <paramref name="door"/>; null for a plain Open door.</summary>
     private static string DoorStateSkipReason(Agent agent, Door door)
     {
-        if (door.InteractingPlayer != null) return "held-by-player";
         if (!door.enabled) return "disabled";
         if (!door.Operatable) return "not-operatable";
-        if (door.DoorState == EDoorState.Interacting) return "interacting";
+        if (OperationInteraction.IsOwned(door)) return "owned-by-operation";
+        if (door.DoorState == EDoorState.Interacting) return IsHeldByPlayer(door) ? "held-by-player" : "interacting-no-user";
         if (door.DoorState == EDoorState.Open)
             return agent.Stuck.Soft.DoorWindow >= DoorSkipStuckSeconds ? "open-while-stuck" : null;
         return "state-guard";

@@ -313,7 +313,7 @@ internal sealed partial class RushPlan : IObjectiveWork
             _actor.Look.Type = LookType.Position;
             if (!_actor.IsDormant) LookSystem.LookToPoint(_actor, reach.Point, 360f);
             var now = Time.time;
-            if (now < _interactAt || !door.Operatable || door.DoorState == EDoorState.Interacting || door.InteractingPlayer != null) return true;
+            if (now < _interactAt || !door.Operatable || door.DoorState == EDoorState.Interacting || OperationInteraction.IsOwned(door)) return true;
             _interactAt = now + 5;
             if (++_attempts > 3) return Skip(squad, waypoints, "door interaction failed");
             if (door.DoorState == EDoorState.Locked)

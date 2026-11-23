@@ -534,7 +534,7 @@ public partial class MovementSystem
             var bounds = collider.bounds;
             bounds.Expand(GhostDoorBoundsPadding);
             if (!bounds.Contains(pos) && !(bounds.IntersectRay(ray, out var hitDist) && hitDist <= GhostDoorLookahead)) continue;
-            if (!door.enabled || !door.Operatable || door.InteractingPlayer != null) continue;
+            if (!door.enabled || !door.Operatable || OperationInteraction.IsOwned(door)) continue;
             if (IsGhostDoorPending(door)) continue;
 
             if (state == EDoorState.Locked) GhostUnlockDoor(agent, door);
@@ -1045,14 +1045,14 @@ public partial class MovementSystem
             // Also reject doors mid-animation (state=Interacting) — the door is already opening / closing
             // and BSG silently no-ops a second ExecuteInteraction call against an in-flight transition. The
             // DoorWatch diagnostic on Woods saw 3/3 interactions hit doors already in the Interacting
-            // state, all 3 watch-timeouts at 3s with state still=Interacting. The original guard checked
-            // InteractingPlayer != null which handles a player actively pressing F on the door, but the
-            // state can remain Interacting for ~1s AFTER the player releases / the AI lets go, with
-            // InteractingPlayer back to null — that's the window we were hitting.
+            // state, all 3 watch-timeouts at 3s with state still=Interacting. InteractingPlayer is NOT a guard: the game
+            // never clears it, so a Shut door a player once used keeps a user for the rest of the raid (raid 30). A door is
+            // busy only while Interacting (IsHeldByPlayer tells a live user from a leaf nobody operates) or while a
+            // multistep OperationInteraction owns it (its unlock runs on a Locked door, so the state alone does not show it).
             if (door.DoorState == EDoorState.Interacting)
                 TrackInteractingLeaf(agent, door);
 
-            if (!(door.InteractingPlayer == null && door.enabled && door.Operatable
+            if (!(door.enabled && door.Operatable && !OperationInteraction.IsOwned(door)
                   && door.DoorState != EDoorState.Open && door.DoorState != EDoorState.Interacting))
             {
                 LogDoorSkip(agent, door, DoorStateSkipReason(agent, door));
@@ -1161,7 +1161,7 @@ public partial class MovementSystem
     internal bool OpenObjectiveDoor(Agent agent, Door door)
     {
         if (door == null || !door.Operatable || door.DoorState != EDoorState.Shut
-            || door.InteractingPlayer != null) return false;
+            || OperationInteraction.IsOwned(door)) return false;
         if (agent.IsDormant)
         {
             if (IsGhostDoorPending(door)) return false;
