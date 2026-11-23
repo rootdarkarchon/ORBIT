@@ -1401,7 +1401,7 @@ public partial class MovementSystem
     /// <summary>
     /// True if the bot's forward ray crosses the doorway threshold — distance ≤ 3 m to door center AND
     /// the bot's forward direction (path next-corner or velocity) sweeps through the doorway frame
-    /// segment (Close1 ↔ Close2_Normal projected onto XZ). Replaces the previous segment-intersection
+    /// segment (Open1 ↔ Open2, the doorway with the leaf shut, projected onto XZ). Replaces the previous segment-intersection
     /// test against pre-computed path segments: that test failed when the path was stale or short, and
     /// missed bots driven by BSG nav directly (Movement.Path null). In practice the old test let bots
     /// walk through most doors while only registering a couple of DoorWatch entries.
@@ -1449,8 +1449,9 @@ public partial class MovementSystem
             agentPos.y,
             agentPos.z + forward.z * ForwardRayLength);
 
-        // Crosses the doorway threshold segment (Close1 ↔ Close2_Normal) projected onto XZ.
-        if (PathHelper.Segments2dIntersectXZ(agentPos, rayEnd, doorLink.Close1, doorLink.Close2_Normal))
+        // Crosses the doorway threshold segment (Open1 ↔ Open2: the doorway with the leaf shut; Close1 ↔ Close2_Normal is the
+        // swung-open leaf) projected onto XZ. HandleDoors only reaches this for doors that are not Open or Interacting.
+        if (PathHelper.Segments2dIntersectXZ(agentPos, rayEnd, doorLink.Open1, doorLink.Open2))
             return true;
 
         // Fallback: ray the door's own collider. The threshold segment is a thin line at the frame's
