@@ -176,15 +176,19 @@ public class SoftStuck
     public SoftStuckStatus Status = SoftStuckStatus.None;
     public float LastUpdate;
     public float Timer;
-    /// <summary>Stuck-door gate decision already logged this episode (cleared by <see cref="Reset"/>).</summary>
-    public bool DoorGateLogged;
+    /// <summary>
+    /// Leaky accumulator of "pressed against something" seconds (0..2): grows while the agent wants to move and does not,
+    /// drains at half speed while it moves, cleared when it wants no movement. Unlike <see cref="Timer"/> it survives the
+    /// single moving frame of a bot jittering against a door leaf; the stuck-door fallback reads it.
+    /// </summary>
+    public float DoorWindow;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void Reset()
     {
         Status = SoftStuckStatus.None;
         Timer = 0f;
-        DoorGateLogged = false;
+        // DoorWindow is deliberately not reset here: it drains and clears in SoftStuckRemediation.Update.
     }
 
     public override string ToString()

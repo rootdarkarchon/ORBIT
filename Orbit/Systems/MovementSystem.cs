@@ -1008,15 +1008,7 @@ public partial class MovementSystem
             {
                 try
                 {
-                    watch.Door.DoorState = EDoorState.Open;
-                    // Physically snap the leaf to its open pose: on headless the BSG open animation never
-                    // runs for bot interactions, leaving state Open with a visually shut leaf (and the
-                    // occlusion portal open). Mirrors BSG's breach completion — DoorState + CurrentAngle +
-                    // interaction-result event.
-                    watch.Door.CurrentAngle = watch.Door.GetAngle(EDoorState.Open);
-                    EFT.GlobalEvents.GlobalEventsController.CreateEvent<EFT.GlobalEvents.InteractiveObjectInteractionResultEvent>()
-                        .Invoke(watch.Door, EDoorState.Open);
-                    Orbit.Api.OrbitDoorEvents.Raise(watch.Door, Orbit.Api.OrbitDoorEvents.Operation.Finalize);
+                    SnapDoorState(watch.Door, EDoorState.Open);
                     Log.Debug($"DoorWatch: finalized door Id={watch.Door.Id} Interacting → Open after {watch.Kind} window (bot interactions never finalize door state) — leaf snapped open");
                 }
                 catch (System.Exception e)
@@ -1057,9 +1049,15 @@ public partial class MovementSystem
             // InteractingPlayer != null which handles a player actively pressing F on the door, but the
             // state can remain Interacting for ~1s AFTER the player releases / the AI lets go, with
             // InteractingPlayer back to null — that's the window we were hitting.
+            if (door.DoorState == EDoorState.Interacting)
+                TrackInteractingLeaf(agent, door);
+
             if (!(door.InteractingPlayer == null && door.enabled && door.Operatable
                   && door.DoorState != EDoorState.Open && door.DoorState != EDoorState.Interacting))
+            {
+                LogDoorSkip(agent, door, DoorStateSkipReason(agent, door));
                 continue;
+            }
 
             // Only open doors the bot is actively heading toward — distance + forward-cone check.
             // Without this gate, every bot in a hallway would pop every door they brush past just because
@@ -1067,7 +1065,11 @@ public partial class MovementSystem
             // segment-intersection test missed ~80 % of doors in practice).
             // A soft-stuck bot pressed against a shut leaf on its path opens it without needing speed: the forward
             // test can't see a door the bot is wedged on (raid 15: 221 s against a double-door leaf).
-            if (!IsBotApproachingDoor(agent, doorLink) && !IsStuckAgainstDoor(agent, doorLink)) continue;
+            if (!IsBotApproachingDoor(agent, doorLink) && !WantsPassDoor(agent, doorLink) && !IsStuckAgainstDoor(agent, doorLink))
+            {
+                if (IsNearOrStuckAtDoor(agent, door)) LogDoorSkip(agent, door, "not-approaching");
+                continue;
+            }
 
             // Locked doors: only PMCs may attempt to unlock. Scavs/bosses/ raiders don't carry door keys in
             // their loadouts, and even if ExecuteInteraction silently fails without a key, letting every bot poll the
@@ -1076,10 +1078,17 @@ public partial class MovementSystem
             if (door.DoorState == EDoorState.Locked)
             {
                 var role = agent.Bot?.Profile?.Info?.Settings?.Role;
-                if (!role.HasValue || !role.Value.IsPMC()) continue;
+                if (!role.HasValue || !role.Value.IsPMC())
+                {
+                    LogDoorSkip(agent, door, "locked-non-pmc");
+                    continue;
+                }
 
                 if ((door.transform.position - agent.Position).sqrMagnitude > DoorKeyUnlockMaxDistanceSqr)
+                {
+                    LogDoorSkip(agent, door, "locked-key-distance");
                     continue;
+                }
 
                 // Unlock for ANY PMC at a carver-opened door, not only the granting squad: the carver is shared
                 // per door, so another bot would otherwise phase through the still-locked leaf (bots ignore door
@@ -1136,11 +1145,14 @@ public partial class MovementSystem
                     StartDoorWatch(agent, door, "Unlock");
                     continue; // next tick: door is Shut → normal Open path runs
                 }
+                LogDoorSkip(agent, door, "locked-not-granted");
                 continue;
             }
 
             if (OpenDoor(agent, door))
                 StartDoorWatch(agent, door, "Open");
+            else if (!(_doorInteractCooldown.TryGetValue(door.GetInstanceID(), out var openedAt) && Time.time - openedAt < DoorInteractCooldownSeconds))
+                LogDoorSkip(agent, door, "open-refused");
         }
 
         return foundDoors;
@@ -1474,47 +1486,8 @@ public partial class MovementSystem
         return Vector3.zero;
     }
 
-    private const float StuckDoorSeconds = 0.5f;
     private const float StuckDoorReachSqr = 1.25f * 1.25f;
-    private const float StuckDoorMinCos = 0.5f; // within 60° of the path heading
     private const float StuckTimerStaleSeconds = 0.2f; // soft-stuck gap that drops the timer
-
-    /// <summary>
-    /// Soft-stuck for <see cref="StuckDoorSeconds"/> with the door panel within arm's reach AND on the path
-    /// ahead (either leaf of a double door: each leaf is its own voxel door link). Needs no velocity, so it
-    /// covers a bot wedged on a shut leaf whose forward ray misses the threshold. "Ahead" = the panel's
-    /// closest point within 60° of the heading to the next corner, or that corner lies beyond the doorway.
-    /// </summary>
-    private static bool IsStuckAgainstDoor(Agent agent, NavMeshDoorLink doorLink)
-    {
-        var soft = agent.Stuck.Soft;
-        // SoftStuckRemediation only runs after HandleDoors in the tick and drops a stale timer on its next
-        // update; a timer left over from before the agent went inactive (e.g. INK layer) must not count.
-        if (soft.Timer < StuckDoorSeconds || Time.time - soft.LastUpdate > StuckTimerStaleSeconds) return false;
-        var collider = doorLink.Door.Collider;
-        if (collider == null) return false;
-        var agentPos = agent.Position;
-        var chest = agentPos + Vector3.up;
-        var closest = collider.bounds.ClosestPoint(chest);
-        if ((closest - chest).sqrMagnitude > StuckDoorReachSqr) return false;
-
-        var heading = PathHeading(agent, agentPos);
-        var hasHeading = heading.sqrMagnitude >= 0.04f;
-        var crosses = hasHeading
-            && PathHelper.Segments2dIntersectXZ(agentPos, agentPos + heading, doorLink.Close1, doorLink.Close2_Normal);
-        var toDoor = closest - agentPos;
-        toDoor.y = 0f;
-        // Panel right at/around the bot's centre: pressed against it, count as ahead.
-        var touching = toDoor.sqrMagnitude < 0.01f;
-        var dot = hasHeading && !touching ? Vector3.Dot(heading.normalized, toDoor.normalized) : 0f;
-        var open = hasHeading && (crosses || touching || dot >= StuckDoorMinCos);
-        if (!soft.DoorGateLogged)
-        {
-            soft.DoorGateLogged = true;
-            Log.Warning($"STUCK DOOR GATE: {agent} door={doorLink.Door.Id} corner={(hasHeading ? (agentPos + heading).ToString("F2") : "none")} dot={dot:F2} crosses={(crosses ? "yes" : "no")} touching={(touching ? "yes" : "no")} opened={(open ? "yes" : "no")}");
-        }
-        return open;
-    }
 
     private const float DoorColliderRayLength = 1.5f;
 
@@ -2219,12 +2192,14 @@ public partial class MovementSystem
 
             if (moveSpeed <= 0.01)
             {
+                stuck.DoorWindow = 0f;
                 stuck.Reset();
                 return;
             }
 
             if (deltaTime > staleThreshold)
             {
+                stuck.DoorWindow = 0f;
                 stuck.Reset();
                 return;
             }
@@ -2239,10 +2214,12 @@ public partial class MovementSystem
             var distanceMoved = moveVector.magnitude;
             if (distanceMoved > stuckThreshold)
             {
+                stuck.DoorWindow = Mathf.Max(0f, stuck.DoorWindow - StuckDoorWindowDecay * deltaTime);
                 stuck.Reset();
                 return;
             }
 
+            stuck.DoorWindow = Mathf.Min(StuckDoorWindowCap, stuck.DoorWindow + deltaTime);
             stuck.Timer += deltaTime;
 
             switch (stuck.Status)
