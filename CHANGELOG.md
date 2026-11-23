@@ -25,6 +25,10 @@ Changes on top of ORBIT 3.1.0 so it runs next to INK without SAIN. Behaviour wit
 - The session-end weapon redraw after a swap called the vanilla `BotWeaponSelector.SetSlotItem` with an empty callback. That sets `IsChanging` and only the vanilla `OnWeaponTaken` clears it and rebinds the bot's weapon manager to the new hands controller, so every bot that swapped a weapon kept `IsChanging` set for the rest of the raid and a weapon manager on a released controller. It calls `TakeMainWeapon()` (the vanilla callback) now.
 - The swap, its fast-forward of the hands on a transaction timeout, the session-end redraw and the Ghost hands resync run only while ORBIT's layer owns the bot (`Agent.IsActive`; a dormant ghost keeps it set). A session cancelled because INK's combat layer took the bot used to run the session-end redraw anyway.
 
+## Per-frame inventory checks no longer allocate
+
+- The Ghost sleep check (`NativeGhostSystem.BodyReason`), the inventory-busy check before a body sleeps, the reload recovery poll and the Ghost hands recovery read the bot's active inventory operations directly instead of through EFT's `ItemController.SelectEvents`, a LINQ query that allocates several objects per call even when nothing is active. An SPT-Profiler allocation capture measured about 2,200 such calls per second in raid, 12–18 MB of garbage per 30 s; EFT keeps the GC off in raid, so this went straight into heap growth.
+
 # ORBIT 3.1.0
 
 For SPT 4.1.x. Changes since ORBIT 3.0.0. Fika addon 1.2.0 remains compatible and unchanged.

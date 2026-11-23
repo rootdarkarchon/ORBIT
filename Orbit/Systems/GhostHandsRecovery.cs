@@ -1,6 +1,7 @@
 using EFT;
 using EFT.InventoryLogic;
 using Orbit.Entities;
+using Orbit.Helpers;
 using Orbit.Looting;
 using Orbit.Looting.WeaponSwap;
 using UnityEngine;
@@ -24,7 +25,7 @@ internal static class GhostHandsRecovery
                 || GhostBodyTransition.Busy(player) || bot.Medecine?.Using == true
                 || bot.WeaponManager?.Reload?.Reloading == true || bot.WeaponManager?.Grenades?.ThrowindNow == true)
                 return;
-            foreach (var operation in player.InventoryController.SelectEvents<ItemEventArgs>()) return;
+            if (InventoryEvents.Any(player.InventoryController)) return;
             var selector = bot.WeaponManager?.Selector;
             if (selector == null || !selector.IsWeaponReady) return;
             if (agent.GhostHandsDrawPending)

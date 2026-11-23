@@ -913,13 +913,7 @@ public partial class DormancySystem
         {
             var controller = agent.Player?.InventoryController;
             if (controller == null) return true;
-            ItemEventArgs first = null;
-            var count = 0;
-            foreach (var activeEvent in controller.SelectEvents<ItemEventArgs>())
-            {
-                first ??= activeEvent;
-                count++;
-            }
+            var count = InventoryEvents.Count(controller, out var first);
             if (count == 0)
             {
                 agent.InventoryBusySince = -1f;
