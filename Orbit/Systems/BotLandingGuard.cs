@@ -260,11 +260,11 @@ internal static class BotLandingGuard
         return _nearbyProbes++ < 32;
     }
 
-    internal static bool TryRecover(BotOwner bot, Vector3 surface, string source, Action repath = null)
+    internal static bool TryRecover(BotOwner bot, Vector3 surface, string source, Action repath = null, bool validateGround = false)
     {
         if (bot == null || bot.IsDead || bot.GetPlayer == null) return false;
         if (BelowFloor(bot, surface)) ConfirmFall(bot);
-        if (TryPlace(bot, surface, source, repath)) return true;
+        if (TryPlace(bot, surface, source, repath, validateGround)) return true;
         if (!Corrected(bot)) return false;
         RefreshHumans();
         var seed = new Watch { Bot = bot, Surface = surface, Landing = surface };

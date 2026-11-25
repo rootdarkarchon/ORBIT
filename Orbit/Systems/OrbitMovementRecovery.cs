@@ -36,10 +36,22 @@ internal sealed class OrbitMovementRecovery
     private const float FallSuppressSeconds = 1f;
     private float _airborneSince = -1f, _suppressFallUntil, _nextFallAttempt;
     private Vector3 _lastGrounded, _airborneFrom, _offMeshFrom;
-    private bool _hasGrounded;
+    private bool _hasGrounded, _airborneFromGrounded;
+    private float _lastGroundedAt, _airborneFromAt;
     private string _bailReason;
     private int _bailCount;
     private float _onMeshSince = -1f;
+
+    // The last NavMesh point the body stood on with physical support (the anchor's conditions without its
+    // 0.5 s wait). Unlike the anchor it survives Recovered() and Suspend(), so a hand-off to INK or a
+    // teleport never leaves a fall with nowhere to return to; TryFallbackPoint bounds how far and old it may be.
+    private Vector3 _supported;
+    private float _supportedAt;
+    private bool _hasSupported;
+    private const float FallbackMetres = 40f;
+    private const float FallbackHeight = 15f;
+    private const float FallbackSeconds = 300f;
+    internal const string FallbackNone = "no-fallback";
 
     /// <summary>Places this bot must not route over again (rescued edges, refused ledge corners).</summary>
     internal readonly AvoidPoints Avoid = new();
@@ -84,6 +96,7 @@ internal sealed class OrbitMovementRecovery
         {
             _airborneSince = -1f;
             _lastGrounded = position;
+            _lastGroundedAt = Time.time;
             _hasGrounded = true;
             return null;
         }
@@ -91,7 +104,9 @@ internal sealed class OrbitMovementRecovery
         if (_airborneSince < 0f)
         {
             _airborneSince = now;
+            _airborneFromGrounded = _hasGrounded;
             _airborneFrom = _hasGrounded ? _lastGrounded : position;
+            _airborneFromAt = _hasGrounded ? _lastGroundedAt : now;
         }
         if (!airborneAllowed || now < _suppressFallUntil || now - _airborneSince < AirborneSeconds) return null;
         if (context.FreefallTime >= FreefallSeconds) return TriggerFreefall;
@@ -100,11 +115,59 @@ internal sealed class OrbitMovementRecovery
 
     /// <summary>The anchor lies within <paramref name="metres"/> (horizontally) of the point and is at most <paramref name="seconds"/> old.</summary>
     internal bool AnchorWithin(Vector3 point, float metres, float seconds)
+        => HasAnchor && Within(Anchor, _anchorAt, point, metres, seconds);
+
+    /// <summary>The recorded <paramref name="at"/> is at most <paramref name="seconds"/> old and <paramref name="recorded"/> lies within <paramref name="metres"/> (horizontally) of <paramref name="point"/>.</summary>
+    internal static bool Within(Vector3 recorded, float at, Vector3 point, float metres, float seconds)
     {
-        if (!HasAnchor || Time.time - _anchorAt > seconds) return false;
-        var dx = Anchor.x - point.x;
-        var dz = Anchor.z - point.z;
+        if (Time.time - at > seconds) return false;
+        var dx = recorded.x - point.x;
+        var dz = recorded.z - point.z;
         return dx * dx + dz * dz <= metres * metres;
+    }
+
+    /// <summary>
+    /// The return point when there is no usable anchor (<see cref="TryReturnPoint"/> said no): where the body
+    /// last stood grounded before this fall, else the last physically supported NavMesh point it stood on.
+    /// Null when one is usable, else why none is. Both must be recent, within <see cref="FallbackMetres"/> and
+    /// <see cref="FallbackHeight"/> of the body and on the NavMesh, and the grounded point must also pass the
+    /// physical-floor check (<see cref="BotGroundPlacement.TryResolve"/>), because a body can stand "grounded" on a
+    /// NavMesh triangle that has no floor. Only a fall trigger has a grounded point; the supported point serves
+    /// every trigger. <paramref name="at"/> is when the point was recorded.
+    /// </summary>
+    internal string TryFallbackPoint(BotOwner bot, string trigger, Vector3 position, out Vector3 point, out float at)
+    {
+        point = default;
+        at = 0f;
+        var reason = FallbackNone;
+        if (_airborneFromGrounded && trigger is TriggerUnsupportedFall or TriggerFreefall)
+        {
+            reason = CheckFallback(bot, _airborneFrom, _airborneFromAt, position, true, out point);
+            if (reason == null) { at = _airborneFromAt; return null; }
+        }
+        if (_hasSupported)
+        {
+            var supported = CheckFallback(bot, _supported, _supportedAt, position, false, out point);
+            if (supported == null) { at = _supportedAt; return null; }
+            reason = supported;
+        }
+        point = default;
+        return reason;
+    }
+
+    private static string CheckFallback(BotOwner bot, Vector3 candidate, float at, Vector3 position, bool verifyFloor, out Vector3 point)
+    {
+        point = default;
+        if (Time.time - at > FallbackSeconds) return "fallback-stale";
+        var dx = candidate.x - position.x;
+        var dz = candidate.z - position.z;
+        if (dx * dx + dz * dz > FallbackMetres * FallbackMetres || Mathf.Abs(candidate.y - position.y) > FallbackHeight)
+            return "fallback-far";
+        if (!TrySample(candidate, out var sampled)) return "fallback-off-mesh";
+        if (BotLandingGuard.IsRejected(bot, sampled)) return "fallback-rejected";
+        if (verifyFloor && !BotGroundPlacement.TryResolve(bot.GetPlayer, sampled, out _, out _)) return "fallback-unsupported";
+        point = sampled;
+        return null;
     }
 
     /// <summary>True when the body is off the NavMesh and more than <see cref="BelowAnchorMetres"/> below the anchor.</summary>
@@ -247,6 +310,7 @@ internal sealed class OrbitMovementRecovery
         if (!BotGroundPlacement.HasSupport(mover._owner?.GetPlayer)
             || BotLandingGuard.IsRejected(mover._owner, point))
         { _supportedSince = -1f; return true; }
+        RememberSupported(point);
         if (_supportedSince < 0f) _supportedSince = Time.time;
         if (Time.time - _supportedSince < 0.5f) return true;
         HasAnchor = true;
@@ -254,6 +318,13 @@ internal sealed class OrbitMovementRecovery
         _anchorAt = Time.time;
         SeedNativePosition(mover, point);
         return true;
+    }
+
+    private void RememberSupported(Vector3 point)
+    {
+        _supported = point;
+        _supportedAt = Time.time;
+        _hasSupported = true;
     }
 
     internal bool TryPrepareHandoff(Vector3 position, BotMover mover)
@@ -269,6 +340,7 @@ internal sealed class OrbitMovementRecovery
         if (mover == null || !TrySample(position, out var point)
             || !BotGroundPlacement.HasSupport(mover._owner?.GetPlayer)
             || BotLandingGuard.IsRejected(mover._owner, point)) return false;
+        RememberSupported(point);
         SeedNativePosition(mover, point);
         return true;
     }
@@ -386,7 +458,8 @@ internal sealed class OrbitMovementRecovery
 
     internal void Suspend()
     {
-        // Native combat or Ghost movement can relocate the body. Do not reuse the old anchor.
+        // Native combat or Ghost movement can relocate the body. Do not reuse the old anchor. The last supported
+        // point (_supported) is kept: TryFallbackPoint only uses it while it is still near and recent.
         HasAnchor = false;
         _supportedSince = -1f;
         OnMesh = false;

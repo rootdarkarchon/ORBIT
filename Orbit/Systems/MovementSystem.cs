@@ -1774,13 +1774,23 @@ public partial class MovementSystem
             || trigger == OrbitMovementRecovery.TriggerFreefall;
         if (airborne && !recovery.FallAttemptDue()) return;
         var reason = recovery.TryReturnPoint(out var point);
-        if (reason != null)
+        // No usable anchor (a successful return and every hand-off wipe it): fall back to where the body last
+        // stood grounded, else to its last physically supported NavMesh point, before giving up.
+        var viaFallback = reason != null;
+        var fallbackAt = 0f;
+        if (viaFallback)
         {
-            ReportAnchorReturnBlocked(agent, trigger, reason);
-            return;
+            var fallback = recovery.TryFallbackPoint(agent.Bot, trigger, agent.Position, out point, out fallbackAt);
+            if (fallback != null)
+            {
+                ReportAnchorReturnBlocked(agent, trigger, reason, fallback);
+                return;
+            }
         }
         var edge = recovery.AbandonedPoint(trigger);
-        var fast = airborne && recovery.AnchorWithin(edge, FastReturnMetres, FastReturnSeconds);
+        var fast = airborne && (viaFallback
+            ? OrbitMovementRecovery.Within(point, fallbackAt, edge, FastReturnMetres, FastReturnSeconds)
+            : recovery.AnchorWithin(edge, FastReturnMetres, FastReturnSeconds));
         if (!fast)
         {
             if (agent.Bot.Memory.IsUnderFire || agent.Bot.Memory.GoalEnemy != null)
@@ -1809,7 +1819,7 @@ public partial class MovementSystem
         var from = agent.Position;
         var grounded = context.IsGrounded;
         var freefall = context.FreefallTime;
-        if (!BotLandingGuard.TryRecover(agent.Bot, point, "anchor-return", () => ResumeGroundPlacement(agent)))
+        if (!BotLandingGuard.TryRecover(agent.Bot, point, viaFallback ? "fallback-return" : "anchor-return", () => ResumeGroundPlacement(agent), viaFallback))
         {
             if (!fast) recovery.ProbeFailed();
             ReportAnchorReturnBlocked(agent, trigger, "placement-rejected");
@@ -1825,19 +1835,19 @@ public partial class MovementSystem
         if (airborne) recovery.Avoid.Add(edge);
         ResetAfterRescue(agent);
         Log.Warning($"{agent} movement recovery: returned to validated NavMesh anchor trigger={trigger} from={from} to={agent.Position} surface={point} "
-            + $"edge={edge} fast={fast} grounded={grounded} freefall={freefall:F2}s");
+            + $"edge={edge} fast={fast} source={(viaFallback ? "fallback" : "anchor")} grounded={grounded} freefall={freefall:F2}s");
     }
 
     private const float FastReturnMetres = 8f;
     private const float FastReturnSeconds = 5f;
 
     /// <summary>One line per episode (a few distinct reasons at most): why a wanted anchor return did not happen.</summary>
-    private static void ReportAnchorReturnBlocked(Agent agent, string trigger, string reason)
+    private static void ReportAnchorReturnBlocked(Agent agent, string trigger, string reason, string fallback = null)
     {
         var recovery = agent.Stuck.Recovery;
-        if (!recovery.ShouldReportBail(reason)) return;
+        if (!recovery.ShouldReportBail(fallback ?? reason)) return;
         var context = agent.Player.MovementContext;
-        Log.Warning($"{agent} movement recovery: anchor return blocked trigger={trigger} reason={reason} position={agent.Position} "
+        Log.Warning($"{agent} movement recovery: anchor return blocked trigger={trigger} reason={reason}{(fallback != null ? " fallback=" + fallback : "")} position={agent.Position} "
             + $"anchor={(recovery.HasAnchor ? recovery.Anchor.ToString("F2") : "none")} grounded={context?.IsGrounded} freefall={context?.FreefallTime:F2}s");
     }
 

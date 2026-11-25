@@ -20,6 +20,12 @@ Changes on top of ORBIT 3.1.0 so it runs next to INK without SAIN. Behaviour wit
 - Soft-stuck vault and jump only start from a grounded body.
 - `STUCK DOOR GATE` and every blocked anchor return (`anchor return blocked trigger=... reason=...`, at most three distinct reasons per episode, re-armed after 3 s steady on the mesh) are logged at Warning, so they show with quiet logging. `DoorWatch ... initiated` stays at Info.
 
+## A fall no longer needs an anchor to be undone (INK raid 39, decision 111 (2))
+
+- Every successful return and every hand-off to INK wipes the rescue anchor, which is earned again only after 0.5 s on supported ground. A body that fell in that window logged `anchor return blocked ... reason=no-anchor` and ORBIT gave up (7 bodies sank through a floorless NavMesh corridor on Customs in raid 39, 6 died at y = -96 m).
+- Without an anchor the return now uses a fallback point: where the body last stood grounded before the fall (fall triggers only; it must be on the NavMesh and pass the physical-floor check), else the last NavMesh point it stood on with physical support. That point is recorded at every 0.25 s observation (no 0.5 s wait) and survives the anchor wipes and the hand-off. It must lie within 40 m horizontally and 15 m vertically of the body and be at most 300 s old, and it never is a rejected landing. The same gates as for an anchor apply (the airborne fast path only for a point within 8 m / 5 s of where the body left the ground), and the placement is certified against the physical floor.
+- The blocked-return log line adds `fallback=<reason>` (`no-fallback`, `fallback-stale`, `fallback-far`, `fallback-off-mesh`, `fallback-rejected`, `fallback-unsupported`); a successful return adds `source=fallback|anchor`.
+
 ## The weapon swap no longer leaves the weapon selector stuck, and yields to INK's combat layer (INK raid 22)
 
 - The session-end weapon redraw after a swap called the vanilla `BotWeaponSelector.SetSlotItem` with an empty callback. That sets `IsChanging` and only the vanilla `OnWeaponTaken` clears it and rebinds the bot's weapon manager to the new hands controller, so every bot that swapped a weapon kept `IsChanging` set for the rest of the raid and a weapon manager on a released controller. It calls `TakeMainWeapon()` (the vanilla callback) now.
