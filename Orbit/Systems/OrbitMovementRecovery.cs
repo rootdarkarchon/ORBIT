@@ -51,6 +51,8 @@ internal sealed class OrbitMovementRecovery
     private const float FallbackMetres = 40f;
     private const float FallbackHeight = 15f;
     private const float FallbackSeconds = 300f;
+    private const float OffMeshFallbackMetres = 8f;
+    private const float OffMeshFallbackSeconds = 10f;
     internal const string FallbackNone = "no-fallback";
 
     /// <summary>Places this bot must not route over again (rescued edges, refused ledge corners).</summary>
@@ -129,8 +131,8 @@ internal sealed class OrbitMovementRecovery
     /// <summary>
     /// The return point when there is no usable anchor (<see cref="TryReturnPoint"/> said no): where the body
     /// last stood grounded before this fall, else the last physically supported NavMesh point it stood on.
-    /// Null when one is usable, else why none is. Both must be recent, within <see cref="FallbackMetres"/> and
-    /// <see cref="FallbackHeight"/> of the body and on the NavMesh, and the grounded point must also pass the
+    /// Null when one is usable, else why none is. Both must be recent, within <see cref="FallbackMetres"/> (fall
+    /// triggers) or <see cref="OffMeshFallbackMetres"/> (every other trigger) and <see cref="FallbackHeight"/> of the body and on the NavMesh, and the grounded point must also pass the
     /// physical-floor check (<see cref="BotGroundPlacement.TryResolve"/>), because a body can stand "grounded" on a
     /// NavMesh triangle that has no floor. Only a fall trigger has a grounded point; the supported point serves
     /// every trigger. <paramref name="at"/> is when the point was recorded.
@@ -140,14 +142,19 @@ internal sealed class OrbitMovementRecovery
         point = default;
         at = 0f;
         var reason = FallbackNone;
-        if (_airborneFromGrounded && trigger is TriggerUnsupportedFall or TriggerFreefall)
+        var fall = trigger is TriggerUnsupportedFall or TriggerFreefall;
+        // A body that merely stands off the mesh (the 2 s rule, e.g. just released by INK) may only go back to a
+        // point it left a moment ago; a fall may go farther back.
+        var metres = fall ? FallbackMetres : OffMeshFallbackMetres;
+        var seconds = fall ? FallbackSeconds : OffMeshFallbackSeconds;
+        if (_airborneFromGrounded && fall)
         {
-            reason = CheckFallback(bot, _airborneFrom, _airborneFromAt, position, true, out point);
+            reason = CheckFallback(bot, _airborneFrom, _airborneFromAt, position, true, metres, seconds, out point);
             if (reason == null) { at = _airborneFromAt; return null; }
         }
         if (_hasSupported)
         {
-            var supported = CheckFallback(bot, _supported, _supportedAt, position, false, out point);
+            var supported = CheckFallback(bot, _supported, _supportedAt, position, false, metres, seconds, out point);
             if (supported == null) { at = _supportedAt; return null; }
             reason = supported;
         }
@@ -155,13 +162,14 @@ internal sealed class OrbitMovementRecovery
         return reason;
     }
 
-    private static string CheckFallback(BotOwner bot, Vector3 candidate, float at, Vector3 position, bool verifyFloor, out Vector3 point)
+    private static string CheckFallback(BotOwner bot, Vector3 candidate, float at, Vector3 position, bool verifyFloor,
+        float maxMetres, float maxSeconds, out Vector3 point)
     {
         point = default;
-        if (Time.time - at > FallbackSeconds) return "fallback-stale";
+        if (Time.time - at > maxSeconds) return "fallback-stale";
         var dx = candidate.x - position.x;
         var dz = candidate.z - position.z;
-        if (dx * dx + dz * dz > FallbackMetres * FallbackMetres || Mathf.Abs(candidate.y - position.y) > FallbackHeight)
+        if (dx * dx + dz * dz > maxMetres * maxMetres || Mathf.Abs(candidate.y - position.y) > FallbackHeight)
             return "fallback-far";
         if (!TrySample(candidate, out var sampled)) return "fallback-off-mesh";
         if (BotLandingGuard.IsRejected(bot, sampled)) return "fallback-rejected";
