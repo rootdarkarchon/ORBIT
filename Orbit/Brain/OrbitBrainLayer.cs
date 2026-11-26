@@ -88,6 +88,17 @@ public class OrbitBrainLayer : CustomLayer
         _combatLayerNames = set;
     }
 
+    /// <summary>
+    /// True while the bot's current BigBrain layer is a combat layer (SAIN's, INK's or a listed name). Dormancy never puts such a bot to sleep: the combat layer outranks ORBIT's layer (priority 19) even on an inactive body, drives it
+    /// with no animator behind it and, while it is current, ORBIT's ghost walk stops (<see cref="OnLayerChanged"/> clears <c>Agent.IsActive</c>), so a ghost taken by a combat layer can never walk to a floor it can wake on
+    /// (INK raid 46 slot 17: asleep from 95 s, taken at 122 s, 62 deferred wakes over 620 s).
+    /// </summary>
+    public static bool InCombatLayer(BotOwner bot)
+    {
+        var name = bot?.Brain?.BaseBrain?.CurLayerInfo?.Name();
+        return name != null && _combatLayerNames.Contains(name);
+    }
+
     public static void AddExcludedRoleSubstring(string sub)
     {
         if (!string.IsNullOrEmpty(sub)) _excludedRoleSubstrings.Add(sub);
