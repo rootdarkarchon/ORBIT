@@ -51,7 +51,7 @@ public static class WeaponSwapper
     /// strip mods off rejected weapons before the swap fires. Returns the candidate's score so callers can
     /// rank multiple would-swap weapons against each other.
     /// </summary>
-    public static WouldSwapResult WouldSwap(BotOwner bot, Weapon candidate, Item rootSource)
+    public static WouldSwapResult WouldSwap(BotOwner bot, Weapon candidate, Item rootSource, ISet<string> lootedIds = null)
     {
         // "Bots keep their spawn weapons": no looted weapon is ever a swap candidate. Rejected weapons still
         // go through the strip/bag path, and the post-swap loadout collapses to the current one so mags/ammo
@@ -76,15 +76,9 @@ public static class WeaponSwapper
 
         var mapId = Singleton<OrbitManager>.Instance?.MapId;
         var weights = MapWeaponWeights.Resolve(mapId);
-        var sourceItems = new List<Item>(WeaponScorer.Walk(rootSource));
-        // Candidate ammo pool = bot inventory + corpse loot — post-swap the bot keeps their own rounds AND
-        // inherits the corpse's via phase 1 drain. Without this union the candidate is scored against the
-        // corpse's tiny carry (typically 1 mag worth) while the bot's current weapons are scored against the
-        // full inventory (1000+ rounds when ammo boxes are involved), producing a structural ~+18
-        // count_score bias against ANY candidate regardless of actual weapon quality. See WeaponScorer for
-        // the formula.
+        // Candidate ammo pool = what the bot will really own after the swap, see BuildCandidatePool.
         var inventoryItems = CollectBotInventoryAmmoPool(bot);
-        var candidatePool = CombineAmmoPools(inventoryItems, sourceItems);
+        var candidatePool = BuildCandidatePool(bot, candidate, rootSource, inventoryItems, lootedIds);
         var candidateScore = WeaponScorer.Score(candidate, candidatePool, weights);
 
         var isBotScav = profile.Side == EPlayerSide.Savage && !profile.WillBeAPlayerScav();
@@ -139,7 +133,7 @@ public static class WeaponSwapper
         return new WouldSwapResult(false, candidateScore);
     }
 
-    public static async Task<Outcome> TryHandleAsync(BotOwner bot, Weapon candidate, Item rootSource, CancellationToken ct, bool dormant = false)
+    public static async Task<Outcome> TryHandleAsync(BotOwner bot, Weapon candidate, Item rootSource, CancellationToken ct, bool dormant = false, ISet<string> lootedIds = null)
     {
         LootActorGuard.RequireOrbitOwned(bot, ct);
         if (ServerConfig.Loot.KeepSpawnWeapons) return Outcome.NotApplicable;
@@ -154,7 +148,7 @@ public static class WeaponSwapper
 
         var outcome = isBotScav
             ? await TryEquipIntoFirstEmptySlotAsync(bot, candidate, nick, ct)
-            : await EvaluateAndPerformAsync(bot, candidate, rootSource, nick, ct, dormant);
+            : await EvaluateAndPerformAsync(bot, candidate, rootSource, nick, ct, dormant, lootedIds);
         LootActorGuard.RequireOrbitOwned(bot, ct);
         if (outcome == Outcome.Swapped)
         {
@@ -297,7 +291,7 @@ public static class WeaponSwapper
     }
 
 
-    private static async Task<Outcome> EvaluateAndPerformAsync(BotOwner bot, Weapon candidate, Item rootSource, string nick, CancellationToken ct, bool dormant = false)
+    private static async Task<Outcome> EvaluateAndPerformAsync(BotOwner bot, Weapon candidate, Item rootSource, string nick, CancellationToken ct, bool dormant = false, ISet<string> lootedIds = null)
     {
         LootActorGuard.RequireOrbitOwned(bot, ct);
         var equipment = bot.GetPlayer.Inventory.Equipment;
@@ -318,8 +312,7 @@ public static class WeaponSwapper
             return Outcome.Skipped;
 
         var inventoryItems = CollectBotInventoryAmmoPool(bot);
-        var sourceItems = new List<Item>(WeaponScorer.Walk(rootSource));
-        var candidatePool = CombineAmmoPools(inventoryItems, sourceItems);
+        var candidatePool = BuildCandidatePool(bot, candidate, rootSource, inventoryItems, lootedIds);
         var candidateScore = WeaponScorer.Score(candidate, candidatePool, weights, $"{nick}:CAND");
 
         // No-downgrade guard: if the candidate's ammo is sub-threshold and the bot already has a high-pen
@@ -480,11 +473,11 @@ public static class WeaponSwapper
 
     // BSG's TryRunNetworkTransaction can hang indefinitely on weapon ops; the await is raced against this
     // timeout and the hands controller is fast-forwarded on expiry to release any pending op.
-    private const int NetworkTransactionTimeoutMs = 3000;
+    internal const int NetworkTransactionTimeoutMs = 3000;
 
     // Settle window after a successful inventory transaction; chaining ops without this produces "Can not
     // execute" build failures and main-thread stalls.
-    private const int PostTransactionSettleMs = 2500;
+    internal const int PostTransactionSettleMs = 2500;
 
     internal static async Task<bool> RunGuardedTransactionAsync<T>(BotOwner bot, OperationResult<T> op, string label, string nick, CancellationToken ct)
         where T : IOperationResult
@@ -992,21 +985,28 @@ public static class WeaponSwapper
     }
 
     /// <summary>
-    /// Concatenate the bot's inventory ammo pool with the corpse / container source tree to get the
-    /// post-swap ammo pool a CANDIDATE weapon will be able to feed from. No de-duplication needed —
-    /// `WeaponScorer.CollectUsableAmmo` filters by mag-slot compatibility and caliber, so an item showing
-    /// up twice would still only contribute its stack once on the bot side. The two sources are physically
-    /// distinct (bot vs. corpse) so they shouldn't share item references anyway.
+    /// The ammo pool a CANDIDATE weapon is scored against: everything the bot carries now, the candidate's own
+    /// subtree (its loaded magazine and chambered round), and the reserve step's reachable items (a magazine of the
+    /// corpse, or loose rounds, that the bot takes with the room it has or makes). The rest of the corpse is not
+    /// counted: the bot will not own it. With <c>loot.reserve_magazine_on_swap</c> off the corpse's whole subtree
+    /// counts, as before. `WeaponScorer.CollectUsableAmmo` filters by mag-slot compatibility and caliber, so an item
+    /// showing up twice still contributes its stack once.
     /// </summary>
-    private static List<Item> CombineAmmoPools(List<Item> inventoryItems, List<Item> sourceItems)
+    private static List<Item> BuildCandidatePool(BotOwner bot, Weapon candidate, Item rootSource, List<Item> inventoryItems, ISet<string> lootedIds)
     {
-        var combined = new List<Item>((inventoryItems?.Count ?? 0) + (sourceItems?.Count ?? 0));
-        if (inventoryItems != null) combined.AddRange(inventoryItems);
-        if (sourceItems != null) combined.AddRange(sourceItems);
-        return combined;
+        var pool = new List<Item>(inventoryItems);
+        if (!ServerConfig.Loot.ReserveMagazineOnSwap)
+        {
+            pool.AddRange(WeaponScorer.Walk(rootSource));
+            return pool;
+        }
+        pool.AddRange(WeaponScorer.Walk(candidate));
+        foreach (var item in MagazineReserve.ReachableItems(bot, candidate, rootSource, inventoryItems, lootedIds))
+            pool.AddRange(WeaponScorer.Walk(item));
+        return pool;
     }
 
-    private static List<Item> CollectBotInventoryAmmoPool(BotOwner bot)
+    internal static List<Item> CollectBotInventoryAmmoPool(BotOwner bot)
     {
         var list = new List<Item>();
         var equipment = bot.GetPlayer?.Inventory?.Equipment;

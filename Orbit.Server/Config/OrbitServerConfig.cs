@@ -165,6 +165,8 @@ public class LootConfig
     public float DetectDistance { get; set; } = 80f;
     public bool CorpseRequiresSightOrSquadKill { get; set; } = true;
     public bool KeepSpawnWeapons { get; set; }
+    public bool ReserveMagazineOnSwap { get; set; } = true;
+    public bool CleanMagazinesOnSwap { get; set; } = true;
 
     public bool ExtractPmc { get; set; } = true;
     public bool ExtractPlayerScav { get; set; } = true;
