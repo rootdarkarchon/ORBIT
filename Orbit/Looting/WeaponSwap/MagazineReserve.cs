@@ -310,6 +310,7 @@ internal static class MagazineReserve
         catch (System.OperationCanceledException) { throw; }
         catch (System.Exception e)
         {
+            done.TrySetResult(false); // a synchronous throw after TrackTransaction must not leave the tracked transaction open
             LootActorGuard.RequireOrbitOwned(bot, ct);
             Log.Warning($"MAG RESERVE.Throw({nick}): throwing {item.LocalizedName()} THREW {e}");
             return false;
