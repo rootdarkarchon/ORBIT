@@ -51,7 +51,7 @@ public static class WeaponSwapper
     /// strip mods off rejected weapons before the swap fires. Returns the candidate's score so callers can
     /// rank multiple would-swap weapons against each other.
     /// </summary>
-    public static WouldSwapResult WouldSwap(BotOwner bot, Weapon candidate, Item rootSource, ISet<string> lootedIds = null)
+    public static WouldSwapResult WouldSwap(BotOwner bot, Weapon candidate, Item rootSource, ISet<string> lootedIds = null, bool dormant = false)
     {
         // "Bots keep their spawn weapons": no looted weapon is ever a swap candidate. Rejected weapons still
         // go through the strip/bag path, and the post-swap loadout collapses to the current one so mags/ammo
@@ -78,7 +78,7 @@ public static class WeaponSwapper
         var weights = MapWeaponWeights.Resolve(mapId);
         // Candidate ammo pool = what the bot will really own after the swap, see BuildCandidatePool.
         var inventoryItems = CollectBotInventoryAmmoPool(bot);
-        var candidatePool = BuildCandidatePool(bot, candidate, rootSource, inventoryItems, lootedIds);
+        var candidatePool = BuildCandidatePool(bot, candidate, rootSource, inventoryItems, lootedIds, dormant);
         var candidateScore = WeaponScorer.Score(candidate, candidatePool, weights);
 
         var isBotScav = profile.Side == EPlayerSide.Savage && !profile.WillBeAPlayerScav();
@@ -312,7 +312,7 @@ public static class WeaponSwapper
             return Outcome.Skipped;
 
         var inventoryItems = CollectBotInventoryAmmoPool(bot);
-        var candidatePool = BuildCandidatePool(bot, candidate, rootSource, inventoryItems, lootedIds);
+        var candidatePool = BuildCandidatePool(bot, candidate, rootSource, inventoryItems, lootedIds, dormant);
         var candidateScore = WeaponScorer.Score(candidate, candidatePool, weights, $"{nick}:CAND");
 
         // No-downgrade guard: if the candidate's ammo is sub-threshold and the bot already has a high-pen
@@ -992,7 +992,7 @@ public static class WeaponSwapper
     /// counts, as before. `WeaponScorer.CollectUsableAmmo` filters by mag-slot compatibility and caliber, so an item
     /// showing up twice still contributes its stack once.
     /// </summary>
-    private static List<Item> BuildCandidatePool(BotOwner bot, Weapon candidate, Item rootSource, List<Item> inventoryItems, ISet<string> lootedIds)
+    private static List<Item> BuildCandidatePool(BotOwner bot, Weapon candidate, Item rootSource, List<Item> inventoryItems, ISet<string> lootedIds, bool dormant)
     {
         var pool = new List<Item>(inventoryItems);
         if (!ServerConfig.Loot.ReserveMagazineOnSwap)
@@ -1001,7 +1001,7 @@ public static class WeaponSwapper
             return pool;
         }
         pool.AddRange(WeaponScorer.Walk(candidate));
-        foreach (var item in MagazineReserve.ReachableItems(bot, candidate, rootSource, inventoryItems, lootedIds))
+        foreach (var item in MagazineReserve.ReachableItems(bot, candidate, rootSource, inventoryItems, lootedIds, dormant))
             pool.AddRange(WeaponScorer.Walk(item));
         return pool;
     }

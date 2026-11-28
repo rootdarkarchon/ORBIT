@@ -31,6 +31,11 @@ internal static class MagazineReserve
     private const int DefaultReserveRounds = 30;
     private const int MaxReserveRoundStacks = 2;
     private const int MaxRoomActions = 2;
+    private const int MaxUnloadSteps = 12;
+
+    // Lifting a stack off a magazine to put it back: no merging, or the stack's identity would be lost.
+    private const ItemManipulator.EMoveItemOrder UnmergedOrder = ItemManipulator.EMoveItemOrder.IgnoreItemParent
+        | ItemManipulator.EMoveItemOrder.PrioritizeTargetsOrder;
 
     private static readonly EquipmentSlot[] WeaponSlots =
     {
@@ -134,18 +139,34 @@ internal static class MagazineReserve
     /// <summary>
     /// The part of <see cref="WantedItems"/> the bot can really take: items that fit its inventory now or after room
     /// is made (a dry run, nothing moves). This is the ammo a swap candidate's score may count besides its own
-    /// loaded magazine.
+    /// loaded magazine. The wanted items are planned together: free cells and room candidates used for one item are
+    /// not counted again for the next. <paramref name="dormant"/> mirrors <see cref="TakeAsync"/>: a sleeper cannot
+    /// drop onto the ground.
     /// </summary>
-    internal static List<Item> ReachableItems(BotOwner bot, Weapon candidate, Item rootSource, List<Item> inventoryItems, ISet<string> lootedIds)
+    internal static List<Item> ReachableItems(BotOwner bot, Weapon candidate, Item rootSource, List<Item> inventoryItems, ISet<string> lootedIds, bool dormant)
     {
         var wanted = WantedItems(candidate, rootSource, inventoryItems, out _);
-        if (wanted.Count == 0) return wanted;
-        var carried = CarriedWeapons(bot, candidate);
         var reachable = new List<Item>(wanted.Count);
+        var equipment = Equipment(bot);
+        if (wanted.Count == 0 || equipment == null) return reachable;
+        var carried = CarriedWeapons(bot, candidate);
+        var freeCells = FreeCells(equipment);
+        var claimed = new HashSet<string>();
         foreach (var item in wanted)
         {
-            if (FitsNow(bot, item) || FindRoom(bot, item, carried, lootedIds, rootSource, true, null).Kind != RoomKind.None)
+            var cells = item.Width * item.Height;
+            // A round stack can merge into a stack the bot holds and need no cell.
+            if (FitsNow(bot, item) && (item is Ammo || freeCells >= cells))
+            {
+                freeCells -= cells;
                 reachable.Add(item);
+                continue;
+            }
+            var room = FindRoom(bot, item, carried, lootedIds, rootSource, !dormant, claimed);
+            if (room.Kind == RoomKind.None) continue;
+            claimed.Add(room.Item.Id);
+            freeCells += room.Item.Width * room.Item.Height - cells;
+            reachable.Add(item);
         }
         return reachable;
     }
@@ -156,8 +177,9 @@ internal static class MagazineReserve
 
     /// <summary>
     /// Takes the reserve for <paramref name="candidate"/> from <paramref name="rootSource"/> into the bot, making room
-    /// when needed. Runs before the weapon swap, so the bot's weapons and hands are untouched. Each outcome is one
-    /// <c>MAG RESERVE</c> line; a refusal never blocks the swap.
+    /// when needed. Runs after the weapon swap returned Swapped, so the weapon is really carried (the dormant and
+    /// hands refusals have run by then) and the displaced weapon is gone from the bot's slots. Each outcome is one
+    /// <c>MAG RESERVE</c> line; a refusal changes nothing about the swap.
     /// </summary>
     /// <param name="lootedIds">Ids of the items this bot looted; only those may be dropped to make room.</param>
     /// <param name="dormant">A sleeping bot never drops onto the ground (its body is inactive).</param>
@@ -244,7 +266,7 @@ internal static class MagazineReserve
             }
             default:
             {
-                var ok = await ThrowAsync(bot, ic, moved, ct);
+                var ok = await ThrowAsync(bot, ic, moved, nick, ct);
                 return ok ? $"; made room by dropping looted {movedName} on the ground" : null;
             }
         }
@@ -252,27 +274,46 @@ internal static class MagazineReserve
 
     /// <summary>
     /// Throws <paramref name="item"/> onto the ground with the same native inventory operation the no-backpack
-    /// exfil drop uses, and waits for its callback.
+    /// exfil drop uses, under the same guard as <see cref="WeaponSwapper.RunGuardedTransactionAsync{T}"/>: the callback
+    /// is tracked as an in-flight transaction, a timeout fast-forwards the hands, and a late callback is observed.
     /// </summary>
-    private static async Task<bool> ThrowAsync(BotOwner bot, InventoryController ic, Item item, CancellationToken ct)
+    private static async Task<bool> ThrowAsync(BotOwner bot, InventoryController ic, Item item, string nick, CancellationToken ct)
     {
+        LootActorGuard.RequireOrbitOwned(bot, ct);
         var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var timeoutCts = new CancellationTokenSource(WeaponSwapper.NetworkTransactionTimeoutMs);
+        using var waitCts = CancellationTokenSource.CreateLinkedTokenSource(ct, timeoutCts.Token);
         try
         {
+            var transaction = LootActorGuard.TrackTransaction(bot, done.Task);
             ic.ThrowItem(item, false, result => done.TrySetResult(result.Succeed));
+            var thrown = await LootActorGuard.AwaitTransaction(transaction, waitCts.Token);
+            LootActorGuard.RequireOrbitOwned(bot, ct);
+            if (!thrown)
+            {
+                Log.Warning($"MAG RESERVE.Throw({nick}): throwing {item.LocalizedName()} was refused");
+                return false;
+            }
+            Singleton<BotRoster>.Instance?.GetAgent(bot)?.LootHandler?.ReportInventoryProgress(ct);
+            await Task.Delay(WeaponSwapper.PostTransactionSettleMs, ct);
+            LootActorGuard.RequireOrbitOwned(bot, ct);
+            return true;
         }
-        catch (System.Exception e)
+        catch (System.OperationCanceledException) when (!ct.IsCancellationRequested && timeoutCts.IsCancellationRequested)
         {
-            Log.Warning($"MAG RESERVE: throwing {item.LocalizedName()} threw {e.Message}");
+            LootActorGuard.RequireOrbitOwned(bot, ct);
+            Log.Warning($"MAG RESERVE.Throw({nick}): throwing {item.LocalizedName()} timed out after {WeaponSwapper.NetworkTransactionTimeoutMs}ms, fast-forwarding hands controller");
+            try { bot.GetPlayer.FastForwardCurrentOperations(); }
+            catch (System.Exception ffEx) { Log.Warning($"MAG RESERVE.Throw({nick}): FastForward THREW {ffEx.Message}"); }
             return false;
         }
-        var finished = await Task.WhenAny(done.Task, Task.Delay(WeaponSwapper.NetworkTransactionTimeoutMs, ct));
-        LootActorGuard.RequireOrbitOwned(bot, ct);
-        if (finished != done.Task || !done.Task.Result) return false;
-        Singleton<BotRoster>.Instance?.GetAgent(bot)?.LootHandler?.ReportInventoryProgress(ct);
-        await Task.Delay(WeaponSwapper.PostTransactionSettleMs, ct);
-        LootActorGuard.RequireOrbitOwned(bot, ct);
-        return true;
+        catch (System.OperationCanceledException) { throw; }
+        catch (System.Exception e)
+        {
+            LootActorGuard.RequireOrbitOwned(bot, ct);
+            Log.Warning($"MAG RESERVE.Throw({nick}): throwing {item.LocalizedName()} THREW {e}");
+            return false;
+        }
     }
 
     #endregion
@@ -282,8 +323,9 @@ internal static class MagazineReserve
     /// <summary>
     /// Picks the cheapest way to free a spot for <paramref name="item"/> (which does not fit now): the smallest
     /// non-essential item of the rig or pockets that the backpack can take, else the lowest-value looted item that
-    /// the corpse (or, awake, the ground) can take. A candidate must cover the footprint of <paramref name="item"/>,
-    /// so the freed cells fit it. Candidates in <paramref name="tried"/> are skipped. No side effects.
+    /// the corpse (or, when <paramref name="allowGround"/>, the ground) can take. A candidate qualifies only when the
+    /// spot it leaves fits <paramref name="item"/> (see <see cref="Frees"/>). Candidates in <paramref name="tried"/>
+    /// are skipped. No side effects.
     /// </summary>
     private static Room FindRoom(BotOwner bot, Item item, List<Weapon> carried, ISet<string> lootedIds,
         Item corpseRoot, bool allowGround, ISet<string> tried)
@@ -298,7 +340,7 @@ internal static class MagazineReserve
             foreach (var candidate in GridItems(equipment, MoveSourceSlots))
             {
                 if (tried != null && tried.Contains(candidate.Id)) continue;
-                if (Covers(candidate, item) && !IsEssential(candidate, carried)) movable.Add(candidate);
+                if (!IsEssential(candidate, carried) && Frees(candidate, item)) movable.Add(candidate);
             }
             // Smallest footprint first, then the cheaper one: the least disruptive item that frees enough.
             movable.Sort((a, b) =>
@@ -318,7 +360,7 @@ internal static class MagazineReserve
         foreach (var candidate in GridItems(equipment, DropSourceSlots))
         {
             if (tried != null && tried.Contains(candidate.Id)) continue;
-            if (lootedIds.Contains(candidate.Id) && Covers(candidate, item) && !IsEssential(candidate, carried)) droppable.Add(candidate);
+            if (lootedIds.Contains(candidate.Id) && !IsEssential(candidate, carried) && Frees(candidate, item)) droppable.Add(candidate);
         }
         droppable.Sort((a, b) => ItemPriceLookup.GetPrice(a).CompareTo(ItemPriceLookup.GetPrice(b)));
         var corpseContainers = CorpseContainers(corpseRoot);
@@ -402,10 +444,75 @@ internal static class MagazineReserve
 
     private static InventoryEquipment Equipment(BotOwner bot) => bot.GetPlayer?.Inventory?.Equipment;
 
-    /// <summary>True when <paramref name="freed"/> leaves a rectangle at least as large as <paramref name="item"/>, either way up.</summary>
-    private static bool Covers(Item freed, Item item)
-        => (freed.Width >= item.Width && freed.Height >= item.Height)
-        || (freed.Width >= item.Height && freed.Height >= item.Width);
+    /// <summary>
+    /// True when taking <paramref name="freed"/> out of its grid leaves a spot <paramref name="item"/> fits, either way
+    /// up, and the grid's filter accepts <paramref name="item"/>. Read from the grid's real layout (each neighbour's
+    /// location and rotated size), so cells next to the freed item count too.
+    /// </summary>
+    private static bool Frees(Item freed, Item item)
+    {
+        if (freed.Parent?.Container is not Grid grid) return false;
+        try
+        {
+            if (!grid.CheckCompatibility(item)) return false;
+            var width = grid.GridWidth;
+            var height = grid.GridHeight;
+            var used = new bool[width, height];
+            foreach (var child in grid.Items)
+            {
+                if (child == null || ReferenceEquals(child, freed)) continue;
+                // A neighbour whose place cannot be read makes the answer unknown: no.
+                if (child.Parent is not GridItemAddress address || address.LocationInGrid == null) return false;
+                var location = address.LocationInGrid;
+                var size = child.CalculateRotatedSize(location.r);
+                for (var x = location.x; x < location.x + size.X && x < width; x++)
+                    for (var y = location.y; y < location.y + size.Y && y < height; y++)
+                        used[x, y] = true;
+            }
+            return FitsAnywhere(used, item.Width, item.Height) || FitsAnywhere(used, item.Height, item.Width);
+        }
+        catch (System.Exception)
+        {
+            return false; // BSG's grid and filter probes can throw on odd containers; unknown means no
+        }
+    }
+
+    private static bool FitsAnywhere(bool[,] used, int itemWidth, int itemHeight)
+    {
+        var width = used.GetLength(0);
+        var height = used.GetLength(1);
+        for (var x = 0; x + itemWidth <= width; x++)
+        {
+            for (var y = 0; y + itemHeight <= height; y++)
+            {
+                var free = true;
+                for (var dx = 0; dx < itemWidth && free; dx++)
+                    for (var dy = 0; dy < itemHeight && free; dy++)
+                        free = !used[x + dx, y + dy];
+                if (free) return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>Free cells in the grids of the rig, pockets and backpack.</summary>
+    private static int FreeCells(InventoryEquipment equipment)
+    {
+        var free = 0;
+        foreach (var slotKind in DropSourceSlots)
+        {
+            if (equipment.GetSlot(slotKind)?.ContainedItem is not CompoundItem container || container.Grids == null) continue;
+            foreach (var grid in container.Grids)
+            {
+                if (grid == null) continue;
+                free += grid.GridWidth * grid.GridHeight;
+                if (grid.Items == null) continue;
+                foreach (var child in grid.Items)
+                    if (child != null) free -= child.Width * child.Height;
+            }
+        }
+        return free;
+    }
 
     #endregion
 
@@ -460,57 +567,106 @@ internal static class MagazineReserve
         Item corpseRoot, bool dormant, string nick, CancellationToken ct)
     {
         var acceptors = carried.FindAll(weapon => FitsSlot(weapon.GetMagazineSlot(), magazine));
-        var stacks = new List<Ammo>();
-        if (magazine.Cartridges?.Items != null)
-            foreach (var round in magazine.Cartridges.Items)
-                if (round is Ammo ammo) stacks.Add(ammo);
         var description = Describe(magazine);
+        // A stack must leave when no weapon that accepts the magazine chambers it. With no accepting weapon the
+        // magazine is dropped, so only the stacks a carried weapon chambers must leave (the rest goes with it).
+        bool Leaves(Ammo stack) => acceptors.Count > 0 ? !Chambers(acceptors, stack) : Chambers(carried, stack);
 
-        string unloaded = null, dropped = null, stuck = null;
-        foreach (var stack in stacks)
+        string unloaded = null, dropped = null, stuck = null, putBack = null, leftLoose = null;
+        var lifted = new List<Ammo>();
+        // StackSlot.Remove only takes the top stack, so the magazine is emptied from Cartridges.Last downward and
+        // re-read after every transaction (as UnloadAmmoInstantly does), until no stack that must leave remains.
+        for (var step = 0; step < MaxUnloadSteps && AnyLeaves(magazine, Leaves); step++)
         {
-            if (acceptors.Count > 0 && Chambers(acceptors, stack)) continue;
-            var keep = Chambers(carried, stack);
-            // No carried weapon takes the magazine and none chambers these rounds: they leave with the magazine.
-            if (!keep && acceptors.Count == 0) continue;
             LootActorGuard.RequireOrbitOwned(bot, ct);
-            var label = $"{stack.StackObjectsCount}x {stack.LocalizedName()}";
-            var done = keep
-                ? await UnloadStackAsync(bot, ic, stack, nick, ct)
-                : await DiscardAsync(bot, ic, stack, corpseRoot, dormant, nick, ct);
-            if (!done) stuck += $"{(stuck == null ? "" : ", ")}{label}";
-            else if (keep) unloaded += $"{(unloaded == null ? "" : ", ")}{label}";
-            else dropped += $"{(dropped == null ? "" : ", ")}{label}";
+            if (magazine.Cartridges.Last is not Ammo top) break;
+            var label = $"{top.StackObjectsCount}x {top.LocalizedName()}";
+            bool done;
+            if (Leaves(top) && Chambers(carried, top))
+            {
+                done = await UnloadStackAsync(bot, ic, top, ItemManipulator.EMoveItemOrder.UnloadAmmo, nick, ct);
+                if (done) unloaded += Append(unloaded, label);
+            }
+            else if (Leaves(top) || acceptors.Count == 0)
+            {
+                // Rounds nobody chambers, or (no accepting weapon) a stack lying above one that must leave.
+                done = await DiscardAsync(bot, ic, top, corpseRoot, dormant, nick, ct);
+                if (done) dropped += Append(dropped, label);
+            }
+            else
+            {
+                // A stack that stays lies above one that must leave: lift it off and put it back afterwards.
+                done = await UnloadStackAsync(bot, ic, top, UnmergedOrder, nick, ct);
+                if (done) lifted.Add(top);
+            }
+            if (done) continue;
+            stuck = label;
+            break;
         }
 
+        for (var i = lifted.Count - 1; i >= 0; i--)
+        {
+            LootActorGuard.RequireOrbitOwned(bot, ct);
+            var label = $"{lifted[i].StackObjectsCount}x {lifted[i].LocalizedName()}";
+            if (await ReloadStackAsync(bot, ic, magazine, lifted[i], nick, ct)) putBack += Append(putBack, label);
+            else leftLoose += Append(leftLoose, label);
+        }
+
+        // Never drop a magazine that still holds rounds a carried weapon chambers.
         var magazineDropped = false;
-        if (acceptors.Count == 0)
+        var canDrop = acceptors.Count == 0 && stuck == null && !AnyLeaves(magazine, Leaves);
+        if (canDrop)
         {
             LootActorGuard.RequireOrbitOwned(bot, ct);
             magazineDropped = await DiscardAsync(bot, ic, magazine, corpseRoot, dormant, nick, ct);
         }
 
-        if (unloaded == null && dropped == null && stuck == null && acceptors.Count > 0) return;
+        if (acceptors.Count > 0 && unloaded == null && dropped == null && stuck == null && lifted.Count == 0) return;
         var reason = acceptors.Count == 0 ? "no carried weapon accepts it" : "it holds rounds no weapon that accepts it chambers";
         var outcome = (unloaded != null ? $"; unloaded {unloaded} as loose rounds" : "")
             + (dropped != null ? $"; dropped rounds {dropped}" : "")
-            + (stuck != null ? $"; could not move {stuck} (no room or refused)" : "")
-            + (acceptors.Count == 0 ? (magazineDropped ? "; dropped the magazine" : "; could not drop the magazine") : "; the magazine stays");
+            + (putBack != null ? $"; lifted {putBack} off and put it back" : "")
+            + (leftLoose != null ? $"; could not put back {leftLoose}, left as loose rounds" : "")
+            + (stuck != null ? $"; could not move {stuck} (no room or refused), magazine left as it is" : "")
+            + (acceptors.Count == 0 ? (magazineDropped ? "; dropped the magazine" : (stuck == null ? "; could not drop the magazine" : "; kept the magazine")) : "; the magazine stays");
         Log.Always($"MAG CLEAN({nick}): {description}: {reason}{outcome}");
     }
 
-    /// <summary>Moves a cartridge stack out of its magazine into the bot's inventory, the way the game's unload does.</summary>
-    private static async Task<bool> UnloadStackAsync(BotOwner bot, InventoryController ic, Ammo stack, string nick, CancellationToken ct)
+    private static string Append(string list, string label) => list == null ? label : $", {label}";
+
+    private static bool AnyLeaves(Magazine magazine, System.Func<Ammo, bool> leaves)
     {
-        var place = ItemManipulator.QuickFindAppropriatePlace(stack, ic, new[] { Equipment(bot) }, ItemManipulator.EMoveItemOrder.UnloadAmmo, true);
+        if (magazine.Cartridges?.Items == null) return false;
+        foreach (var round in magazine.Cartridges.Items)
+            if (round is Ammo ammo && leaves(ammo)) return true;
+        return false;
+    }
+
+    /// <summary>
+    /// Moves the top cartridge stack of a magazine into the bot's inventory (<c>StackSlot.Remove</c> accepts only the
+    /// top stack, so <paramref name="stack"/> must be <c>Cartridges.Last</c>). <paramref name="order"/> is the game's
+    /// <c>UnloadAmmo</c> for rounds the bot keeps as loose ammo, and a no-merge order for a stack that is put back.
+    /// </summary>
+    private static async Task<bool> UnloadStackAsync(BotOwner bot, InventoryController ic, Ammo stack, ItemManipulator.EMoveItemOrder order, string nick, CancellationToken ct)
+    {
+        var place = ItemManipulator.QuickFindAppropriatePlace(stack, ic, new[] { Equipment(bot) }, order, true);
         if (!place.Succeeded) return false;
         return await WeaponSwapper.RunGuardedTransactionAsync(bot, place, $"MagClean(unload {stack.LocalizedName()})", nick, ct);
+    }
+
+    /// <summary>Puts a stack that was lifted off a magazine back on its top (a stack added to a StackSlot lands on top).</summary>
+    private static async Task<bool> ReloadStackAsync(BotOwner bot, InventoryController ic, Magazine magazine, Ammo stack, string nick, CancellationToken ct)
+    {
+        if (magazine.Cartridges == null) return false;
+        var op = ItemManipulator.Move(stack, magazine.Cartridges.CreateItemAddress(), ic, true);
+        if (!op.Succeeded) return false;
+        return await WeaponSwapper.RunGuardedTransactionAsync(bot, op, $"MagClean(reload {stack.LocalizedName()})", nick, ct);
     }
 
     /// <summary>Throws <paramref name="item"/> onto the ground; a sleeping bot returns it to the corpse instead.</summary>
     private static async Task<bool> DiscardAsync(BotOwner bot, InventoryController ic, Item item, Item corpseRoot, bool dormant, string nick, CancellationToken ct)
     {
-        if (!dormant) return await ThrowAsync(bot, ic, item, ct);
+        if (!dormant) return await ThrowAsync(bot, ic, item, nick, ct);
         var containers = CorpseContainers(corpseRoot);
         if (containers.Count == 0) return false;
         var place = ItemManipulator.QuickFindAppropriatePlace(item, ic, containers, RelocateOrder, true);

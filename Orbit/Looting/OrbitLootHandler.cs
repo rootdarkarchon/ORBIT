@@ -909,7 +909,7 @@ public partial class OrbitLootHandler : MonoBehaviour, ILootHandler
             CheckSession(ct);
             WeaponSwapper.WouldSwapResult verdict;
             using (TransitionPerformance.Measure(TransitionPhase.LootEvaluate))
-                verdict = WeaponSwapper.WouldSwap(_bot, weaponRoot, _currentSourceRoot, _lootedItemIds);
+                verdict = WeaponSwapper.WouldSwap(_bot, weaponRoot, _currentSourceRoot, _lootedItemIds, DormantMode);
             Log.Debug($"OrbitLootHandler.Corpse({Nick}, {corpse.name}): phase2 pre-eval {sourcePath} → {weaponRoot.LocalizedName()} would-swap={verdict.WouldSwap} score={verdict.CandidateScore:F1}");
             if (!verdict.WouldSwap)
             {
@@ -1024,7 +1024,7 @@ public partial class OrbitLootHandler : MonoBehaviour, ILootHandler
             CheckSession(ct);
             WeaponSwapper.WouldSwapResult recheck;
             using (TransitionPerformance.Measure(TransitionPhase.LootEvaluate))
-                recheck = WeaponSwapper.WouldSwap(_bot, best.Value.weapon, _currentSourceRoot, _lootedItemIds);
+                recheck = WeaponSwapper.WouldSwap(_bot, best.Value.weapon, _currentSourceRoot, _lootedItemIds, DormantMode);
             if (!recheck.WouldSwap)
             {
                 Log.Info($"OrbitLootHandler.Corpse({Nick}, {corpse.name}): phase4 SKIP {best.Value.sourcePath} → {best.Value.weapon.LocalizedName()} — no longer beats updated loadout");
@@ -1054,17 +1054,20 @@ public partial class OrbitLootHandler : MonoBehaviour, ILootHandler
             }
             if (recheck.WouldSwap)
             {
-                await MagazineReserve.TakeAsync(_bot, best.Value.weapon, _currentSourceRoot, _lootedItemIds, DormantMode, ct);
-                CheckSession(ct);
                 Log.Info($"OrbitLootHandler.Corpse({Nick}, {corpse.name}): phase4 perform weapon swap — candidate {best.Value.weapon.LocalizedName()} (from corpse {best.Value.sourcePath}); destination decided by WeaponSwapper");
                 _allowWeaponSwapPath = true;
                 try { await TransferItemAsync(new DrainEntry(best.Value.weapon, best.Value.sourcePath), ct); }
                 finally { if (OwnsSession(ct)) _allowWeaponSwapPath = false; }
-                // A weapon that left the bot for the corpse can leave magazines and rounds behind that no carried weapon uses.
-                if (recheck.DisplacedWeapon != null && _swappedWeaponIds.Contains(best.Value.weapon.Id))
+                // Only a swap that went through changes what the bot carries: tidy the magazines of a weapon that
+                // left it, then take the reserve for the weapon that arrived (the swapper's dormant and hands
+                // refusals have run by now, so nothing was moved for a swap that did not happen).
+                if (_swappedWeaponIds.Contains(best.Value.weapon.Id))
                 {
                     CheckSession(ct);
-                    await MagazineReserve.CleanMagazinesAsync(_bot, _currentSourceRoot, DormantMode, ct);
+                    if (recheck.DisplacedWeapon != null)
+                        await MagazineReserve.CleanMagazinesAsync(_bot, _currentSourceRoot, DormantMode, ct);
+                    CheckSession(ct);
+                    await MagazineReserve.TakeAsync(_bot, best.Value.weapon, _currentSourceRoot, _lootedItemIds, DormantMode, ct);
                     CheckSession(ct);
                 }
             }
@@ -1769,7 +1772,7 @@ public partial class OrbitLootHandler : MonoBehaviour, ILootHandler
                 CheckSession(ct);
                 WeaponSwapper.WouldSwapResult verdict;
                 using (TransitionPerformance.Measure(TransitionPhase.LootEvaluate))
-                    verdict = WeaponSwapper.WouldSwap(_bot, w, _currentSourceRoot, _lootedItemIds);
+                    verdict = WeaponSwapper.WouldSwap(_bot, w, _currentSourceRoot, _lootedItemIds, DormantMode);
                 if (!verdict.WouldSwap) continue;
                 _postSwapWeapons.Add(w);
                 if (verdict.DisplacedWeapon != null) displaced.Add(verdict.DisplacedWeapon.Id);
