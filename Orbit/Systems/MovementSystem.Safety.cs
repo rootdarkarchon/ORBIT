@@ -11,8 +11,9 @@ public partial class MovementSystem
     /// <summary>
     /// Per-tick body-support watch for an awake bot. The anchor and off-mesh state refresh on their own 0.25 s
     /// cadence; the support-loss triggers (airborne without floor, free fall, below the anchor) return the
-    /// body to the anchor immediately, the 2 s standing-off-mesh rule keeps covering a body that stands on a
-    /// floor the NavMesh does not describe.
+    /// body to the anchor immediately. The 2 s standing-off-mesh rule only covers a body with no physical
+    /// floor under it: a body that stands on a floor the NavMesh does not describe is left alone. A grounded
+    /// body that sank slightly below (or hangs above) its floor is first raised onto it where it stands.
     /// </summary>
     private void ObserveAwakeRecovery(Agent agent, bool allowReturn = true)
     {
@@ -21,12 +22,43 @@ public partial class MovementSystem
         var refreshed = recovery.Observe(agent.Position, agent.Bot?.Mover);
         // Always tracked, so an airborne episode that begins inside a native jump or vault keeps its clock.
         var trigger = recovery.ObserveSupport(agent.Player, agent.Position, allowReturn);
-        if (!allowReturn) return;
-        // Only a body that stands on a floor the NavMesh does not describe, or has sunk below the floor
-        // near the anchor. Airborne bodies (legal drops included) are left to ObserveSupport.
-        if (trigger == null && refreshed && recovery.BelowAnchor(agent.Position) && StandsUnsupported(agent.Player, recovery.Anchor))
-            trigger = OrbitMovementRecovery.TriggerBelowAnchor;
-        if (trigger != null || refreshed) TryReturnToValidatedAnchor(agent, trigger);
+        if (!allowReturn || trigger == null && !refreshed) return;
+        // Only a body that sank below the floor near the anchor, or stands on nothing. Airborne bodies (legal
+        // drops included) are left to ObserveSupport.
+        if (trigger == null)
+        {
+            if (recovery.BelowAnchor(agent.Position) && StandsUnsupported(agent.Player, recovery.Anchor))
+                trigger = OrbitMovementRecovery.TriggerBelowAnchor;
+            else if (recovery.StandingOffMesh && !BotGroundPlacement.HasSupport(agent.Player))
+                trigger = OrbitMovementRecovery.TriggerOffMesh;
+        }
+        if (trigger == null) return;
+        if (trigger is OrbitMovementRecovery.TriggerBelowAnchor or OrbitMovementRecovery.TriggerOffMesh
+            && TryRaiseToFloor(agent, trigger)) return;
+        TryReturnToValidatedAnchor(agent, trigger);
+    }
+
+    private const float RaiseMaxMetres = 1.2f;
+
+    /// <summary>
+    /// Puts a grounded body that stands off its floor back on the floor certified at its own horizontal
+    /// position, instead of sending it metres away to the anchor. The mesh height there comes from the NavMesh
+    /// (it can lie above or below the physical floor), the landing from the ground placement check, and the move
+    /// is at most <see cref="RaiseMaxMetres"/>. One raise per five seconds; three within 30 s make the rule
+    /// rest for 60 s (the body went down again each time), after which the anchor return takes over.
+    /// </summary>
+    private static bool TryRaiseToFloor(Agent agent, string trigger)
+    {
+        var player = agent.Player;
+        var recovery = agent.Stuck.Recovery;
+        if (player.MovementContext?.IsGrounded != true || GhostBodyTransition.Busy(player) || !recovery.RaiseDue()) return false;
+        var from = agent.Position;
+        if (!OrbitMovementRecovery.TryMeshHeight(from, RaiseMaxMetres, out var meshY)) return false;
+        if (!BotLandingGuard.TryRaise(agent.Bot, new Vector3(from.x, meshY, from.z), RaiseMaxMetres, "floor-raise", out var landing))
+            return false;
+        recovery.Raised();
+        Log.Warning($"{agent} movement recovery: body raised onto its floor trigger={trigger} from={from} to={landing} mesh={meshY:F2}");
+        return true;
     }
 
     private static bool StandsUnsupported(Player player, Vector3 anchor)

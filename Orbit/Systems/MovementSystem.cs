@@ -1754,22 +1754,20 @@ public partial class MovementSystem
 
     /// <summary>
     /// Teleports the body back to its last supported NavMesh anchor. <paramref name="trigger"/> is what
-    /// <see cref="OrbitMovementRecovery.ObserveSupport"/> or the below-anchor check reported, or null for the
-    /// 2 s standing-off-mesh rule. An airborne trigger skips the combat, hands, probe-budget and human-visibility
-    /// gates, but only while the anchor is the place the body walked from a moment ago (within
-    /// <see cref="FastReturnMetres"/> of where it left the ground and at most <see cref="FastReturnSeconds"/>
-    /// old); a farther or older anchor goes through the gated path like any other return.
+    /// <see cref="OrbitMovementRecovery.ObserveSupport"/>, the below-anchor check or the 2 s rule for a body
+    /// that stands off the NavMesh without physical support reported. An airborne trigger skips the combat,
+    /// hands, probe-budget and human-visibility gates, but only while the anchor is the place the body walked
+    /// from a moment ago (within <see cref="FastReturnMetres"/> of where it left the ground and at most
+    /// <see cref="FastReturnSeconds"/> old); a farther or older anchor goes through the gated path like any
+    /// other return. A return is bounded: at most three per 30 s, then the bot rests for 60 s and the
+    /// abandoned place is avoided. A body that is not where it was put (the landing certified but the teleport
+    /// undone) fails the return: the probe backs off and the landing is rejected.
     /// </summary>
     private void TryReturnToValidatedAnchor(Agent agent, string trigger)
     {
         var recovery = agent.Stuck.Recovery;
         var context = agent.Player.MovementContext;
-        if (context == null) return;
-        if (trigger == null)
-        {
-            if (!recovery.StandingOffMesh) return;
-            trigger = OrbitMovementRecovery.TriggerOffMesh;
-        }
+        if (context == null || !recovery.ReturnsAllowed) return;
         var airborne = trigger == OrbitMovementRecovery.TriggerUnsupportedFall
             || trigger == OrbitMovementRecovery.TriggerFreefall;
         if (airborne && !recovery.FallAttemptDue()) return;
@@ -1819,24 +1817,47 @@ public partial class MovementSystem
         var from = agent.Position;
         var grounded = context.IsGrounded;
         var freefall = context.FreefallTime;
-        if (!BotLandingGuard.TryRecover(agent.Bot, point, viaFallback ? "fallback-return" : "anchor-return", () => ResumeGroundPlacement(agent), viaFallback))
+        if (!BotLandingGuard.TryRecover(agent.Bot, point, viaFallback ? "fallback-return" : "anchor-return", () => ResumeGroundPlacement(agent), out var landing))
         {
             if (!fast) recovery.ProbeFailed();
             ReportAnchorReturnBlocked(agent, trigger, "placement-rejected");
             return;
         }
-        recovery.Recovered(agent.Position);
+        var capped = recovery.CountReturn();
+        var observed = agent.Position;
+        var offX = observed.x - landing.x;
+        var offZ = observed.z - landing.z;
+        if (offX * offX + offZ * offZ > ReturnTolerance * ReturnTolerance)
+        {
+            recovery.ReturnFailed(observed, landing);
+            BotLandingGuard.Reject(agent.Bot, landing);
+            if (capped) recovery.Avoid.Add(edge);
+            if (recovery.ShouldReportBail("no-effect"))
+                Log.Warning($"{agent} movement recovery: anchor return had no effect trigger={trigger} from={from} intended={landing} now={observed} source={(viaFallback ? "fallback" : "anchor")}");
+            if (capped) ReportReturnsSuspended(agent, trigger);
+            return;
+        }
+        recovery.Recovered(observed);
         // Keep where the body actually landed (placement can pick a nearby point instead of the anchor) as
         // the next return point, instead of waiting for a new supported interval.
-        if (OrbitMovementRecovery.TrySample(agent.Position, out var landed) && !BotLandingGuard.IsRejected(agent.Bot, landed))
+        if (OrbitMovementRecovery.TrySample(observed, out var landed) && !BotLandingGuard.IsRejected(agent.Bot, landed))
             recovery.SeedAnchor(landed);
         // Only a fall proves the NavMesh over-promises at that edge. A body standing off the mesh may simply
-        // have been pushed, so its first off-mesh sample says nothing about the route.
-        if (airborne) recovery.Avoid.Add(edge);
+        // have been pushed, so its first off-mesh sample says nothing about the route, until the same episode
+        // returns the body again and again.
+        if (airborne || capped) recovery.Avoid.Add(edge);
         ResetAfterRescue(agent);
-        Log.Warning($"{agent} movement recovery: returned to validated NavMesh anchor trigger={trigger} from={from} to={agent.Position} surface={point} "
+        Log.Warning($"{agent} movement recovery: returned to validated NavMesh anchor trigger={trigger} from={from} to={observed} surface={point} "
             + $"edge={edge} fast={fast} source={(viaFallback ? "fallback" : "anchor")} grounded={grounded} freefall={freefall:F2}s");
+        if (capped) ReportReturnsSuspended(agent, trigger);
     }
+
+    private const float ReturnTolerance = 1.5f;
+
+    /// <summary>The episode line: the bot did three anchor returns within 30 s and now rests from them for 60 s.</summary>
+    private static void ReportReturnsSuspended(Agent agent, string trigger)
+        => Log.Warning($"{agent} movement recovery: anchor returns suspended for 60 s after 3 returns within 30 s trigger={trigger} position={agent.Position} "
+            + $"edge={agent.Stuck.Recovery.AbandonedPoint(trigger)}");
 
     private const float FastReturnMetres = 8f;
     private const float FastReturnSeconds = 5f;

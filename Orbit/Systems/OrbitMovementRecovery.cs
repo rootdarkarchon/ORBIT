@@ -449,12 +449,17 @@ internal sealed class OrbitMovementRecovery
         _nextProbe = Time.time + (_failedProbes == 1 ? 5f : _failedProbes == 2 ? 15f : 60f);
     }
 
+    /// <summary>
+    /// A taken return: the next probe waits, the anchor is spent and the airborne clock restarts.
+    /// <paramref name="position"/> is where the body was observed after the teleport. This deliberately does
+    /// not zero the observation cadence: the next observation stays 0.25 s away, so a body that is moved
+    /// back by something else can never produce one return per frame.
+    /// </summary>
     internal void Recovered(Vector3 position)
     {
         _probeOrigin = position;
         _failedProbes = 0;
         _nextProbe = Time.time + 5f;
-        _nextCheck = 0f;
         _supportedSince = -1f;
         HasAnchor = false;
         _bailReason = null;
@@ -462,6 +467,108 @@ internal sealed class OrbitMovementRecovery
         // The teleport lands a quarter metre above the floor; that hop is not a new fall.
         _airborneSince = -1f;
         _suppressFallUntil = Time.time + FallSuppressSeconds;
+    }
+
+    /// <summary>
+    /// A return whose body is not where it was put: the probe backs off (5/15/60 s) from where the body was
+    /// <paramref name="observed"/>, the abandoned <paramref name="intended"/> landing becomes an avoided place and
+    /// the anchor is kept but not re-seeded from the landing.
+    /// </summary>
+    internal void ReturnFailed(Vector3 observed, Vector3 intended)
+    {
+        _probeOrigin = observed;
+        ProbeFailed();
+        Avoid.Add(intended);
+        _supportedSince = -1f;
+    }
+
+    private const float ReturnWindowSeconds = 30f;
+    private const float ReturnRestSeconds = 60f;
+    private const int ReturnWindowMax = 3;
+    private float _returnWindowStart = float.NegativeInfinity, _returnRestUntil;
+    private int _returnWindowCount;
+
+    /// <summary>False while the bot rests from anchor returns after a loop (see <see cref="CountReturn"/>).</summary>
+    internal bool ReturnsAllowed => Time.time >= _returnRestUntil;
+
+    /// <summary>
+    /// Counts one executed anchor return (verified or not). The <see cref="ReturnWindowMax"/>th within
+    /// <see cref="ReturnWindowSeconds"/> ends the episode: no further return for <see cref="ReturnRestSeconds"/>.
+    /// True when this return hit the cap.
+    /// </summary>
+    internal bool CountReturn()
+    {
+        if (Time.time - _returnWindowStart > ReturnWindowSeconds)
+        {
+            _returnWindowStart = Time.time;
+            _returnWindowCount = 0;
+        }
+        if (++_returnWindowCount < ReturnWindowMax) return false;
+        _returnWindowCount = 0;
+        _returnRestUntil = Time.time + ReturnRestSeconds;
+        return true;
+    }
+
+    private const float RaiseSpacingSeconds = 5f;
+    private const float RaiseWindowSeconds = 30f;
+    private const float RaiseRestSeconds = 60f;
+    private const int RaiseWindowMax = 3;
+    private float _nextRaise, _raiseWindowStart = float.NegativeInfinity, _raiseRestUntil;
+    private int _raiseWindowCount;
+
+    /// <summary>
+    /// One local floor raise per <see cref="RaiseSpacingSeconds"/> (it shares the probe budget's spacing, but a
+    /// raise that finds no floor does not delay an anchor return). Reserves the slot.
+    /// </summary>
+    internal bool RaiseDue()
+    {
+        if (Time.time < _raiseRestUntil || Time.time < _nextRaise) return false;
+        _nextRaise = Time.time + RaiseSpacingSeconds;
+        return true;
+    }
+
+    /// <summary>
+    /// A raise moved the body. <see cref="RaiseWindowMax"/> of them within <see cref="RaiseWindowSeconds"/> mean
+    /// the floor cannot be stood on (the body went down again each time): the rule rests for
+    /// <see cref="RaiseRestSeconds"/> and the anchor return takes over.
+    /// </summary>
+    internal void Raised()
+    {
+        var now = Time.time;
+        if (now - _raiseWindowStart > RaiseWindowSeconds)
+        {
+            _raiseWindowStart = now;
+            _raiseWindowCount = 0;
+        }
+        if (++_raiseWindowCount >= RaiseWindowMax)
+        {
+            _raiseRestUntil = now + RaiseRestSeconds;
+            _raiseWindowCount = 0;
+        }
+        // The teleport frame must not certify its own destination, and the hop is not a fall. The off-mesh
+        // clock restarts, so the 2 s rule judges the new height afresh.
+        _supportedSince = -1f;
+        OffMeshSince = -1f;
+        _airborneSince = -1f;
+        _suppressFallUntil = now + FallSuppressSeconds;
+        _nextProbe = Mathf.Max(_nextProbe, now + RaiseSpacingSeconds);
+    }
+
+    /// <summary>
+    /// The NavMesh height at the body's own horizontal position: a mesh point within 0.5 m horizontally and
+    /// <paramref name="vertical"/> metres vertically. The body may stand below or above the mesh by more than
+    /// <see cref="TrySample"/> allows, which is what a local raise corrects.
+    /// </summary>
+    internal static bool TryMeshHeight(Vector3 position, float vertical, out float height)
+    {
+        height = 0f;
+        if (!Finite(position) || !NavMesh.SamplePosition(position, out var hit, vertical, NavMesh.AllAreas)
+            || !Finite(hit.position) || Mathf.Abs(hit.position.y - position.y) > vertical) return false;
+        var dx = hit.position.x - position.x;
+        var dz = hit.position.z - position.z;
+        if (dx * dx + dz * dz > 0.25f) return false;
+        height = hit.position.y;
+        return true;
     }
 
     internal void Suspend()

@@ -15,7 +15,7 @@ internal static class BotLandingGuard
     private sealed class Watch
     {
         internal BotOwner Bot;
-        internal Vector3 Surface, Landing;
+        internal Vector3 Surface, Landing, From;
         internal string Source;
         internal float Started, StableSince = -1f, NextRetry;
         internal int Attempts;
@@ -76,7 +76,7 @@ internal static class BotLandingGuard
         return false;
     }
 
-    private static void Reject(BotOwner bot, Vector3 point)
+    internal static void Reject(BotOwner bot, Vector3 point)
     {
         if (IsRejected(bot, point)) return;
         if (Rejections.Count >= 256) Rejections.RemoveAt(0);
@@ -119,18 +119,47 @@ internal static class BotLandingGuard
     }
 
     internal static bool TryPlace(BotOwner bot, Vector3 surface, string source, Action repath = null, bool validateGround = false)
+        => TryPlace(bot, surface, source, repath, validateGround, out _);
+
+    /// <summary>
+    /// Teleports the body onto <paramref name="surface"/>. With <paramref name="validateGround"/> (or after a confirmed
+    /// fall) the landing is the one <see cref="BotGroundPlacement.TryResolve"/> certifies, else the NavMesh point
+    /// plus a quarter metre. <paramref name="landing"/> is where the body was put.
+    /// </summary>
+    private static bool TryPlace(BotOwner bot, Vector3 surface, string source, Action repath, bool validateGround, out Vector3 landing)
     {
+        landing = default;
         if (bot == null || bot.IsDead || bot.GetPlayer == null || IsRejected(bot, surface)) return false;
         var player = bot.GetPlayer;
         if (!BotGroundPlacement.Finite(surface)) return false;
         var corrected = Corrected(bot);
-        var landing = surface + Vector3.up * (source == "wake" ? 0f : 0.25f);
+        landing = surface + Vector3.up * (source == "wake" ? 0f : 0.25f);
         if ((corrected || validateGround) && !BotGroundPlacement.TryResolve(player, surface, out landing, out var reason))
         {
             Log.Debug($"GROUND PLACEMENT: {bot.Profile.Nickname} rejected source={source} surface={surface} reason={reason}");
             return false;
         }
         Place(bot, surface, landing, source, repath, corrected);
+        return true;
+    }
+
+    /// <summary>
+    /// Moves a body that stands slightly below (or above) its floor onto the floor certified at its own
+    /// horizontal position: <paramref name="surface"/> is the NavMesh point there. Refused when the certified
+    /// landing is more than <paramref name="maxShift"/> metres from the body's height or lies on a rejected spot.
+    /// </summary>
+    internal static bool TryRaise(BotOwner bot, Vector3 surface, float maxShift, string source, out Vector3 landing)
+    {
+        landing = default;
+        if (bot == null || bot.IsDead || bot.GetPlayer == null || IsRejected(bot, surface)) return false;
+        var player = bot.GetPlayer;
+        if (!BotGroundPlacement.TryResolve(player, surface, out landing, out var reason))
+        {
+            Log.Debug($"GROUND PLACEMENT: {bot.Profile.Nickname} rejected source={source} surface={surface} reason={reason}");
+            return false;
+        }
+        if (Mathf.Abs(landing.y - player.Position.y) > maxShift || !ClearOfOtherBodies(bot, landing)) return false;
+        Place(bot, surface, landing, source, null, Corrected(bot));
         return true;
     }
 
@@ -232,11 +261,14 @@ internal static class BotLandingGuard
         var player = bot.GetPlayer;
         var from = player.Position;
         player.Teleport(landing);
+        // Player.Teleport only writes the transform. The native mover must not snap the body back to the
+        // position it linked to before the move.
+        if (bot.Mover != null) OrbitMovementRecovery.InvalidateNativePosition(bot.Mover, landing);
         // Sleeping rescue placements are checked again at wake, when physics resumes.
         if (bot.gameObject.activeSelf)
         {
             Watches.RemoveAll(w => ReferenceEquals(w.Bot, bot));
-            Watches.Add(new Watch { Bot = bot, Surface = surface, Landing = landing, Source = source,
+            Watches.Add(new Watch { Bot = bot, Surface = surface, Landing = landing, From = from, Source = source,
                 Started = Time.time, NextRetry = Time.time + 0.5f, Repath = repath });
         }
         Log.Debug($"GROUND PLACEMENT: {bot.Profile.Nickname} placed source={source} from={from} surface={surface} to={landing} controller={player.CharacterController.GetType().Name} mask={player.MovementContext.GroundMask} corrected={corrected}");
@@ -250,7 +282,7 @@ internal static class BotLandingGuard
         if (!PrepareWake(bot)) return;
         var landing = bot.GetPlayer.Position;
         Watches.RemoveAll(w => ReferenceEquals(w.Bot, bot));
-        Watches.Add(new Watch { Bot = bot, Surface = landing, Landing = landing, Source = "wake",
+        Watches.Add(new Watch { Bot = bot, Surface = landing, Landing = landing, From = landing, Source = "wake",
             Started = Time.time, NextRetry = Time.time + .5f, Repath = repath });
     }
 
@@ -260,16 +292,22 @@ internal static class BotLandingGuard
         return _nearbyProbes++ < 32;
     }
 
-    internal static bool TryRecover(BotOwner bot, Vector3 surface, string source, Action repath = null, bool validateGround = false)
+    /// <summary>
+    /// Puts the body back on a NavMesh point (a recovery return). Every landing is certified by
+    /// <see cref="BotGroundPlacement.TryResolve"/>; after a confirmed fall a nearby certified point may stand in.
+    /// <paramref name="landing"/> is where the body was put.
+    /// </summary>
+    internal static bool TryRecover(BotOwner bot, Vector3 surface, string source, Action repath, out Vector3 landing)
     {
+        landing = default;
         if (bot == null || bot.IsDead || bot.GetPlayer == null) return false;
         if (BelowFloor(bot, surface)) ConfirmFall(bot);
-        if (TryPlace(bot, surface, source, repath, validateGround)) return true;
+        if (TryPlace(bot, surface, source, repath, true, out landing)) return true;
         if (!Corrected(bot)) return false;
         RefreshHumans();
         var seed = new Watch { Bot = bot, Surface = surface, Landing = surface };
         if (TryNearby(seed, Humans, out var nearby, out _, out _))
-            return TryPlace(bot, nearby, source + "-nearby", repath);
+            return TryPlace(bot, nearby, source + "-nearby", repath, true, out landing);
         // No unverified fallback teleport. The normal mover keeps control when no safe point exists.
         return false;
     }
@@ -342,8 +380,19 @@ internal static class BotLandingGuard
         var age = Time.time - watch.Started;
         if (GhostBodyTransition.Busy(player)) return age < 8f;
         var delta = player.Position - watch.Landing;
+        var drift = delta.x * delta.x + delta.z * delta.z;
+        // A body that is back where it came from, far from where it was put, never got there: something undid
+        // the teleport (a landing inside geometry, another actor restoring the transform). The landing is
+        // rejected, so no later return picks the same spot.
+        if (age < PlacementVerifySeconds && drift > PlacementTolerance * PlacementTolerance && NeverArrived(watch, player.Position))
+        {
+            ConfirmFall(bot);
+            Reject(bot, watch.Landing);
+            Log.Warning($"GROUND PLACEMENT: {bot.Profile.Nickname} did not take source={watch.Source} landing={watch.Landing} now={player.Position} from={watch.From} grounded={player.MovementContext.IsGrounded}");
+            return false;
+        }
         // Normal navigation is free to leave the landing. Do not pull a walker back to an old point.
-        if (delta.x * delta.x + delta.z * delta.z > 3f * 3f || delta.y > 1f) return false;
+        if (age >= PlacementVerifySeconds && drift > 3f * 3f || delta.y > 1f) return false;
         if (BotGroundPlacement.HasSupport(player))
         {
             if (watch.StableSince < 0f) watch.StableSince = Time.time;
@@ -393,6 +442,18 @@ internal static class BotLandingGuard
         if (!bot.Memory.IsUnderFire && bot.Memory.GoalEnemy == null) watch.Repath?.Invoke();
         Log.Info($"GROUND PLACEMENT: {bot.Profile.Nickname} local recovery source={watch.Source} to={landing} attempt={watch.Attempts}");
         return true;
+    }
+
+    private const float PlacementVerifySeconds = 1f;
+    private const float PlacementTolerance = 1.5f;
+
+    private static bool NeverArrived(Watch watch, Vector3 position)
+    {
+        var moved = watch.Landing - watch.From;
+        var back = position - watch.From;
+        // A short move cannot tell "undone" from "walked on"; the support checks below judge it.
+        return moved.x * moved.x + moved.z * moved.z > 3f * 3f
+            && back.x * back.x + back.z * back.z <= PlacementTolerance * PlacementTolerance;
     }
 
     private static bool TryNearby(Watch watch, List<Player> humans, out Vector3 surface, out Vector3 landing, out string reason)
