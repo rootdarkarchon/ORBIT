@@ -384,7 +384,7 @@ internal static class BotLandingGuard
         // A body that is back where it came from, far from where it was put, never got there: something undid
         // the teleport (a landing inside geometry, another actor restoring the transform). The landing is
         // rejected, so no later return picks the same spot.
-        if (age < PlacementVerifySeconds && drift > PlacementTolerance * PlacementTolerance && NeverArrived(watch, player.Position))
+        if (age < PlacementVerifySeconds && NeverArrived(watch, player.Position))
         {
             ConfirmFall(bot);
             Reject(bot, watch.Landing);
@@ -405,8 +405,10 @@ internal static class BotLandingGuard
         }
         watch.StableSince = -1f;
         // A column with no floor cannot be seen by BelowFloor (its ray starts in the body's own floorless
-        // column), so a body that is unsupported and 2 m below its landing is a confirmed fall by itself.
-        if (!watch.FallConfirmed && player.Position.y < watch.Landing.y - ConfirmedFallMetres)
+        // column), so a body that is unsupported, 2 m below its landing and has no floor within reach below is a
+        // confirmed fall by itself. A stair or NavMesh descent has a floor below and is judged by BelowFloor.
+        if (!watch.FallConfirmed && player.Position.y < watch.Landing.y - ConfirmedFallMetres
+            && !BotGroundPlacement.HasFloorBelow(player, OrbitMovementRecovery.FloorBelowRange))
         {
             watch.FallConfirmed = true;
             ConfirmFall(bot);
@@ -455,16 +457,23 @@ internal static class BotLandingGuard
     }
 
     private const float PlacementVerifySeconds = 1f;
-    private const float PlacementTolerance = 1.5f;
     private const float ConfirmedFallMetres = 2f;
+    private const float MinUndoneMove = 0.5f;
 
+    /// <summary>
+    /// True when the body is back near where it came from after a placement of at least <see cref="MinUndoneMove"/>:
+    /// within half the move of the origin and more than half the move from the landing. A short move cannot tell
+    /// "undone" from "walked on"; the support checks in the watch tick judge it.
+    /// </summary>
     private static bool NeverArrived(Watch watch, Vector3 position)
     {
         var moved = watch.Landing - watch.From;
+        var movedSqr = moved.x * moved.x + moved.z * moved.z;
+        if (movedSqr < MinUndoneMove * MinUndoneMove) return false;
+        var half = movedSqr * 0.25f;
         var back = position - watch.From;
-        // A short move cannot tell "undone" from "walked on"; the support checks below judge it.
-        return moved.x * moved.x + moved.z * moved.z > 1f * 1f
-            && back.x * back.x + back.z * back.z <= PlacementTolerance * PlacementTolerance;
+        var drift = position - watch.Landing;
+        return back.x * back.x + back.z * back.z <= half && drift.x * drift.x + drift.z * drift.z > half;
     }
 
     private static bool TryNearby(Watch watch, List<Player> humans, out Vector3 surface, out Vector3 landing, out string reason)

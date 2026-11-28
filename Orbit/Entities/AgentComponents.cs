@@ -192,6 +192,15 @@ public class SoftStuck
     /// <summary>Earliest time the verified escape may be tried again for this bot.</summary>
     public float NextEscapeAt;
 
+    /// <summary>When the last stuck-escape write is checked again (it is undone later than the write frame), or -1.</summary>
+    public float EscapeCheckAt = -1f;
+
+    /// <summary>Where the body was before the escape write awaiting its check, and where it was put.</summary>
+    public Vector3 EscapeFrom, EscapeLanding;
+
+    /// <summary>Writes made in the current escape episode (at most <c>StuckEscape.MaxTries</c>).</summary>
+    public int EscapeTries;
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void Reset()
     {

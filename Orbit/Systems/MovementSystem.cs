@@ -1770,10 +1770,20 @@ public partial class MovementSystem
         if (context == null) return;
         var airborne = trigger == OrbitMovementRecovery.TriggerUnsupportedFall
             || trigger == OrbitMovementRecovery.TriggerFreefall;
-        // A fall ignores the 60 s return rest: the rest begins 1-10 s before a body that keeps walking off an edge
-        // falls, and a fall with no return never ends. CountReturn's cap still avoids the edge, FallAttemptDue spaces attempts.
-        if (!airborne && !recovery.ReturnsAllowed) return;
-        if (airborne && !recovery.FallAttemptDue()) return;
+        // A fall ignores the 60 s return rest (it begins 1-10 s before a body that keeps walking off an edge
+        // falls, and a fall with no return never ends) but has its own cap: three fall returns per rest window,
+        // then the body is left to BotLandingGuard's local recovery until the window ends.
+        if (airborne)
+        {
+            if (!recovery.FallReturnsAllowed)
+            {
+                if (recovery.ShouldReportFallSuspended())
+                    Log.Warning($"{agent} movement recovery: fall returns suspended after {OrbitMovementRecovery.FallWindowMax} returns within {OrbitMovementRecovery.FallWindowSeconds:F0} s trigger={trigger} position={agent.Position} edge={recovery.AbandonedPoint(trigger)}");
+                return;
+            }
+            if (!recovery.FallAttemptDue()) return;
+        }
+        else if (!recovery.ReturnsAllowed) return;
         var reason = recovery.TryReturnPoint(out var point);
         // No usable anchor (a successful return and every hand-off wipe it): fall back to where the body last
         // stood grounded, else to its last physically supported NavMesh point, before giving up.
@@ -1827,6 +1837,7 @@ public partial class MovementSystem
             return;
         }
         var capped = recovery.CountReturn();
+        if (airborne) recovery.CountFallReturn();
         var observed = agent.Position;
         var offX = observed.x - landing.x;
         var offZ = observed.z - landing.z;
@@ -2208,6 +2219,7 @@ public partial class MovementSystem
         public void Update(Agent agent)
         {
             var stuck = agent.Stuck.Soft;
+            if (stuck.EscapeCheckAt >= 0f && Time.time >= stuck.EscapeCheckAt) movementSystem.VerifyStuckEscape(agent);
 
             var deltaTime = Time.time - stuck.LastUpdate;
             stuck.LastUpdate = Time.time;

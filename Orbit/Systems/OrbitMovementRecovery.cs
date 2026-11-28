@@ -520,6 +520,39 @@ internal sealed class OrbitMovementRecovery
         return true;
     }
 
+    internal const int FallWindowMax = 3;
+    internal const float FallWindowSeconds = 60f;
+    private float _fallWindowStart = float.NegativeInfinity;
+    private int _fallWindowCount;
+    private bool _fallSuspendReported;
+
+    /// <summary>
+    /// False once <see cref="FallWindowMax"/> fall returns (a fall ignores the anchor-return rest) happened within
+    /// <see cref="FallWindowSeconds"/>; the body is then left to the landing guard's local recovery until the window ends.
+    /// </summary>
+    internal bool FallReturnsAllowed
+        => Time.time - _fallWindowStart > FallWindowSeconds || _fallWindowCount < FallWindowMax;
+
+    /// <summary>Counts one executed fall return (verified or not).</summary>
+    internal void CountFallReturn()
+    {
+        if (Time.time - _fallWindowStart > FallWindowSeconds)
+        {
+            _fallWindowStart = Time.time;
+            _fallWindowCount = 0;
+            _fallSuspendReported = false;
+        }
+        _fallWindowCount++;
+    }
+
+    /// <summary>True once per fall window: the log gets one line when fall returns are suspended.</summary>
+    internal bool ShouldReportFallSuspended()
+    {
+        if (_fallSuspendReported) return false;
+        _fallSuspendReported = true;
+        return true;
+    }
+
     private const float RaiseSpacingSeconds = 5f;
     private const float RaiseWindowSeconds = 30f;
     private const float RaiseRestSeconds = 60f;

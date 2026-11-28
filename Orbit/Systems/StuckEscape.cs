@@ -21,6 +21,10 @@ internal static class StuckEscape
     internal const float StillMetres = 0.05f;
     internal const float CooldownSeconds = 30f;
     internal const float MaxMetres = 1.5f;
+    internal const int MaxTries = 3;
+    internal const float VerifySeconds = 0.5f;
+    internal const float VerifyStaleSeconds = 3f;
+    internal const float UndoneMetres = 0.3f;
     private const float MinMetres = 0.3f;
     private const float SampleMetres = 0.25f;
     private const float LevelMetres = 0.4f;
