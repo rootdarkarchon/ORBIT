@@ -133,17 +133,19 @@ internal static class BotGroundPlacement
     private const float LedgeKneeHeight = 0.35f;
 
     /// <summary>
-    /// Support gate for one path-following step: is there walkable floor under the point
-    /// <paramref name="lookahead"/> metres ahead along <paramref name="heading"/>? A floor up to
+    /// Support gate for one path-following step: is there walkable floor under the whole span walked
+    /// <paramref name="lookahead"/> metres ahead along <paramref name="heading"/>? The span is sampled at its
+    /// end and at two thirds and one third of it, so a hole narrower than the lookahead cannot be stepped over
+    /// between two probes. At each sample, a floor up to
     /// <see cref="LedgeStepDown"/> below the feet (stairs, ramps, kerbs) is fine. A deeper floor is accepted
     /// only when it lies on the NavMesh and either drops no more than <see cref="LedgeSafeDrop"/> onto a floor
     /// of at most 45 degrees (a steep stair run sprinted down), or <see cref="TryResolve"/> certifies the
     /// landing (up to <see cref="LedgeMaxDrop"/>, kept below the 0.75 m below-anchor margin plus the
     /// 0.5 m NavMesh sample and the drop 0.65 s of free fall covers). No floor, or a deeper one, is a
-    /// ledge, unless a knee-high obstacle blocks the step anyway. One ray per call, two when a ledge is
-    /// suspected, no allocation.
+    /// ledge, unless a knee-high obstacle blocks the step anyway. One ray per sample (three per call when the
+    /// floor is there), two more when a ledge is suspected, no allocation.
     /// </summary>
-    /// <param name="point">The probed point (the edge to avoid when this returns true).</param>
+    /// <param name="point">The probed point that failed (the edge to avoid when this returns true).</param>
     /// <param name="reason"><c>no-floor</c> or <c>unsafe-drop</c> when this returns true.</param>
     internal static bool IsLedgeAhead(Player player, Vector3 heading, float lookahead, out Vector3 point, out string reason)
     {
@@ -155,7 +157,21 @@ internal static class BotGroundPlacement
         var length = heading.magnitude;
         if (mask == 0 || !Finite(heading) || length < 0.01f || !Finite(player.Position)) return false;
         var feet = player.Position;
-        point = feet + heading * (lookahead / length);
+        var step = heading * (lookahead / length);
+        for (var sample = LedgeSpanSamples; sample >= 1; sample--)
+        {
+            point = feet + step * ((float)sample / LedgeSpanSamples);
+            if (IsLedgeAt(player, mask, feet, point, out reason)) return true;
+        }
+        point = feet + step;
+        return false;
+    }
+
+    private const int LedgeSpanSamples = 3;
+
+    private static bool IsLedgeAt(Player player, int mask, Vector3 feet, Vector3 point, out string reason)
+    {
+        reason = null;
         // Start above the step height so a kerb in front of the body is not an origin inside its collider.
         var origin = point + Vector3.up * LedgeProbeHeight;
         if (Physics.Raycast(origin, Vector3.down, out var floor, LedgeProbeHeight + LedgeMaxDrop,

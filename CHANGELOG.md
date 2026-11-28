@@ -37,6 +37,15 @@ Changes on top of ORBIT 3.1.0 so it runs next to INK without SAIN. Behaviour wit
 
 - The Ghost sleep check (`NativeGhostSystem.BodyReason`), the inventory-busy check before a body sleeps, the reload recovery poll and the Ghost hands recovery read the bot's active inventory operations directly instead of through EFT's `ItemController.SelectEvents`, a LINQ query that allocates several objects per call even when nothing is active. An SPT-Profiler allocation capture measured about 2,200 such calls per second in raid, 12–18 MB of garbage per 30 s; EFT keeps the GC off in raid, so this went straight into heap growth.
 
+## A fall onto a floorless column is recovered, and a stuck body is moved a step
+
+- A fall ignores the 60 s return rest. The rest begins when three returns happen within 30 s, and a body that keeps walking off the same edge fell right after it started, so no return was ever tried again. The cap still avoids the edge it fell from, and returns stay 0.5 s apart.
+- The fallback return point's height bound is one-sided. A point more than 15 m *below* the body is refused; a certified point above a body that fell is allowed, from any depth. Before, a body more than 15 m under its last supported point was refused as `fallback-far` for the rest of the raid.
+- The ledge gate samples the whole step, not only its end: the floor is probed at one third, two thirds and the full lookahead, so a hole narrower than the lookahead is no longer stepped over between two probes (up to three rays per walking bot per frame).
+- The post-placement watch counts a body that is unsupported and more than 2 m below its landing as a confirmed fall (it used to log `unconfirmed` for a body that fell down a column with no floor, whose own column the floor ray could not see), rejects that landing and keeps the watch up to 30 s for local recovery. A teleport is judged `did not take` when the body is back at its origin after a move of more than 1 m (was 3 m).
+- One `SUPPORT LOST` warning per fall: the trigger, where the body left the ground, its position, whether a floor lies within 2.2 m below and its free-fall time.
+- A soft-stuck body that stands still (less than 5 cm for 1.5 s) after its jump attempt is put on certified ground at most 1.5 m away: rings of 1.4, 1.1 and 0.8 m at 12 angles, starting toward where it wanted to go; each landing needs a NavMesh point within 0.25 m on the body's level, a floor and capsule clearance certified by the ground-placement check, no other body, and clear lines at knee, chest and head height. The write is verified; a body that is not where it was put gets the landing rejected. At most one try per bot per 30 s, one `STUCK ESCAPE` line per try.
+
 # ORBIT 3.1.0
 
 For SPT 4.1.x. Changes since ORBIT 3.0.0. Fika addon 1.2.0 remains compatible and unchanged.

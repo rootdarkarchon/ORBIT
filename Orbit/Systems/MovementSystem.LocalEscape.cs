@@ -245,4 +245,43 @@ public partial class MovementSystem
         Log.Info($"{agent} local escape rescue: teleported {Vector3.Distance(from, agent.Position):F1}m from={from} to={agent.Position} alternateFloor={alternateFloor}");
         return true;
     }
+
+    /// <summary>
+    /// The verified escape for a body that stands still after the soft-stuck jump (<see cref="StuckEscape"/>):
+    /// puts it on a certified spot at most <see cref="StuckEscape.MaxMetres"/> away, checks that the write took,
+    /// and resumes the route. One try per <see cref="StuckEscape.CooldownSeconds"/> per bot, logged once per try.
+    /// Needs a grounded body that no native jump, vault or climb owns. No human gate: the hop is a body length
+    /// or so, not a blink across the map.
+    /// </summary>
+    private bool TryStuckEscape(Agent agent, float stillSeconds)
+    {
+        var soft = agent.Stuck.Soft;
+        var player = agent.Player;
+        if (Time.time < soft.NextEscapeAt || !agent.IsActive || agent.Bot == null || agent.Bot.IsDead
+            || player.MovementContext?.IsGrounded != true || IsNativeTraversal(player)) return false;
+        soft.NextEscapeAt = Time.time + StuckEscape.CooldownSeconds;
+        var from = agent.Position;
+        if (!StuckEscape.TryChoose(agent.Bot, agent.Movement.Target, out var surface, out _))
+        {
+            Log.Warning($"{agent} STUCK ESCAPE: no landing within {StuckEscape.MaxMetres:F1}m position={from} still={stillSeconds:F1}s");
+            return false;
+        }
+        if (!BotLandingGuard.TryPlace(agent.Bot, surface, "stuck-escape", () => ResumeGroundPlacement(agent), true, out var landing))
+        {
+            Log.Warning($"{agent} STUCK ESCAPE: placement refused surface={surface} position={from}");
+            return false;
+        }
+        var offX = agent.Position.x - landing.x;
+        var offZ = agent.Position.z - landing.z;
+        if (offX * offX + offZ * offZ > 0.3f * 0.3f)
+        {
+            BotLandingGuard.Reject(agent.Bot, landing);
+            Log.Warning($"{agent} STUCK ESCAPE: write did not take landing={landing} now={agent.Position} from={from}");
+            return false;
+        }
+        agent.Stuck.Recovery.RecordLocalRescue(from, agent.Position);
+        ResetAfterRescue(agent);
+        Log.Info($"{agent} STUCK ESCAPE: moved {Vector3.Distance(from, agent.Position):F2}m from={from} to={agent.Position} still={stillSeconds:F1}s");
+        return true;
+    }
 }

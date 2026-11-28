@@ -183,11 +183,21 @@ public class SoftStuck
     /// </summary>
     public float DoorWindow;
 
+    /// <summary>When the body began to stand still (inside <c>StuckEscape.StillMetres</c> of <see cref="StillOrigin"/>) while soft-stuck, or -1. Restarted by the jump attempt.</summary>
+    public float StillSince = -1f;
+
+    /// <summary>Where the still window began.</summary>
+    public Vector3 StillOrigin;
+
+    /// <summary>Earliest time the verified escape may be tried again for this bot.</summary>
+    public float NextEscapeAt;
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void Reset()
     {
         Status = SoftStuckStatus.None;
         Timer = 0f;
+        StillSince = -1f;
         // DoorWindow is deliberately not reset here: it drains and clears in SoftStuckRemediation.Update.
     }
 

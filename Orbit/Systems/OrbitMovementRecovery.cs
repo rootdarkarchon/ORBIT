@@ -30,7 +30,7 @@ internal sealed class OrbitMovementRecovery
     internal const string TriggerOffMesh = "off-mesh";
     private const float AirborneSeconds = 0.3f;
     private const float FreefallSeconds = 0.65f;
-    private const float FloorBelowRange = 2.2f;
+    internal const float FloorBelowRange = 2.2f;
     private const float BelowAnchorMetres = 0.75f;
     private const float FallAttemptSeconds = 0.5f;
     private const float FallSuppressSeconds = 1f;
@@ -81,6 +81,16 @@ internal sealed class OrbitMovementRecovery
         return true;
     }
 
+    private bool _supportLossReported;
+
+    /// <summary>True once per airborne episode (re-armed when the body is grounded again): the log gets one support-loss line per fall.</summary>
+    internal bool ShouldReportSupportLoss()
+    {
+        if (_supportLossReported) return false;
+        _supportLossReported = true;
+        return true;
+    }
+
     /// <summary>
     /// Per-tick body-support watch. Returns the trigger that says the body lost support and must go back to the
     /// last supported anchor now, or null. Triggers: continuously airborne for <see cref="AirborneSeconds"/>
@@ -97,6 +107,7 @@ internal sealed class OrbitMovementRecovery
         if (context.IsGrounded)
         {
             _airborneSince = -1f;
+            _supportLossReported = false;
             _lastGrounded = position;
             _lastGroundedAt = Time.time;
             _hasGrounded = true;
@@ -132,7 +143,7 @@ internal sealed class OrbitMovementRecovery
     /// The return point when there is no usable anchor (<see cref="TryReturnPoint"/> said no): where the body
     /// last stood grounded before this fall, else the last physically supported NavMesh point it stood on.
     /// Null when one is usable, else why none is. Both must be recent, within <see cref="FallbackMetres"/> (fall
-    /// triggers) or <see cref="OffMeshFallbackMetres"/> (every other trigger) and <see cref="FallbackHeight"/> of the body and on the NavMesh, and the grounded point must also pass the
+    /// triggers) or <see cref="OffMeshFallbackMetres"/> (every other trigger) of the body, not more than <see cref="FallbackHeight"/> below it (a point above a body that fell is fine) and on the NavMesh, and the grounded point must also pass the
     /// physical-floor check (<see cref="BotGroundPlacement.TryResolve"/>), because a body can stand "grounded" on a
     /// NavMesh triangle that has no floor. Only a fall trigger has a grounded point; the supported point serves
     /// every trigger. <paramref name="at"/> is when the point was recorded.
@@ -169,7 +180,7 @@ internal sealed class OrbitMovementRecovery
         if (Time.time - at > maxSeconds) return "fallback-stale";
         var dx = candidate.x - position.x;
         var dz = candidate.z - position.z;
-        if (dx * dx + dz * dz > maxMetres * maxMetres || Mathf.Abs(candidate.y - position.y) > FallbackHeight)
+        if (dx * dx + dz * dz > maxMetres * maxMetres || candidate.y - position.y < -FallbackHeight)
             return "fallback-far";
         if (!TrySample(candidate, out var sampled)) return "fallback-off-mesh";
         if (BotLandingGuard.IsRejected(bot, sampled)) return "fallback-rejected";

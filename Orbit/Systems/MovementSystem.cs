@@ -1767,9 +1767,12 @@ public partial class MovementSystem
     {
         var recovery = agent.Stuck.Recovery;
         var context = agent.Player.MovementContext;
-        if (context == null || !recovery.ReturnsAllowed) return;
+        if (context == null) return;
         var airborne = trigger == OrbitMovementRecovery.TriggerUnsupportedFall
             || trigger == OrbitMovementRecovery.TriggerFreefall;
+        // A fall ignores the 60 s return rest: the rest begins 1-10 s before a body that keeps walking off an edge
+        // falls, and a fall with no return never ends. CountReturn's cap still avoids the edge, FallAttemptDue spaces attempts.
+        if (!airborne && !recovery.ReturnsAllowed) return;
         if (airborne && !recovery.FallAttemptDue()) return;
         var reason = recovery.TryReturnPoint(out var point);
         // No usable anchor (a successful return and every hand-off wipe it): fall back to where the body last
@@ -2180,7 +2183,7 @@ public partial class MovementSystem
 
     private class StuckRemediation(MovementSystem movementSystem, List<Player> humanPlayers)
     {
-        private readonly SoftStuckRemediation _softRemediation = new(StuckTimerStaleSeconds);
+        private readonly SoftStuckRemediation _softRemediation = new(movementSystem, StuckTimerStaleSeconds);
         private readonly HardStuckRemediation _hardRemediation = new(movementSystem, humanPlayers, 0.2f);
 
         public void Update(Agent agent)
@@ -2195,7 +2198,7 @@ public partial class MovementSystem
         }
     }
 
-    private class SoftStuckRemediation(float staleThreshold)
+    private class SoftStuckRemediation(MovementSystem movementSystem, float staleThreshold)
     {
         private const float SpeedThreshold = 3.5f / 2f; // half the moveSpeed-adjusted expected distance
         private const float VaultAttemptDelay = 1.5f;
@@ -2253,6 +2256,13 @@ public partial class MovementSystem
 
             stuck.DoorWindow = Mathf.Min(StuckDoorWindowCap, stuck.DoorWindow + deltaTime);
             stuck.Timer += deltaTime;
+            var flat = currentPos - stuck.StillOrigin;
+            flat.y = 0f;
+            if (stuck.StillSince < 0f || flat.sqrMagnitude > StuckEscape.StillMetres * StuckEscape.StillMetres)
+            {
+                stuck.StillSince = Time.time;
+                stuck.StillOrigin = currentPos;
+            }
 
             switch (stuck.Status)
             {
@@ -2267,6 +2277,8 @@ public partial class MovementSystem
                     break;
                 case SoftStuckStatus.Vaulting when stuck.Timer >= JumpAttemptDelay && agent.Player.MovementContext?.IsGrounded == true:
                     agent.Movement.AwakeMotion.TraceRecovery(agent, "jump-request", stuck.Timer, distanceMoved, stuckThreshold);
+                    stuck.StillSince = Time.time;
+                    stuck.StillOrigin = currentPos;
                     agent.Movement.AwakeMotion.Jump.Request(agent);
                     Log.Debug($"{agent} is stuck, attempting to jump.");
                     stuck.Status = SoftStuckStatus.Jumping;
@@ -2280,6 +2292,11 @@ public partial class MovementSystem
                 default:
                     break;
             }
+
+            // Jump attempts that end with the body exactly where it was: put it on certified ground a step away.
+            if (stuck.Status is SoftStuckStatus.Jumping or SoftStuckStatus.Failed
+                && Time.time - stuck.StillSince >= StuckEscape.StillSeconds)
+                movementSystem.TryStuckEscape(agent, Time.time - stuck.StillSince);
         }
     }
 

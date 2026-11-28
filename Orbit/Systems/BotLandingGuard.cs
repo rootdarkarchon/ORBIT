@@ -126,7 +126,7 @@ internal static class BotLandingGuard
     /// fall) the landing is the one <see cref="BotGroundPlacement.TryResolve"/> certifies, else the NavMesh point
     /// plus a quarter metre. <paramref name="landing"/> is where the body was put.
     /// </summary>
-    private static bool TryPlace(BotOwner bot, Vector3 surface, string source, Action repath, bool validateGround, out Vector3 landing)
+    internal static bool TryPlace(BotOwner bot, Vector3 surface, string source, Action repath, bool validateGround, out Vector3 landing)
     {
         landing = default;
         if (bot == null || bot.IsDead || bot.GetPlayer == null || IsRejected(bot, surface)) return false;
@@ -404,7 +404,17 @@ internal static class BotLandingGuard
             return age < 8f;
         }
         watch.StableSince = -1f;
-        if (age >= 8f)
+        // A column with no floor cannot be seen by BelowFloor (its ray starts in the body's own floorless
+        // column), so a body that is unsupported and 2 m below its landing is a confirmed fall by itself.
+        if (!watch.FallConfirmed && player.Position.y < watch.Landing.y - ConfirmedFallMetres)
+        {
+            watch.FallConfirmed = true;
+            ConfirmFall(bot);
+            Reject(bot, watch.Landing);
+            Log.Warning($"GROUND PLACEMENT: {bot.Profile.Nickname} fell after source={watch.Source} landing={watch.Landing} now={player.Position} grounded={player.MovementContext.IsGrounded} controller={player.CharacterController.GetType().Name}");
+        }
+        // A confirmed fall keeps its watch up to 30 s so the local recovery below gets its attempts.
+        if (age >= 8f && (!watch.FallConfirmed || age >= 30f))
         {
             // An unsupported landing is never certified just because the watch expired.
             if (Corrected(bot)) Reject(bot, watch.Surface);
@@ -446,13 +456,14 @@ internal static class BotLandingGuard
 
     private const float PlacementVerifySeconds = 1f;
     private const float PlacementTolerance = 1.5f;
+    private const float ConfirmedFallMetres = 2f;
 
     private static bool NeverArrived(Watch watch, Vector3 position)
     {
         var moved = watch.Landing - watch.From;
         var back = position - watch.From;
         // A short move cannot tell "undone" from "walked on"; the support checks below judge it.
-        return moved.x * moved.x + moved.z * moved.z > 3f * 3f
+        return moved.x * moved.x + moved.z * moved.z > 1f * 1f
             && back.x * back.x + back.z * back.z <= PlacementTolerance * PlacementTolerance;
     }
 
@@ -490,7 +501,7 @@ internal static class BotLandingGuard
         return false;
     }
 
-    private static bool ClearOfOtherBodies(BotOwner bot, Vector3 point)
+    internal static bool ClearOfOtherBodies(BotOwner bot, Vector3 point)
     {
         var players = Singleton<GameWorld>.Instance?.AllAlivePlayersList;
         if (players == null) return false;

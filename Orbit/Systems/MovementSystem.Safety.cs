@@ -22,6 +22,11 @@ public partial class MovementSystem
         var refreshed = recovery.Observe(agent.Position, agent.Bot?.Mover);
         // Always tracked, so an airborne episode that begins inside a native jump or vault keeps its clock.
         var trigger = recovery.ObserveSupport(agent.Player, agent.Position, allowReturn);
+        if (trigger is OrbitMovementRecovery.TriggerUnsupportedFall or OrbitMovementRecovery.TriggerFreefall
+            && recovery.ShouldReportSupportLoss())
+            Log.Warning($"{agent} SUPPORT LOST: trigger={trigger} left={recovery.AbandonedPoint(trigger)} position={agent.Position} "
+                + $"floorBelow={BotGroundPlacement.HasFloorBelow(agent.Player, OrbitMovementRecovery.FloorBelowRange)} "
+                + $"freefall={agent.Player.MovementContext.FreefallTime:F2}");
         if (!allowReturn || trigger == null && !refreshed) return;
         // Only a body that sank below the floor near the anchor, or stands on nothing. Airborne bodies (legal
         // drops included) are left to ObserveSupport.
