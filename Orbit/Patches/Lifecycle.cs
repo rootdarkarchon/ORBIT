@@ -142,6 +142,14 @@ public class OrbitDisposePatch : ModulePatch
         }
         finally
         {
+            // These scene caches can outlive the manager, including after partial initialization.
+            Sain.SainPersonality.ClearRaid();
+            Systems.MultiStepAccess.Reset();
+            OperationSwitchReach.Reset();
+            CorpseApproach.ClearRaid();
+            DoorRoutingDiag.Clear();
+            DoorNavMesh.Clear();
+            RotationDiagnostics.Clear();
             try { DebugExport.WorldEnded(); }
             catch (System.Exception e) { Plugin.LogSource.LogWarning("Debug snapshot cleanup failed: " + e.Message); }
         }

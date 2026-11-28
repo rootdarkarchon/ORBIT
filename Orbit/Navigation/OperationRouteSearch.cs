@@ -21,7 +21,7 @@ internal sealed class OperationRouteSearch
     private const int MaxApproachesPerKind = 8;
     private int _completePaths, _checks, _rejected, _invalidQueries;
     private int _noSample, _wrongFloor, _outsideTarget, _noCorners, _tooClose, _noProgress, _visited;
-    private int _outsideScope, _blockedInteraction;
+    private int _outsideScope, _blockedInteraction, _destinationScope;
     private Vector3 _lastRejected;
     private Vector3 _target;
     private bool _localAccess, _groundedTarget;
@@ -30,22 +30,40 @@ internal sealed class OperationRouteSearch
     internal int Samples { get; private set; }
     internal int PartialPaths { get; private set; }
     internal int InvalidPaths { get; private set; }
+    internal int LocalDestinations { get; private set; }
+    internal bool InvalidDestination { get; private set; }
     internal Vector3[] RouteCorners { get; private set; }
     private const int LocalCandidates = 20;
     private const int DirectCandidates = LocalCandidates + 3;
     private const int ExpandedCandidates = 42;
+    private const float MinStagingDistance = 20f;
+
+    internal static bool NearInteraction(Vector3 origin, Vector3 target)
+        => HorizontalDistance(origin, target) <= 15f
+            && Mathf.Abs(origin.y - target.y) <= 2.5f;
+
+    internal static bool AdvancedTowardDoor(float gap, ref float best)
+    {
+        if (gap + .5f >= best) return false;
+        best = gap;
+        return true;
+    }
+
+    internal static bool CanStageFrom(Vector3 origin, Vector3 target)
+        => HorizontalDistance(origin, target) >= MinStagingDistance;
 
     internal string Diagnostics => $"complete={_completePaths} invalidQueries={_invalidQueries} approachChecks={_checks} approachRejected={_rejected}"
         + $" searchTarget={_target} lastRejected={_lastRejected} lastRejection={_lastRejection}"
-        + $" filters=[no-sample:{_noSample},floor:{_wrongFloor},outside-target:{_outsideTarget},no-corners:{_noCorners},near:{_tooClose},no-progress:{_noProgress},visited:{_visited},scope:{_outsideScope},interaction:{_blockedInteraction}] localAccess={_localAccess} groundedTarget={_groundedTarget}";
+        + $" filters=[no-sample:{_noSample},floor:{_wrongFloor},outside-target:{_outsideTarget},no-corners:{_noCorners},near:{_tooClose},no-progress:{_noProgress},visited:{_visited},scope:{_outsideScope},interaction:{_blockedInteraction},destination-scope:{_destinationScope}] localAccess={_localAccess} groundedTarget={_groundedTarget} localDestinations={LocalDestinations} invalidDestination={InvalidDestination}";
 
     internal void Reset()
     {
         _candidate = Samples = PartialPaths = InvalidPaths = 0;
+        LocalDestinations = 0; InvalidDestination = false;
         _complete.Clear(); _partial.Clear();
         _completePaths = _checks = _rejected = _invalidQueries = 0;
         _noSample = _wrongFloor = _outsideTarget = _noCorners = _tooClose = _noProgress = _visited = 0;
-        _outsideScope = _blockedInteraction = 0;
+        _outsideScope = _blockedInteraction = _destinationScope = 0;
         _lastRejected = _target = default; _lastRejection = "none";
         _localAccess = _groundedTarget = false;
         Pending = false;
@@ -55,7 +73,8 @@ internal sealed class OperationRouteSearch
     internal bool Find(Vector3 origin, Vector3 target, out Vector3 point, out bool final,
         int expansion = 0, IReadOnlyList<Vector3> avoided = null, bool floorAware = false, float finalHeightTolerance = 2.5f,
         Func<Vector3, bool> allowedPoint = null, Func<Vector3, bool> finalPoint = null, bool localAccess = false,
-        bool groundedTarget = false)
+        bool groundedTarget = false, bool requireLocalDestination = false,
+        Func<Vector3, bool> destinationScope = null, float destinationRadius = 0, bool stageDisconnectedTarget = false)
     {
         point = default;
         _target = target;
@@ -70,20 +89,29 @@ internal sealed class OperationRouteSearch
         var expandedCandidates = floorAware ? 128 : ExpandedCandidates;
         // Once beside a switch, search the entrance and corners of its small enclosure.
         // Complete final paths may still take any necessary detour around the building.
-        var nearbyAccess = localAccess && HorizontalDistance(origin, target) <= 15f
-            && Mathf.Abs(origin.y - target.y) <= 2.5f;
+        var nearbyAccess = localAccess && NearInteraction(origin, target);
         _localAccess = nearbyAccess;
         var totalCandidates = DirectCandidates + (nearbyAccess ? 16 : expansion * expandedCandidates);
         var separation = nearbyAccess ? 2f : 5f;
         var work = 0;
         while (_candidate < totalCandidates && work < 3)
         {
+            if (MissingDestination(requireLocalDestination && !stageDisconnectedTarget)) return false;
             work++;
             var index = _candidate++;
             var local = index < LocalCandidates;
             var sampleRadius = local ? 1.25f : 3f;
             Vector3 sample;
-            if (index < 4 && groundedTarget)
+            if (local && destinationRadius > 0)
+            {
+                // An area objective needs a reachable point in its disk, not its exact
+                // center. Keep the authored height even when a lower landing is nearer.
+                var angle = index * 2.399963f;
+                var radius = index < 8 ? Mathf.Min(2.25f, destinationRadius) * Mathf.Sqrt(index / 7f)
+                    : destinationRadius * Mathf.Sqrt((index - 7) / 12f);
+                sample = target + new Vector3(Mathf.Cos(angle) * radius, 0, Mathf.Sin(angle) * radius);
+            }
+            else if (index < 4 && groundedTarget)
             {
                 // Probe the standing point and small horizontal alternatives, not the switch's pivot.
                 sample = target + (index == 1 ? new Vector3(.25f, 0, 0)
@@ -102,7 +130,7 @@ internal sealed class OperationRouteSearch
             {
                 // Walk connected ground toward a distant room when its interior cannot yet be resolved.
                 var distance = Vector3.Distance(origin, target);
-                if (distance < 20f) continue;
+                if (distance < MinStagingDistance) continue;
                 var length = index == LocalCandidates ? 80f : index == LocalCandidates + 1 ? 40f : 20f;
                 sample = Vector3.MoveTowards(origin, target, Mathf.Min(length, distance * .65f));
                 sample.y = origin.y;
@@ -155,9 +183,15 @@ internal sealed class OperationRouteSearch
             if (floorAware && !local && Mathf.Abs(hit.position.y - sample.y) > 2.5f) { _wrongFloor++; continue; }
             if (local && Mathf.Abs(hit.position.y - target.y) > (groundedTarget ? .6f : finalHeightTolerance))
             { _wrongFloor++; continue; }
-            if (local && HorizontalDistance(hit.position, target) > 3f) { _outsideTarget++; continue; }
+            if (local && HorizontalDistance(hit.position, target) > (destinationRadius > 0 ? destinationRadius : 3f)) { _outsideTarget++; continue; }
+            if (local && destinationScope != null && !destinationScope(hit.position)) { _destinationScope++; continue; }
+            // Geometry only: an upstairs destination can be valid even when its path
+            // is partial and reaching it requires stairs or a distant detour.
+            if (local) LocalDestinations++;
             if (allowedPoint != null && !allowedPoint(hit.position)) { _outsideScope++; continue; }
             if (local && finalPoint != null && !finalPoint(hit.position)) { _blockedInteraction++; continue; }
+            // Avoid a failed final door position without excluding the whole doorway.
+            if (local && nearbyAccess && Visited(hit.position, avoided, .35f)) { _visited++; continue; }
             Samples++;
             if (!NavMesh.CalculatePath(origin, hit.position, NavMesh.AllAreas, _path)
                 || _path.status == NavMeshPathStatus.PathInvalid) { InvalidPaths++; _invalidQueries++; continue; }
@@ -169,6 +203,10 @@ internal sealed class OperationRouteSearch
             {
                 if (corners == null || corners.Length == 0
                     || Vector3.Distance(corners[corners.Length - 1], hit.position) > 1f) { _noCorners++; continue; }
+                // A complete path can still end short of the requested sample. Check
+                // the place the mover will actually reach, not the point behind it.
+                if (nearbyAccess && finalPoint != null && !finalPoint(corners[corners.Length - 1]))
+                { _blockedInteraction++; continue; }
                 RouteCorners = corners;
                 point = hit.position; final = true; return true;
             }
@@ -188,6 +226,7 @@ internal sealed class OperationRouteSearch
             if (Visited(end, avoided, separation)) { _visited++; continue; }
             RememberApproach(end, score, _path.status == NavMeshPathStatus.PathComplete);
         }
+        if (MissingDestination(requireLocalDestination && !stageDisconnectedTarget)) return false;
         if (_candidate < totalCandidates) { Pending = true; return false; }
         // Verify in score order, continuing with another candidate after an invalid endpoint.
         // These calls consume the same slice as enumeration, including after a deferred resume.
@@ -202,13 +241,21 @@ internal sealed class OperationRouteSearch
             // The actor or its approach history may have advanced while this search was queued.
             if (Vector3.Distance(origin, approach) < separation) { RejectApproach(approach, "too-close"); continue; }
             if (Visited(approach, avoided, separation)) { RejectApproach(approach, "visited"); continue; }
+            if (stageDisconnectedTarget && LocalDestinations == 0
+                && HorizontalDistance(approach, target) > HorizontalDistance(origin, target) - 3f)
+            { RejectApproach(approach, "no-progress"); continue; }
             _checks++;
             var calculated = NavMesh.CalculatePath(origin, approach, NavMesh.AllAreas, _path);
             if (calculated && _path.status == NavMeshPathStatus.PathComplete)
             {
-                if (!OperationRoutePolicy.AllowsPath(_path.corners, allowedPoint))
+                var corners = _path.corners;
+                if (stageDisconnectedTarget && (corners == null || corners.Length < 2
+                    || (corners[0] - origin).sqrMagnitude > 2.25f
+                    || (corners[corners.Length - 1] - approach).sqrMagnitude > 1f))
+                { RejectApproach(approach, "short-path"); continue; }
+                if (!OperationRoutePolicy.AllowsPath(corners, allowedPoint))
                 { _outsideScope++; RejectApproach(approach, "outside-scope"); continue; }
-                RouteCorners = _path.corners;
+                RouteCorners = corners;
                 point = approach; return true;
             }
             InvalidPaths++;
@@ -216,6 +263,14 @@ internal sealed class OperationRouteSearch
                 : _path.status == NavMeshPathStatus.PathPartial ? "partial-endpoint" : "invalid-endpoint");
         }
         return false;
+    }
+
+    private bool MissingDestination(bool required)
+    {
+        if (!required || _candidate < LocalCandidates || LocalDestinations > 0) return false;
+        InvalidDestination = true;
+        _lastRejection = "no-local-mesh";
+        return true;
     }
 
     private void RememberApproach(Vector3 point, float score, bool complete)

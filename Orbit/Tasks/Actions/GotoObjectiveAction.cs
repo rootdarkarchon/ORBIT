@@ -19,6 +19,29 @@ public class GotoObjectiveAction(AgentData dataset, MovementSystem movementSyste
 {
     private readonly System.Runtime.CompilerServices.ConditionalWeakTable<Agent, ExfilApproach> _exfilApproaches = new();
 
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<Agent, VoronLootApproach> _voronLoot = new();
+
+    private void CancelVoronLoot(Agent agent)
+    {
+        if (!_voronLoot.TryGetValue(agent, out var route)) return;
+        route.Cancel();
+        _voronLoot.Remove(agent);
+    }
+
+    private bool TryStartVoronLoot(Agent agent)
+    {
+        var point = agent.Objective.Location;
+        if (point.VoronLootDoor == null || VoronEntranceRoute.InLootRoom(agent.Position)
+            || !VoronLootApproach.Allowed(agent, point.VoronLootDoor)) return false;
+        CancelVoronLoot(agent);
+        _voronLoot.Add(agent, new VoronLootApproach(agent, movementSystem, waypointSystem));
+        _stuckEnRouteTracker.Remove(agent.Id);
+        ClearLoSBlockedTracking(agent);
+        agent.Objective.WallApproach = null;
+        Log.Info($"VORON LOOT: {agent} point={point.Id} direct approach failed; looking for an entrance feet={agent.Position}");
+        return true;
+    }
+
     private void PauseExfilApproach(Agent agent)
     { if (_exfilApproaches.TryGetValue(agent, out var approach)) approach.Pause(); }
 
@@ -48,13 +71,6 @@ public class GotoObjectiveAction(AgentData dataset, MovementSystem movementSyste
     // where the LoS check still makes sense.
     private const float NavSnapArrivalRadius = 4f;
     private const float NavSnapArrivalRadiusSqr = NavSnapArrivalRadius * NavSnapArrivalRadius;
-
-    // Corpses get a tighter nav-snap cap: the loot session kneels the bot wherever it stands, and
-    // looting a body from 4m away reads as telekinesis. 2.5m = the upper bound of BSG's nav-snap
-    // drift AND roughly "at the body's feet" for a sprawled corpse — close enough that the kneel
-    // looks like a search.
-    private const float CorpseNavSnapArrivalRadius = 2.5f;
-    private const float CorpseNavSnapArrivalRadiusSqr = CorpseNavSnapArrivalRadius * CorpseNavSnapArrivalRadius;
 
     /// <summary>
     /// Grace window after dispatch before any "stopped outside arrival radius" failure can fire. BSG's
@@ -101,6 +117,7 @@ public class GotoObjectiveAction(AgentData dataset, MovementSystem movementSyste
                                                           or ObjectiveStatus.Looting
                                                           or ObjectiveStatus.Extracting)
             {
+                CancelVoronLoot(agent);
                 PauseExfilApproach(agent);
                 _stuckEnRouteTracker.Remove(agent.Id);
                 agent.TaskScores[ordinal] = 0;
@@ -111,6 +128,7 @@ public class GotoObjectiveAction(AgentData dataset, MovementSystem movementSyste
             // an internal action may have displaced Goto before the later handover to SAIN.
             if (!agent.IsActive)
             {
+                CancelVoronLoot(agent);
                 _stuckEnRouteTracker.Remove(agent.Id);
                 NoBackpackExfil.PauseRecovery(agent);
                 PauseExfilApproach(agent);
@@ -143,6 +161,28 @@ public class GotoObjectiveAction(AgentData dataset, MovementSystem movementSyste
                 continue;
             }
 
+            if (_voronLoot.TryGetValue(agent, out var voron))
+            {
+                if (!voron.Owns(objective.Location) || objective.Status != ObjectiveStatus.Moving) CancelVoronLoot(agent);
+                else
+                {
+                    var result = voron.Tick();
+                    if (result == VoronLootApproach.Result.Working) continue;
+                    CancelVoronLoot(agent);
+                    if (result is VoronLootApproach.Result.Failed or VoronLootApproach.Result.Unavailable)
+                    {
+                        objective.Status = ObjectiveStatus.Failed;
+                        if (result == VoronLootApproach.Result.Failed) TrackArrivalFailure(agent, objective.Location);
+                        continue;
+                    }
+                    // The original waypoint may have snapped through a wall. Search reachable
+                    // stands around its actual item, keeping the ordinary loot interaction.
+                    objective.WallApproach = new WallLootApproachState(objective.Location)
+                    { Stand = agent.Position, AllowedStand = VoronEntranceRoute.InLootRoom };
+                    objective.DispatchTime = Time.time;
+                }
+            }
+
             if (objective.Location.Target is ExfiltrationPoint backpackExit && NoBackpackExfil.RequiresDrop(backpackExit))
             {
                 if (!agent.IsActive || MovementSystem.IsTravelPaused(agent)) NoBackpackExfil.PauseRecovery(agent);
@@ -168,6 +208,8 @@ public class GotoObjectiveAction(AgentData dataset, MovementSystem movementSyste
             }
             else PauseExfilApproach(agent);
 
+            var body = objective.Location.Category == WaypointCategory.Corpse ? objective.Location.Target as Corpse : null;
+            var goalPosition = body != null ? LootVisibility.BodyPosition(body) : objective.Location.Position;
             switch (objective.Status)
             {
                 case ObjectiveStatus.None:
@@ -178,11 +220,17 @@ public class GotoObjectiveAction(AgentData dataset, MovementSystem movementSyste
                     // never applied to those dispatches — a re-dispatched anchor could otherwise rack up
                     // 3 "stopped outside" fails within a second, blacklisted before BSG even started moving.
                     objective.DispatchTime = Time.time;
-                    var startDistSqr = (objective.Location.Position - agent.Position).sqrMagnitude;
+                    objective.WallApproach = null;
+                    objective.CorpseProbeIndex = 0;
+                    objective.CorpseProbing = false;
+                    objective.CorpseLootReachSqr = 0f;
+                    objective.CorpseLastStand = null;
+                    objective.CorpseApproachPosition = body != null ? goalPosition : null;
+                    var startDistSqr = (goalPosition - agent.Position).sqrMagnitude;
                     var shouldSprint = ShouldSprintToObjective(agent, startDistSqr);
                     var destination = objective.Location.Category == WaypointCategory.Exfil
                         ? objective.Location.ExfilInteriorPosition ?? objective.Location.Position
-                        : objective.Location.Position;
+                        : goalPosition;
                     movementSystem.MoveToByPath(agent, destination, sprint: shouldSprint, styledTravel: true);
                     objective.Status = ObjectiveStatus.Moving;
                     break;
@@ -195,7 +243,13 @@ public class GotoObjectiveAction(AgentData dataset, MovementSystem movementSyste
                     if (agent.Movement.HasPath && objective.ArrivalPath != agent.Movement.Path)
                         objective.ArrivalPath = agent.Movement.Path;
 
-                    var distanceSqr = (objective.Location.Position - agent.Position).sqrMagnitude;
+                    var distanceSqr = (goalPosition - agent.Position).sqrMagnitude;
+                    if (body != null && objective.CorpseApproachPosition is Vector3 previousBody
+                        && (previousBody - goalPosition).sqrMagnitude > .4f * .4f && distanceSqr > CorpseApproach.PreferredSqr)
+                    {
+                        objective.Status = ObjectiveStatus.None;
+                        break;
+                    }
                     if (objective.Location.Category == WaypointCategory.Exfil && objective.Location.ExfilInteriorPosition is Vector3 insideTarget)
                         distanceSqr = Mathf.Min(distanceSqr, (insideTarget - agent.Position).sqrMagnitude);
 
@@ -232,8 +286,13 @@ public class GotoObjectiveAction(AgentData dataset, MovementSystem movementSyste
                             TrackArrivalFailure(agent, objective.Location);
                             break;
                         }
-                        AbandonStalledObjective(agent);
-                        break;
+                        if (body == null || distanceSqr > CorpseApproach.SearchRadiusSqr)
+                        {
+                            if (TryStartVoronLoot(agent)) break;
+                            AbandonStalledObjective(agent);
+                            break;
+                        }
+                        objective.CorpseProbing = true;
                     }
 
                     // Stop sprinting once inside the 50m "scan" radius so the bot has time to spot enemies on
@@ -247,21 +306,7 @@ public class GotoObjectiveAction(AgentData dataset, MovementSystem movementSyste
                         MovementSystem.ResetGait(agent);
                     }
 
-                    // Arrival gate — two-stage check that both prevents looting through walls AND tolerates
-                    // BSG's nav-snap drift:
-                    //
-                    //   1. Within the strict 1m radius → still require a
-                    // Physics.Raycast LoS clear between the bot's head and the POI. A bot standing 0.9m from
-                    // a loot pile on the OTHER side of a wall would otherwise pass the euclidean check and
-                    // loot through the wall. Uses the same HighPolyWithTerrainMask BSG uses natively — tests
-                    // real 3D world geometry, not navmesh edges.
-                    //
-                    //   2. Between 1m and 4m, AND bot is Stopped (BSG
-                    // reports "destination reached" but stopped on the nearest navmesh node, 1.5-2.5m off the
-                    // exact Waypoint.Position) → same Physics raycast LoS check. BSG nav-snap rescue path.
-                    //
-                    // Lootables only — Synthetic / Exfil still use the wide radius without LoS (those don't
-                    // suffer from through-wall validation).
+                    // Normal loot arrival and stopped nav-snap recovery use the same wall check.
                     // Exfil stuck timer hygiene: if the bot has walked OUT of the exfil radius (combat
                     // pulled them away, etc.) clear the outside-trigger timer so the next re-entry gets
                     // a fresh 15 s window. Only the Exfil category uses the timer; other categories' field
@@ -274,27 +319,83 @@ public class GotoObjectiveAction(AgentData dataset, MovementSystem movementSyste
 
                     var inRadius = false;
                     var arrivalRefusal = "distance";
-                    if (distanceSqr <= objective.Location.RadiusSqr)
+                    RaycastHit arrivalHit = default;
+                    bool corpseFallback = false;
+                    var detour = objective.WallApproach;
+                    if (detour != null && detour.Location != objective.Location)
+                        objective.WallApproach = detour = null;
+                    if (detour != null)
                     {
-                        // Quest arrival uses simulated feet for both awake and sleeping agents. Loot keeps
-                        // its existing head-based gate, skipped while the physical body is inactive.
+                        var result = detour.Tick(agent, movementSystem, waypointSystem);
+                        if (result == WallLootApproach.Result.Exhausted)
+                        {
+                            if (TryStartVoronLoot(agent)) break;
+                            Log.Debug($"LOOT WALL DETOUR: {agent} point={objective.Location.Id} exhausted accessible stands");
+                            objective.Status = ObjectiveStatus.Failed;
+                            TrackArrivalFailure(agent, objective.Location);
+                            break;
+                        }
+                        if (result == WallLootApproach.Result.Moving) break;
+                        inRadius = true;
+                        corpseFallback = body != null && distanceSqr > CorpseApproach.PreferredSqr;
+                        ClearLoSBlockedTracking(agent);
+                    }
+                    if (!inRadius && body != null && distanceSqr > CorpseApproach.PreferredSqr && distanceSqr <= CorpseApproach.SearchRadiusSqr
+                        && (objective.CorpseProbing || agent.Movement.Status == MovementStatus.Failed
+                            || agent.Movement.Status == MovementStatus.Stopped && Time.time - objective.DispatchTime > DispatchGraceSeconds))
+                    {
+                        if (!agent.IsActive || MovementSystem.IsTravelPaused(agent)) break;
+                        objective.CorpseProbing = true;
+                        if (objective.CorpseProbeIndex < CorpseApproach.Samples)
+                        {
+                            if (CorpseApproach.TryStand(objective.CorpseProbeIndex++, agent.Position, goalPosition,
+                                    body, objective.CorpseLastStand, out var stand))
+                            {
+                                objective.CorpseLastStand = stand;
+                                movementSystem.MoveToByPath(agent, stand, sprint: false);
+                                objective.CorpseProbing = false;
+                                objective.DispatchTime = Time.time;
+                            }
+                            break;
+                        }
+                        corpseFallback = distanceSqr <= CorpseApproach.LimitSqr;
+                        if (!corpseFallback && IsLootableForAgent(agent, objective.Location)
+                            && !HasArrivalLineOfSight(agent, objective.Location, out arrivalHit) && arrivalHit.collider != null)
+                        {
+                            BeginWallDetour(agent, arrivalHit);
+                            break;
+                        }
+                    }
+                    if (!inRadius && (corpseFallback || distanceSqr <= (body != null ? CorpseApproach.PreferredSqr : objective.Location.RadiusSqr)))
+                    {
                         if (objective.Location.Category == WaypointCategory.Quest)
                         {
                             inRadius = QuestArrivalAllowed(agent, objective.Location, out arrivalRefusal);
                             if (inRadius) ClearLoSBlockedTracking(agent);
                             else if (TrackLoSBlocked(agent, objective.Location, arrivalRefusal)) continue;
                         }
-                        else if (RequiresArrivalLoSCheck(objective.Location.Category) && !agent.IsDormant)
+                        else if (RequiresArrivalLoSCheck(objective.Location.Category) || (!agent.IsDormant && agent.Squad.CorpseEscort.IsEscortWaypoint(objective.Location)))
                         {
-                            if (HasArrivalLineOfSight(agent, objective.Location.Position))
+                            if (HasArrivalLineOfSight(agent, objective.Location, out arrivalHit))
                             {
                                 inRadius = true;
                                 ClearLoSBlockedTracking(agent);
                             }
                             else
                             {
-                                Log.Debug($"{agent} within {Mathf.Sqrt(distanceSqr):F1}m of {objective.Location} but Physics raycast BLOCKED — wall in between, holding off arrival");
+                                if (objective.Location.IsAirdrop)
+                                {
+                                    if (agent.LoSBlockedPoiId != objective.Location.Id)
+                                        LogAirdropArrival(agent, objective.Location, arrivalHit, false);
+                                }
+                                else if (agent.LoSBlockedPoiId != objective.Location.Id)
+                                    Log.Debug($"LOOT APPROACH BLOCKED: {agent} point={objective.Location.Id} collider={arrivalHit.collider?.name ?? "none"} distance={arrivalHit.distance:F2} nav={objective.Location.Position} target={objective.Location.Target?.transform.position}");
                                 arrivalRefusal = "line-of-sight";
+                                if (arrivalHit.collider != null && IsLootableForAgent(agent, objective.Location))
+                                {
+                                    if (!TryStartVoronLoot(agent)) BeginWallDetour(agent, arrivalHit);
+                                    break;
+                                }
                                 if (TrackLoSBlocked(agent, objective.Location)) continue;
                             }
                         }
@@ -304,16 +405,16 @@ public class GotoObjectiveAction(AgentData dataset, MovementSystem movementSyste
                             ClearLoSBlockedTracking(agent);
                         }
                     }
-                    else if (agent.Movement.Status == MovementStatus.Stopped
-                             && distanceSqr <= (objective.Location.Category == WaypointCategory.Corpse
-                                 ? CorpseNavSnapArrivalRadiusSqr
-                                 : NavSnapArrivalRadiusSqr)
-                             && RequiresArrivalLoSCheck(objective.Location.Category))
+                    else if (!inRadius && objective.Location.Category != WaypointCategory.Corpse
+                             && (agent.Movement.Status == MovementStatus.Stopped || agent.Movement.Status == MovementStatus.Failed
+                                 && IsLootableForAgent(agent, objective.Location))
+                             && distanceSqr <= (agent.Squad.CorpseEscort.IsEscortWaypoint(objective.Location) ? 4f : NavSnapArrivalRadiusSqr)
+                             && (RequiresArrivalLoSCheck(objective.Location.Category) || agent.Squad.CorpseEscort.IsEscortWaypoint(objective.Location)))
                     {
                         var arrivalClear = objective.Location.Category == WaypointCategory.Quest
                             ? QuestArrivalAllowed(agent, objective.Location, out arrivalRefusal)
-                            : HasArrivalLineOfSight(agent, objective.Location.Position);
-                        if (arrivalClear)
+                            : HasArrivalLineOfSight(agent, objective.Location, out arrivalHit);
+                        if (arrivalClear && agent.Movement.Status == MovementStatus.Stopped)
                         {
                             Log.Debug($"{agent} BSG nav-snap arrival rescue: stopped {Mathf.Sqrt(distanceSqr):F1}m off {objective.Location}, approach clear, checking target floor");
                             inRadius = true;
@@ -321,7 +422,12 @@ public class GotoObjectiveAction(AgentData dataset, MovementSystem movementSyste
                         }
                         else
                         {
-                            if (objective.Location.Category != WaypointCategory.Quest) arrivalRefusal = "line-of-sight";
+                            if (arrivalHit.collider != null && IsLootableForAgent(agent, objective.Location))
+                            {
+                                if (!TryStartVoronLoot(agent)) BeginWallDetour(agent, arrivalHit);
+                                break;
+                            }
+                            if (!arrivalClear && objective.Location.Category != WaypointCategory.Quest) arrivalRefusal = "line-of-sight";
                             ClearLoSBlockedTracking(agent);
                         }
                     }
@@ -336,6 +442,12 @@ public class GotoObjectiveAction(AgentData dataset, MovementSystem movementSyste
                     }
                     if (inRadius)
                     {
+                        if (objective.Location.VoronLootDoor != null
+                            && !VoronEntranceRoute.InLootRoom(agent.Position))
+                        {
+                            if (!TryStartVoronLoot(agent)) objective.Status = ObjectiveStatus.Failed;
+                            break;
+                        }
                         agent.ArrivalFailures.Forget(objective.Location.Id);
                         // If this is a lootable POI and we can grab the claim, chain straight into Looting
                         // state. Otherwise (claim held, or non-lootable category) fall through to Finished —
@@ -344,19 +456,26 @@ public class GotoObjectiveAction(AgentData dataset, MovementSystem movementSyste
                         {
                             if (waypointSystem.TryClaim(objective.Location.Id, agent.Id))
                             {
+                                if (body != null)
+                                {
+                                    var distance = Mathf.Sqrt(distanceSqr);
+                                    var reach = Mathf.Min(CorpseApproach.Limit, distance + .05f);
+                                    objective.CorpseLootReachSqr = corpseFallback ? reach * reach : CorpseApproach.PreferredSqr;
+                                    Log.Debug($"CORPSE LOOT REACH: {agent} point={objective.Location.Id} fallback={corpseFallback} distance={distance:F2}m");
+                                }
+                                if (objective.Location.IsAirdrop && !agent.IsDormant)
+                                    LogAirdropArrival(agent, objective.Location, arrivalHit, true);
                                 objective.Status = ObjectiveStatus.Looting;
-                                // Looting keeps the bot stationary for several seconds. If we leave the path
-                                // pointing at the previous destination, BSG's BotMover eventually decides the
-                                // bot is "stuck" relative to its last good cast point and teleports it away —
-                                // sometimes 200m+. Re-aim at current pos so BSG re-links here and resets its
-                                // rescue timer.
-                                movementSystem.MoveToByPath(agent, agent.Position, sprint: false, urgency: MovementUrgency.Low);
-                                Log.Debug($"{agent} arrived at lootable {objective.Location}, claim OK → Looting (path refreshed to {agent.Position})");
+                                // A route to our own feet can still produce lateral input after the
+                                // NavMesh projects them to a nearby point. End corpse travel here.
+                                if (body != null) MovementSystem.StopAtCorpse(agent);
+                                else movementSystem.MoveToByPath(agent, agent.Position, sprint: false, urgency: MovementUrgency.Low);
+                                Log.Debug($"{agent} arrived at lootable {objective.Location}, claim OK → Looting");
                             }
                             else
                             {
                                 objective.Status = ObjectiveStatus.Finished;
-                                Log.Debug($"{agent} arrived at {objective.Location}, claim DENIED (already held), staying as backup");
+                                Log.Debug($"{agent} arrived at {objective.Location}, claim DENIED, staying as backup");
                             }
                         }
                         else if (objective.Location.Category == WaypointCategory.Exfil
@@ -383,6 +502,8 @@ public class GotoObjectiveAction(AgentData dataset, MovementSystem movementSyste
                             // Keep walking to the interior target until arrival or a local fallback.
                             if (!ExfilArrival.IsInside(agent, objective.Location))
                             {
+                                // The bunker approach owns both the gate and room legs and validates physical entry.
+                                if (ExfilArrival.RequiresOpenGate(exfil)) break;
                                 // Renew the local fallback while making progress, including downstairs.
                                 // If the foot-exit approach stalls, still extract here without choosing
                                 // another exit. Shared-timer cars keep their stricter arrival rules.
@@ -390,7 +511,7 @@ public class GotoObjectiveAction(AgentData dataset, MovementSystem movementSyste
                                 var outsideWait = ExfilArrival.OutsideTriggerWait(agent);
                                 if (firstWait)
                                 {
-                                    Log.Debug($"{agent} within {Mathf.Sqrt(distanceSqr):F1}m of {objective.Location} but outside the trigger collider — counting as arrival miss (force-extract timer armed)");
+                                    Log.Debug($"{agent} within {Mathf.Sqrt(distanceSqr):F1}m of {objective.Location} but outside the trigger collider (force-extract timer armed)");
                                 }
                                 else if (outsideWait >= ExfilOutsideTriggerForceExtractSeconds)
                                 {
@@ -437,8 +558,10 @@ public class GotoObjectiveAction(AgentData dataset, MovementSystem movementSyste
                         break;
                     }
 
-                    if (agent.Movement.Status == MovementStatus.Failed)
+                    if (agent.Movement.Status == MovementStatus.Failed
+                        || objective.CorpseProbing && objective.CorpseProbeIndex >= CorpseApproach.Samples)
                     {
+                        if (TryStartVoronLoot(agent)) break;
                         // MovementSystem's HardStuck escalation ran out (recalc → teleport → giving up) and
                         // reset path to Failed. The bot is jammed against geometry.
                         objective.Status = ObjectiveStatus.Failed;
@@ -457,7 +580,11 @@ public class GotoObjectiveAction(AgentData dataset, MovementSystem movementSyste
                     else if (agent.Movement.Status == MovementStatus.Stopped
                              && Time.time - objective.DispatchTime > DispatchGraceSeconds)
                     {
+                        if (TryStartVoronLoot(agent)) break;
                         objective.Status = ObjectiveStatus.Failed;
+                        if (objective.Location.IsAirdrop && arrivalRefusal == "line-of-sight"
+                            && agent.LoSBlockedPoiId != objective.Location.Id)
+                            LogAirdropArrival(agent, objective.Location, arrivalHit, false);
                         Log.Debug($"{agent} stopped outside {objective.Location} arrival radius ({Mathf.Sqrt(distanceSqr):F1}m / {Mathf.Sqrt(objective.Location.RadiusSqr):F1}m), reason={arrivalRefusal} botY={agent.Position.y:F2} targetY={objective.Location.Position.y:F2}: failing objective to unblock re-dispatch");
                         TrackArrivalFailure(agent, objective.Location);
                     }
@@ -473,6 +600,7 @@ public class GotoObjectiveAction(AgentData dataset, MovementSystem movementSyste
 
     protected override void Deactivate(Agent entity)
     {
+        CancelVoronLoot(entity);
         PauseExfilApproach(entity);
         // Preserve the same target's watchdog across internal action changes. A handover to SAIN
         // still clears it, so legitimate combat/cover time never counts as an ORBIT navigation stall.
@@ -598,7 +726,7 @@ public class GotoObjectiveAction(AgentData dataset, MovementSystem movementSyste
             {
                 // Force the despawn only near the exit. A distant local blockage says nothing about
                 // whether the exit is reachable from a nearby NavMesh point.
-                if (!ExfilArrival.IsSharedTimer(exfil)
+                if (!ExfilArrival.RequiresOpenGate(exfil) && !ExfilArrival.IsSharedTimer(exfil)
                     && !Orbit.Systems.MultiStepAccess.IsConditional(exfil)
                     && !NoBackpackExfil.RequiresDrop(exfil)
                     && (agent.Position - location.Position).sqrMagnitude <= ExfilForceDespawnProximitySqr)
@@ -609,7 +737,7 @@ public class GotoObjectiveAction(AgentData dataset, MovementSystem movementSyste
                     agent.ArrivalFailures.Forget(locId);
                     return;
                 }
-                if (exfil.Settings?.ExfiltrationType == EExfiltrationType.Individual
+                if (!ExfilArrival.RequiresOpenGate(exfil) && exfil.Settings?.ExfiltrationType == EExfiltrationType.Individual
                     && !Orbit.Systems.MultiStepAccess.IsConditional(exfil)
                     && !NoBackpackExfil.RequiresDrop(exfil)
                     && exfil.Status != EExfiltrationStatus.NotPresent && exfil.Status != EExfiltrationStatus.Hidden)
@@ -671,6 +799,7 @@ public class GotoObjectiveAction(AgentData dataset, MovementSystem movementSyste
         try
         {
             // The string overload resolves the player without an IDissonancePlayer reference.
+            Orbit.Api.OrbitExtractionEvents.Raise(exfil);
             exfil.OnItemTransferred(agent.Bot.GetPlayer.ProfileId);
 
             if (exfil.Status == EExfiltrationStatus.UncompleteRequirements)
@@ -682,26 +811,42 @@ public class GotoObjectiveAction(AgentData dataset, MovementSystem movementSyste
         }
     }
 
-    // Corpse excluded: bodies spawn behind cover the killer used; the selection-time gate already prevents
-    // picking unseen bodies.
+    // Recheck physical access on arrival: a visible body can end up behind cover during approach.
     private static bool RequiresArrivalLoSCheck(WaypointCategory category)
         => category == WaypointCategory.ContainerLoot
             || category == WaypointCategory.LooseLoot
+            || category == WaypointCategory.Corpse
             || category == WaypointCategory.Quest;
 
-    // 3D world-space line-of-sight check between the bot's head and the POI, using the same
-    // HighPolyWithTerrainMask BSG uses for cover and vision tests. Real Tarkov walls are HighPoly colliders
-    // so any wall between head and POI registers as a Physics.Raycast hit.
-    private static bool HasArrivalLineOfSight(Agent agent, Vector3 poiPosition)
+    private static bool HasArrivalLineOfSight(Agent agent, Waypoint point, out RaycastHit hit)
     {
-        Vector3 head;
+        hit = default;
         var lookSensor = agent.Bot?.LookSensor;
-        head = lookSensor != null ? lookSensor.HeadPoint : agent.Position + new Vector3(0f, 1f, 0f);
-        var direction = poiPosition - head;
+        var head = lookSensor != null && !agent.IsDormant ? lookSensor.HeadPoint : agent.Position + Vector3.up;
+        if (point.Category is WaypointCategory.ContainerLoot or WaypointCategory.LooseLoot or WaypointCategory.Corpse)
+            return LootVisibility.Check(head, point.Target as InteractableObject, out hit);
+        var direction = point.Position + Vector3.up * .1f - head;
         var dist = direction.magnitude;
         if (dist < 0.01f) return true; // basically on top of the POI
-        var blocked = Physics.Raycast(head, direction / dist, dist, LayersMaskController.HighPolyWithTerrainMask);
+        var blocked = Physics.Raycast(head, direction / dist, out hit, dist, LayersMaskController.HighPolyWithTerrainMask, QueryTriggerInteraction.Ignore);
         return !blocked;
+    }
+
+    private static void BeginWallDetour(Agent agent, RaycastHit hit)
+    {
+        var objective = agent.Objective;
+        objective.WallApproach = new WallLootApproachState(objective.Location);
+        ClearLoSBlockedTracking(agent);
+        Log.Debug($"LOOT WALL DETOUR: {agent} point={objective.Location.Id} reason=line-of-sight collider={hit.collider.name}");
+    }
+
+    private static void LogAirdropArrival(Agent agent, Waypoint point, RaycastHit hit, bool clear)
+    {
+        var container = point.Target as LootableContainer;
+        var target = container != null ? LootVisibility.Target(container) : point.Position;
+        Log.Debug($"AIRDROP ARRIVAL: {agent} point={point.Id} clear={clear} "
+            + $"collider={hit.collider?.name ?? "none"} hitDistance={hit.distance:F2} "
+            + $"bot={agent.Position} target={target} targetMissing={container == null}");
     }
 
     internal static bool IsLootableForAgent(Agent agent, Waypoint location)

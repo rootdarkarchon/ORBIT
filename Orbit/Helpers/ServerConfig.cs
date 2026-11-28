@@ -57,6 +57,7 @@ public static class ServerConfig
         [JsonProperty("keep_spawn_weapons")] public bool KeepSpawnWeapons;
         [JsonProperty("reserve_magazine_on_swap")] public bool ReserveMagazineOnSwap = true;
         [JsonProperty("clean_magazines_on_swap")] public bool CleanMagazinesOnSwap = true;
+        [JsonProperty("loot_player_belt_contents")] public bool LootPlayerBeltContents;
 
         [JsonProperty("extract_pmc")] public bool ExtractPmc = true;
         [JsonProperty("extract_player_scav")] public bool ExtractPlayerScav = true;
@@ -191,6 +192,8 @@ public static class ServerConfig
 
     public sealed class ZonesSection
     {
+        [JsonProperty("quest_scav_attraction")] public bool QuestScavAttraction = true;
+        [JsonProperty("quest_scav_radius")] public float QuestScavRadius = 700f;
         [JsonProperty("zone_radius_scale")] public float ZoneRadiusScale = 1f;
         [JsonProperty("zone_force_scale")] public float ZoneForceScale = 1f;
         [JsonProperty("zone_falloff_scale")] public float ZoneFalloffScale = 1f;

@@ -22,6 +22,8 @@ public partial class WaypointSystem
     private readonly Dictionary<Waypoint, string> _rushCorpses = new();
     internal static float RushRaidSeconds => (float)(Singleton<AbstractGame>.Instance?.GameTimer?.PastTime.TotalSeconds ?? double.PositiveInfinity);
 
+    private Door _voronLootDoor;
+
     private void InitializeRush()
     {
         _rushPoints = ServerConfig.Rush.Points(_zoneKey);
@@ -33,6 +35,8 @@ public partial class WaypointSystem
             if (!string.IsNullOrEmpty(door.Id)) _rushDoors[door.Id] = door;
             if (door.DoorState == EDoorState.Locked) _rawLockedDoors.Add(door);
         }
+        if (string.Equals(RecordedMap, "Shoreline", System.StringComparison.OrdinalIgnoreCase))
+            _rushDoors.TryGetValue(VoronEntranceRoute.MarkedDoorId, out _voronLootDoor);
         foreach (var portal in Object.FindObjectsOfType<Audio.SpatialSystem.SpatialAudioPortal>(true))
             if (!string.IsNullOrEmpty(portal.DoorID) && _rushDoors.TryGetValue(portal.DoorID, out var door)
                 && (portal.transform.position - door.transform.position).sqrMagnitude < 225f)
@@ -41,6 +45,7 @@ public partial class WaypointSystem
 
     internal Door RushDoor(string id) => _rushDoors.TryGetValue(id, out var door) ? door : null;
     internal System.Func<Agent, Door, bool> OpenRushDoor;
+    internal System.Func<Agent, Door, Vector3, bool> CrossVoronEntrance;
     internal MarkedRoomScope MarkedRoom(RushPoint point)
     {
         SpatialAudioRoom selected = null;
@@ -51,7 +56,22 @@ public partial class WaypointSystem
                 if (room != null && !room.IsOutdoor && room.Bounds.size.sqrMagnitude > 0
                     && (selected == null || room.RoomSize < selected.RoomSize)) selected = room;
         }
-        return new(new Vector3(point.LootX, point.LootY, point.LootZ), point.Radius, selected);
+        var scope = new MarkedRoomScope(new Vector3(point.LootX, point.LootY, point.LootZ), point.Radius, selected);
+        // The Tarcone key opens a hallway. The PCs and safe are in two separate native
+        // rooms adjoining that hallway. Only include offices accessible in this raid.
+        if (point.DoorId == "door_custom_Tamozhnya_00000" && selected != null)
+        {
+            IncludeOffice("door_custom_Tamozhnya_00001");
+            IncludeOffice("door_custom_Tamozhnya_00002");
+        }
+        return scope;
+
+        void IncludeOffice(string id)
+        {
+            if (!_rushPortals.TryGetValue(id, out var link) || link == null ||
+                !_rushDoors.TryGetValue(id, out var door) || door == null) return;
+            scope.IncludeOffice(selected, link.FrontRoom, link.BackRoom, link.portalCollider, door.DoorState);
+        }
     }
     internal void RegisterRushCorpse(Waypoint corpse, string role)
     {

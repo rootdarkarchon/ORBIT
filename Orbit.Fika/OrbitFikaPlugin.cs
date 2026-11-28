@@ -1,5 +1,6 @@
 using System.Collections.Generic;
-using BepInEx;
+using System;
+using Random = UnityEngine.Random;
 using BepInEx.Logging;
 using Comfort.Common;
 using EFT;
@@ -18,21 +19,18 @@ namespace Orbit.Fika;
 /// gunfire to every player. The machine that owns the bots (host or headless) resolves the fights
 /// and broadcasts one packet per fight; each client replays the burst through its own BetterAudio
 /// with its own listener distance, so the whole party hears the off-screen action correctly
-/// positioned and attenuated. Without this DLL the limiter works identically, the sounds are just
-/// host-only. DoorSyncBridge also reconciles ORBIT door states independently of bot animations.
-/// Ships separately from the main RC as the Fika addon.
+/// positioned and attenuated. DoorSyncBridge also reconciles ORBIT door states independently of
+/// bot animations. Embedded in ORBIT.dll and loaded only when Fika is installed.
 /// </summary>
-[BepInPlugin(PluginGuid, PluginName, PluginVersion)]
-[BepInDependency("com.fika.core")]
-[BepInDependency(Plugin.PluginGuid, Plugin.OrbitVersion)]
-public class OrbitFikaPlugin : BaseUnityPlugin
+public class OrbitFikaPlugin : IDisposable
 {
     public const string PluginGuid = "com.chazut.orbit.fika";
     public const string PluginName = "ORBIT Fika Bridge";
-    public const string PluginVersion = "1.2.0";
-    public const string ReleaseVersion = "1.2.0";
+    public const string PluginVersion = "1.3.0";
+    public const string ReleaseVersion = "1.3.0";
     private DoorSyncBridge _doors;
     private ScopeSyncBridge _scopes;
+    private WorldSyncBridge _world;
 
     // Mirrors the limiter's own earshot gate, judged here against the LOCAL listener.
     private const float EarshotMeters = 1500f;
@@ -50,37 +48,51 @@ public class OrbitFikaPlugin : BaseUnityPlugin
 
     private static ManualLogSource _log;
     private static IFikaNetworkManager _network;
+    private static IFikaNetworkManager _ghostFightReceiver;
     private static bool _isHost;
     private static readonly List<PendingShot> _pending = new();
 
-    private void Awake()
+    private bool _initialized;
+
+    public void Initialize(ManualLogSource logger)
     {
-        _log = Logger;
-        _scopes = new ScopeSyncBridge(Logger);
-        try { _doors = new DoorSyncBridge(Logger, _scopes); }
-        catch (System.Exception e) { Logger.LogError($"Door sync unavailable: {e}"); }
-        FikaEventDispatcher.SubscribeEvent<FikaNetworkManagerCreatedEvent>(OnNetworkManagerCreated);
-        FikaEventDispatcher.SubscribeEvent<FikaNetworkManagerDestroyedEvent>(OnNetworkManagerDestroyed);
+        if (_initialized) return;
+        _initialized = true;
+        _log = logger;
+        _scopes = new ScopeSyncBridge(logger);
+        _world = new WorldSyncBridge(logger);
+        _doors = new DoorSyncBridge(logger, _scopes, _world);
+        FikaEventDispatcher.OnFikaEvent += OnFikaEvent;
         OrbitEvents.GhostFightSoundsResolved += OnGhostFightResolved;
         OrbitEvents.GhostFightSoundsStopped += OnGhostFightStopped;
         _log.LogInfo($"{PluginName} {ReleaseVersion} loaded");
     }
 
+    // The typed unsubscribe helper in Fika 2.4.2 creates a new delegate during teardown.
+    private static void OnFikaEvent(FikaEvent e)
+    {
+        if (e is FikaNetworkManagerCreatedEvent created) OnNetworkManagerCreated(created);
+        else if (e is FikaNetworkManagerDestroyedEvent destroyed) OnNetworkManagerDestroyed(destroyed);
+    }
+
     private static void OnNetworkManagerCreated(FikaNetworkManagerCreatedEvent e)
     {
-        _network = e.Manager;
-        _isHost = e.Manager is FikaServer;
-        ClearShots();
+        ResetNetwork();
+        bool host = e.Manager is FikaServer;
         // Only clients replay received fights; the host already plays its own burst via the limiter.
-        if (!_isHost)
+        if (!host)
+        {
             e.Manager.RegisterPacket<OrbitGhostFightPacket>(OnGhostFightPacket);
+            _ghostFightReceiver = e.Manager;
+        }
+        _network = e.Manager;
+        _isHost = host;
         _log.LogInfo($"{PluginName}: network manager ready (host={_isHost})");
     }
 
     private static void OnNetworkManagerDestroyed(FikaNetworkManagerDestroyedEvent e)
     {
-        _network = null;
-        ClearShots();
+        if (ReferenceEquals(_network, e.Manager)) ResetNetwork();
     }
 
     // ORBIT resolves ghost fights on the machine that owns the bots, so this only ever fires
@@ -239,10 +251,11 @@ public class OrbitFikaPlugin : BaseUnityPlugin
         }
     }
 
-    private void Update()
+    public void Update()
     {
         _doors?.Tick();
         _scopes?.Tick();
+        _world?.Tick();
         if (_pending.Count == 0) return;
 
         var gameWorld = Singleton<GameWorld>.Instance;
@@ -287,13 +300,33 @@ public class OrbitFikaPlugin : BaseUnityPlugin
         }
     }
 
-    private void OnDestroy()
+    public void Dispose()
     {
-        _doors?.Dispose();
-        _scopes?.Dispose();
+        if (!_initialized) return;
+        _initialized = false;
+        FikaEventDispatcher.OnFikaEvent -= OnFikaEvent;
         OrbitEvents.GhostFightSoundsResolved -= OnGhostFightResolved;
         OrbitEvents.GhostFightSoundsStopped -= OnGhostFightStopped;
+        try { _doors?.Dispose(); }
+        finally
+        {
+            _doors = null;
+            try { _scopes?.Dispose(); }
+            finally
+            {
+                _scopes = null;
+                try { _world?.Dispose(); }
+                finally { _world = null; ResetNetwork(); }
+            }
+        }
+    }
+
+    private static void ResetNetwork()
+    {
+        _network = null;
+        _isHost = false;
         ClearShots();
+        FikaPatchCleanup.Unregister<OrbitGhostFightPacket>(ref _ghostFightReceiver, _log);
     }
 
     private static void OnGhostFightStopped(OrbitEvents.GhostFightSoundStop stop)

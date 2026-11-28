@@ -40,6 +40,11 @@ public class Agent(int id, BotOwner bot, float[] taskScores) : Entity(id, taskSc
     internal bool GhostHandsDrawPending;
     internal float GhostHandsRetryAt;
 
+    // A native weapon transaction can outlive the loot task cancelled by combat.
+    internal bool LootHandsPending;
+    internal int LootHandsAttempts;
+    internal float LootHandsRetryAt;
+
     /// <summary>Diagnostic timer for inventory operations preventing sleep, -1 when none.
     /// An expired timer never releases an operation that is still pending.</summary>
     public float InventoryBusySince = -1f;
@@ -65,6 +70,7 @@ public class Agent(int id, BotOwner bot, float[] taskScores) : Entity(id, taskSc
     public readonly BotOwner Bot = bot;
     public readonly Player Player = bot.Mover._player;
 
+    internal GrenadeInterruptions GrenadeInterruptions;
     public readonly Movement Movement = new();
     public readonly Stuck Stuck = new();
     public readonly Look Look = new();
@@ -142,6 +148,7 @@ public class Agent(int id, BotOwner bot, float[] taskScores) : Entity(id, taskSc
     /// emergency (wounded with no usable meds left) and the per-member loot threshold (gated by a one-time roll).
     /// </summary>
     public bool SoloExtractRequested;
+    internal bool? SoloWoodsBunkerChoice;
     public string SoloExtractReason;
     public Orbit.Navigation.Waypoint SoloExtractTarget;
     public bool SoloLootThresholdRolled;
@@ -181,6 +188,7 @@ public class Agent(int id, BotOwner bot, float[] taskScores) : Entity(id, taskSc
     /// <see cref="Squad.CompletedPoiIds"/> is untouched).
     /// </summary>
     public readonly HashSet<int> ValueSkippedPoiIds = new();
+    public readonly Orbit.Navigation.MemberWaypointRejections AccessRejectedPoiIds = new();
 
     private readonly BifacialTransform _bodyTransform = bot.Mover._player.PlayerBones.BodyTransform;
 

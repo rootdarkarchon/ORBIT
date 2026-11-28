@@ -59,6 +59,7 @@ public partial class WaypointSystem
     // Player convergence: a per-cell pull toward the living human player(s), refreshed every 30s as
     // they move. Folded into RequestNear's preferred-direction sum alongside advection / home / main.
     private readonly List<Player> _humanPlayers;
+    private readonly QuestScavAttraction _questScavs;
     private readonly Vector2[,] _convergenceField;
     private readonly List<Vector2Int> _convergencePlayerCoords = [];
     private readonly TimePacing _convergenceUpdatePacing = new(30f);
@@ -71,11 +72,6 @@ public partial class WaypointSystem
     // id → cell coords for fast removal. Populated by RegisterWaypointInCell regardless of whether the
     // waypoint came from CollectBuiltinWaypoints, synthetic cell fill, or AddRuntimeWaypoint.
     private readonly Dictionary<int, Vector2Int> _waypointCells = new();
-
-    // Per-waypoint reservation: while a bot is actively looting a waypoint, other bots (same squad or
-    // different) cannot start a second loot on it. Cleared by ReleaseClaim or automatically on
-    // RemoveWaypoint.
-    private readonly Dictionary<int, int> _claims = new();
 
     // Reverse index: Item.Id (string MongoID) → Waypoint.Id (int), populated only for LooseLoot waypoints
     // whose Target is a LootItem. Lets the inventory-change hook find and prune the matching waypoint when a
@@ -134,7 +130,10 @@ public partial class WaypointSystem
 
         Log.Info("Gathering built in waypoints");
         _waypointGatherer = new WaypointGatherer(_cellSize, botsController);
-        var builtinWaypoints = _waypointGatherer.CollectBuiltinWaypoints();
+        if (ServerConfig.Zones.QuestScavAttraction)
+            _questScavs = new QuestScavAttraction(_mapId, ServerConfig.Zones.QuestScavRadius);
+        var builtinWaypoints = _waypointGatherer.CollectBuiltinWaypoints(RegisterLandedAirdrop,
+            _questScavs == null ? null : _questScavs.Register);
 
         // Calculate bounds from positions
         _worldMin = geometryConfig.Min;
@@ -190,6 +189,14 @@ public partial class WaypointSystem
 
         InitializeOperations();
         InitializeRush();
+        // Settings.Name can be populated after waypoint gathering. Bind the native key door
+        // from the existing scene inventory; only ZB-014 consults it at extraction time.
+        foreach (var door in _rushDoors.Values)
+            if (door.KeyId == ExfilArrival.WoodsBunkerKey)
+                foreach (var exit in _exfilPoints)
+                    if (exit.ExfilGate == null || (door.transform.position - exit.Position).sqrMagnitude
+                        < (exit.ExfilGate.transform.position - exit.Position).sqrMagnitude)
+                        exit.ExfilGate = door;
         Log.Debug("Populating cells with synthetic waypoints");
         _validCellQueue = new Queue<Vector2Int>();
         for (var x = 0; x < _gridSize.x; x++)
@@ -252,8 +259,7 @@ public partial class WaypointSystem
         Log.Info($"Convergence reloaded: enabled={ConvergenceActive} radius: {_convergenceRadius:F0} force: {_convergenceForce:F2}");
     }
 
-    /// <summary>Per-frame tick. Only refreshes the player-convergence field, on a 30s pacing — players
-    /// move, the pull follows them.</summary>
+    /// <summary>Pump deferred work each frame and refresh player-dependent attractions every 30s.</summary>
     public void Update()
     {
         PumpDispatchSearches();
@@ -267,6 +273,7 @@ public partial class WaypointSystem
 
         if (_convergenceUpdatePacing.Blocked())
             return;
+        _questScavs?.Refresh(Comfort.Common.Singleton<GameWorld>.Instance);
         CalculateConvergence();
     }
 
@@ -714,6 +721,7 @@ public partial class WaypointSystem
             }
             if (corpse == null) continue;
             if (corpse.Category != WaypointCategory.Corpse) continue;
+            if (!CanSelectMemberDoorTarget(squad, corpse)) continue;
             if (!IsWaypointReachable(corpse, squad)) continue;
             if (!_lastLoggedOwnKillCorpse.TryGetValue(squad.Id, out var lastLogged) || lastLogged != corpse.Id)
             {
@@ -738,7 +746,7 @@ public partial class WaypointSystem
         // Value-skipped means this agent already opened the body and took nothing (full inventory / bypass
         // item). Without this, the killer re-routes onto it every tick, re-loots, re-skips — a loop the 180s
         // watchdog only ends much later. It's per-agent, so a squadmate with room can still be dispatched.
-        if (agent.ValueSkippedPoiIds.Contains(locId)) return null;
+        if (agent.ValueSkippedPoiIds.Contains(locId) || agent.AccessRejectedPoiIds.Contains(locId, agent.Position, Time.time)) return null;
         if (_claims.ContainsKey(locId)) return null;
         if (!_waypointCells.TryGetValue(locId, out var coords)) return null;
         // Stale-kill gate from the KILLER's cell: don't chase a body left far behind after a long detour.
@@ -809,7 +817,7 @@ public partial class WaypointSystem
         {
             var main = squad.MainObjectives[i];
             if (main.Type != MainObjectiveType.Quest) continue;
-            if (main.QuestTriggerId == loc.Name) return true;
+            if (main.QuestTriggerId == loc.Name && main.CanPursue(squad.MainObjectives)) return true;
         }
         return false;
     }
@@ -872,7 +880,7 @@ public partial class WaypointSystem
                         if (squad.CompletedPoiIds.Contains(loc.Id)) continue;
                         // Per-agent (not squad-wide CompletedPoiIds): without this the same member re-detects
                         // its own value-skip on LoS and oscillates back forever; a keener member can still take it.
-                        if (member.ValueSkippedPoiIds.Contains(loc.Id)) continue;
+                        if (member.ValueSkippedPoiIds.Contains(loc.Id) || member.AccessRejectedPoiIds.Contains(loc.Id, member.Position, Time.time)) continue;
                         if (_claims.ContainsKey(loc.Id)) continue;
 
                         var delta = loc.Position - memberPos;
@@ -1278,6 +1286,7 @@ public partial class WaypointSystem
                     if (squad != null && squad.CompletedPoiIds.Contains(loc.Id)) continue;
                     if (!CanSelectMemberDoorTarget(squad, loc)) continue;
                     if (agentSkips != null && agentSkips.Contains(loc.Id)) continue;
+                    if (agent != null && agent.AccessRejectedPoiIds.Contains(loc.Id, agent.Position, Time.time)) continue;
                     if (_claims.ContainsKey(loc.Id)) continue;
                     if (IsSquadKnownUnreachable(squad, loc.Id)) continue;
                     var distSqr = (loc.Position - botPos).sqrMagnitude;
@@ -1308,6 +1317,7 @@ public partial class WaypointSystem
     {
         if (!_waypointCells.Remove(waypointId, out var coords))
         {
+            if (RetireLandedAirdrop(waypointId)) return true;
             Log.Debug($"RemoveWaypoint: id={waypointId} not tracked, no-op");
             return false;
         }
@@ -1353,38 +1363,6 @@ public partial class WaypointSystem
         => location != null && location.Category == WaypointCategory.LooseLoot
            && (!_waypointCells.ContainsKey(location.Id) || location.Target == null
                || (location.Target is LootItem item && item.Item == null));
-
-    /// <summary>
-    /// Reserve an existing waypoint for an agent. Reclaiming one's own reservation is idempotent.
-    /// </summary>
-    public bool TryClaim(int waypointId, int agentId)
-    {
-        if (!_waypointCells.ContainsKey(waypointId))
-        {
-            Log.Debug($"LOOT RECOVERY: denied claim on removed waypoint {waypointId} for agent {agentId}");
-            return false;
-        }
-        if (_claims.TryGetValue(waypointId, out var holder))
-        {
-            var ok = holder == agentId;
-            Log.Debug($"TryClaim: loc={waypointId} agent={agentId} already held by {holder} → {(ok ? "self-reclaim" : "DENIED")}");
-            return ok;
-        }
-        _claims[waypointId] = agentId;
-        Log.Debug($"TryClaim: loc={waypointId} agent={agentId} GRANTED");
-        return true;
-    }
-
-    public void ReleaseClaim(int waypointId, int agentId)
-    {
-        if (_claims.TryGetValue(waypointId, out var holder) && holder == agentId)
-        {
-            _claims.Remove(waypointId);
-            Log.Debug($"ReleaseClaim: loc={waypointId} agent={agentId} released");
-        }
-    }
-
-    public bool IsClaimed(int waypointId) => _claims.ContainsKey(waypointId);
 
     private void RegisterWaypointInCell(Vector2Int coords, Waypoint loc)
     {
@@ -1672,6 +1650,23 @@ public partial class WaypointSystem
     private static bool CanSelectMemberDoorTarget(Squad squad, Waypoint pick)
     {
         if (HasFailedDoorOnPath(squad, pick)) return false;
+        // Selection and member dispatch must use the same temporary access exclusions.
+        // Otherwise a main anchor/fallback is re-offered every frame after a failed path.
+        bool alive = false, available = false;
+        bool doorsOpened = pick.LockedDoorsOnPath is { Count: > 0 };
+        if (doorsOpened)
+            foreach (var door in pick.LockedDoorsOnPath)
+                if (door != null && door.DoorState == EDoorState.Locked) { doorsOpened = false; break; }
+        foreach (var member in squad.Members)
+        {
+            if (member?.Bot == null || member.Bot.IsDead) continue;
+            alive = true;
+            if (doorsOpened) member.AccessRejectedPoiIds.DoorOpened(pick.Id);
+            if (!member.ValueSkippedPoiIds.Contains(pick.Id)
+                && !member.AccessRejectedPoiIds.Contains(pick.Id, member.Position, Time.time))
+            { available = true; break; }
+        }
+        if (alive && !available) return false;
         var doors = pick.LockedDoorsOnPath;
         if (doors == null) return true;
         foreach (var door in doors)
@@ -1955,6 +1950,8 @@ public partial class WaypointSystem
         if (entity is Squad squad)
         {
             var hasBlacklist = squad.CompletedPoiIds.Count > 0;
+            var questScavs = _questScavs?.AppliesTo(squad) == true && _questScavs.InRange(squad.Leader.Position)
+                ? _questScavs : null;
             // Timmy extra: 5% chance to "forget" the blacklist for one pick — re-considers waypoints the
             // squad already cleared.
             if (hasBlacklist
@@ -2000,6 +1997,7 @@ public partial class WaypointSystem
                 if (hasBlacklist && squad.CompletedPoiIds.Contains(loc.Id)) continue;
                 if (_claims.ContainsKey(loc.Id)) continue;
                 if (HasFailedDoorOnPath(squad, loc)) continue;
+                if (!CanSelectMemberDoorTarget(squad, loc)) continue;
                 Log.Debug($"PickFromCell: {squad} priority-picked own kill {loc}");
                 return loc;
             }
@@ -2012,6 +2010,9 @@ public partial class WaypointSystem
                 if (!MatchesDestinationFloor(zoneFloor, loc)) continue;
                 if (!IsWaypointMainAnchorOfSquad(squad, loc)) continue;
                 // Apply the standard hard filters before priority-picking.
+                if (loc.Category == WaypointCategory.Exfil
+                    && (!squad.ExtractRequested || loc != squad.NearestExfilCached)) continue;
+                if (IsSquadKnownUnreachable(squad, loc.Id)) continue;
                 if (loc.Category == WaypointCategory.Quest && !SquadOwnsQuest(squad, loc)) continue;
                 if (hasBlacklist && squad.CompletedPoiIds.Contains(loc.Id)) continue;
                 if (_claims.ContainsKey(loc.Id)) continue;
@@ -2116,9 +2117,12 @@ public partial class WaypointSystem
                     skippedExfil++;
                     continue;
                 }
-                if (floorFilterActive && loc.Category != WaypointCategory.Quest
+                var questWeight = questScavs?.PatrolWeight(loc) ?? 1f;
+                // A reachable waypoint inside the quest volume can lead down to a bunker even
+                // when the random looting floor is upstairs. Explicit zone floors still apply.
+                if (floorFilterActive && loc.Category != WaypointCategory.Quest && questWeight <= 1f
                     && Mathf.Abs(loc.Position.y - floorY.Value) > floorTolerance) continue;
-                var weight = ScopedWaypointWeight(squad, loc);
+                var weight = ScopedWaypointWeight(squad, loc) * questWeight;
                 candidates += weight;
                 if (Random.value * candidates < weight)
                     pick = loc;
@@ -2162,7 +2166,7 @@ public partial class WaypointSystem
             {
                 var loc = waypoints[i];
                 if (!MatchesDestinationFloor(zoneFloor, loc)) continue;
-                if (loc.Category == WaypointCategory.Exfil && !squad.ExtractRequested) continue;
+                if (loc.Category == WaypointCategory.Exfil && (!squad.ExtractRequested || loc != squad.NearestExfilCached)) continue;
                 if (loc.Category == WaypointCategory.Quest
                     && !SquadOwnsQuest(squad, loc)) continue;
                 if (hasBlacklist && squad.CompletedPoiIds.Contains(loc.Id)) continue;
@@ -2177,7 +2181,7 @@ public partial class WaypointSystem
                 if (!SquadCanUseWaypoint(squad, squadIsPmc, loc)) continue;
                 if (!CanSelectMemberDoorTarget(squad, loc)) continue;
                 if (HasFailedDoorOnPath(squad, loc)) continue;
-                var weight = ScopedWaypointWeight(squad, loc);
+                var weight = ScopedWaypointWeight(squad, loc) * (questScavs?.PatrolWeight(loc) ?? 1f);
                 fallbackCandidates += weight;
                 if (Random.value * fallbackCandidates < weight)
                     fallbackPick = loc;
@@ -2262,8 +2266,12 @@ public partial class WaypointSystem
         var corners = path.corners;
         reachable = reachable && corners.Length > 0
                     && (corners[corners.Length - 1] - loc.Position).sqrMagnitude <= 1f;
+        // A partial approach from the power station facade stops too far from the lock
+        // for the generic endpoint test. Only actual loot inside Voron's room gets this door.
+        loc.VoronLootDoor = VoronLootApproach.RoomDoor(loc, _voronLootDoor);
         if (reachable)
         {
+            VoronLootApproach.IncludeLock(ref loc.LockedDoorsOnPath, loc.VoronLootDoor);
             if (CategoryAllowsLockedDoorBypass(loc.Category))
             {
                 var nearby = CollectNearbyLockedDoors(loc.Position, LockedDoorDetectionRadius);
@@ -2293,11 +2301,12 @@ public partial class WaypointSystem
             // from its entrance. Keep only doors actually reached by this blocked route.
             var blockedEnd = corners.Length > 0 ? corners[corners.Length - 1] : origin;
             nearbyLocked = nearbyLocked?.FindAll(door => LockedDoorPath.NearBlockedEnd(door, blockedEnd));
-            if (nearbyLocked != null && nearbyLocked.Count > 0)
+            VoronLootApproach.IncludeLock(ref nearbyLocked, loc.VoronLootDoor);
+            if (loc.VoronLootDoor != null || nearbyLocked is { Count: > 0 })
             {
                 loc.LockedDoorsOnPath = nearbyLocked;
                 _pathReachable.Add(loc.Id);
-                Log.Debug($"{loc.Category} {loc} unreachable by direct path (status={path.status}) but {nearbyLocked.Count} Locked door(s) nearby; keeping as PMC force-unlock candidate (origin={origin}, member={memberOrigin.HasValue}, squad={squadId}, endpoint={(corners.Length > 0 ? corners[corners.Length - 1].ToString() : "none")})");
+                Log.Debug($"{loc.Category} {loc} unreachable by direct path (status={path.status}) but {nearbyLocked?.Count ?? 0} locked door(s), Voron entrance={loc.VoronLootDoor != null}; keeping as PMC force-unlock candidate (origin={origin}, member={memberOrigin.HasValue}, squad={squadId}, endpoint={(corners.Length > 0 ? corners[corners.Length - 1].ToString() : "none")})");
                 return true;
             }
         }

@@ -114,6 +114,16 @@ public partial class OrbitLootHandler : MonoBehaviour, ILootHandler
     /// loot so the squad blacklists the POI — without it a hang-cancelled loose item was re-picked
     /// forever (observed: 'doom' looping 6 times on the same sewing kit).</summary>
     public bool LastSessionCancelled { get; private set; }
+    internal bool LastSessionWallBlocked { get; private set; }
+    public bool LastSessionFailed { get; private set; }
+    public bool LastSessionRetryable { get; private set; }
+
+    internal void ReportInventoryFailure(CancellationToken ct, bool retryable)
+    {
+        if (!OwnsSession(ct) || !LootTaskRunning) return;
+        LastSessionFailed = true;
+        LastSessionRetryable |= retryable;
+    }
 
     public InteractableObject CurrentTarget { get; set; }
     public LootKind CurrentTargetKind { get; set; } = LootKind.None;
@@ -183,7 +193,11 @@ public partial class OrbitLootHandler : MonoBehaviour, ILootHandler
         _cts?.Cancel();
         _cts = new CancellationTokenSource();
         LootTaskRunning = true;
+        _access.Reset();
         LastSessionCancelled = false;
+        LastSessionFailed = false;
+        LastSessionWallBlocked = false;
+        LastSessionRetryable = false;
         Stats.LastItemsTaken = false;
         Stats.LastMaxPerSlotSeen = 0f;
         Stats.LastHadBypassItem = false;
@@ -212,10 +226,11 @@ public partial class OrbitLootHandler : MonoBehaviour, ILootHandler
         try
         {
             CheckSession(ct);
+            EnsureInventoryAvailable(ct);
             if (!DormantMode)
             {
                 FreezeBotForLootSession();
-                LookAtLootTarget(loot);
+                if (kind != LootKind.Corpse) LookAtLootTarget(loot);
             }
             // A better weapon parked in primary2 while the bot slept is promoted here, at the start of any
             // awake session: the bot is pinned and calm. Hooking it on phase 4 missed every session that ends
@@ -250,6 +265,17 @@ public partial class OrbitLootHandler : MonoBehaviour, ILootHandler
             }
             CheckSession(ct);
         }
+        catch (LootAccessBlockedException e)
+        {
+            if (OwnsSession(ct)) LastSessionWallBlocked = e.Wall;
+            ReportInventoryFailure(ct, false);
+            Log.Info($"LOOT ACCESS BLOCKED: {Nick} target={targetName} collider={e.Collider} hitDistance={e.Distance:F2} itemsTaken={Stats.LastItemsTaken}");
+        }
+        catch (LootInventoryBusyException)
+        {
+            ReportInventoryFailure(ct, true);
+            Log.Info($"LOOT RETRY: {Nick} target={targetName} reason=inventory-pending itemsTaken={Stats.LastItemsTaken}");
+        }
         catch (System.OperationCanceledException)
         {
             if (OwnsSession(ct)) LastSessionCancelled = true;
@@ -257,6 +283,7 @@ public partial class OrbitLootHandler : MonoBehaviour, ILootHandler
         }
         catch (System.Exception e)
         {
+            ReportInventoryFailure(ct, false);
             Log.Warning($"OrbitLootHandler.RunAsync({Nick}, {kind}) THREW: {e}");
         }
         finally
@@ -282,9 +309,7 @@ public partial class OrbitLootHandler : MonoBehaviour, ILootHandler
         if (!HasLiveOwner || loot == null) return;
         try
         {
-            var target = loot.transform?.position;
-            if (!target.HasValue) return;
-            _bot.Steering?.LookToPoint(target.Value);
+            _bot.Steering?.LookToPoint(loot.transform.position);
         }
         catch (System.Exception e)
         {
@@ -303,7 +328,7 @@ public partial class OrbitLootHandler : MonoBehaviour, ILootHandler
             try { _bot.Mover?.Stop(); } catch (System.Exception e) { Log.Warning($"OrbitLootHandler.FreezeBotForLootSession({Nick}): Mover.Stop THREW {e.Message}"); }
             try { if (_bot.Mover != null) _bot.Mover.Pause = true; } catch (System.Exception e) { Log.Warning($"OrbitLootHandler.FreezeBotForLootSession({Nick}): Mover.Pause THREW {e.Message}"); }
             try { _bot.SetPose(0f); } catch (System.Exception e) { Log.Warning($"OrbitLootHandler.FreezeBotForLootSession({Nick}): SetPose THREW {e.Message}"); }
-            Log.Debug($"OrbitLootHandler.FreezeBotForLootSession({Nick}): bot pinned crouched + movement paused + patrol data paused for loot session");
+            Log.Debug($"OrbitLootHandler.FreezeBotForLootSession({Nick}): movement and patrol paused for loot session");
         }
         catch (System.Exception e)
         {
@@ -323,8 +348,9 @@ public partial class OrbitLootHandler : MonoBehaviour, ILootHandler
             if (_bot.Memory != null && (_bot.Memory.HaveEnemy || _bot.Memory.IsUnderFire)) return;
             try { Orbit.Patches.LootPatrolResumePatch.Resume(_bot); } catch (System.Exception e) { Log.Warning($"OrbitLootHandler.UnfreezeBotAfterLootSession({Nick}): PatrollingData.Unpause THREW {e.Message}"); }
             try { if (_bot.Mover != null) _bot.Mover.Pause = false; } catch (System.Exception e) { Log.Warning($"OrbitLootHandler.UnfreezeBotAfterLootSession({Nick}): Mover.Pause THREW {e.Message}"); }
-            try { _bot.SetPose(1f); } catch (System.Exception e) { Log.Warning($"OrbitLootHandler.UnfreezeBotAfterLootSession({Nick}): SetPose THREW {e.Message}"); }
-            Log.Debug($"OrbitLootHandler.UnfreezeBotAfterLootSession({Nick}): bot movement resumed + standing + patrol data resumed");
+            // The corpse action restores the pose it owned when this search started.
+            try { if (CurrentTargetKind != LootKind.Corpse) _bot.SetPose(1f); } catch (System.Exception e) { Log.Warning($"OrbitLootHandler.UnfreezeBotAfterLootSession({Nick}): SetPose THREW {e.Message}"); }
+            Log.Debug($"OrbitLootHandler.UnfreezeBotAfterLootSession({Nick}): movement and patrol resumed");
         }
         catch (System.Exception e)
         {
@@ -747,7 +773,8 @@ public partial class OrbitLootHandler : MonoBehaviour, ILootHandler
         // is randomised per track for natural variation.
         var visibleOrder = lootableSlots.Where(s => !SearchableCorpseSlots.Contains(s)).OrderBy(_ => Random.value).ToList();
         var searchSlots = lootableSlots.Where(s => SearchableCorpseSlots.Contains(s));
-        if (corpseBelt != null) searchSlots = searchSlots.Concat(new[] { EquipmentSlot.ArmBand });
+        if (corpseBelt != null && PackNStrapCompat.CanSearchBelt(inventoryEquipment.Owner as CorpseItemController))
+            searchSlots = searchSlots.Concat(new[] { EquipmentSlot.ArmBand });
         var searchOrder = searchSlots.OrderBy(_ => Random.value).ToList();
         Log.Debug($"OrbitLootHandler.Corpse({Nick}, {corpse.name}): side={corpse.Side} pmc={isPmc} visibleOrder=[{string.Join(",", visibleOrder)}] searchOrder=[{string.Join(",", searchOrder)}]");
 
@@ -823,11 +850,11 @@ public partial class OrbitLootHandler : MonoBehaviour, ILootHandler
             if (IsWeaponSlot(slotKind) || IsGearSlot(slotKind)) continue;
             var slot = inventoryEquipment.GetSlot(slotKind);
             var root = slot?.ContainedItem;
-            if (root == null) continue;
+            if (root == null || (slotKind == EquipmentSlot.ArmBand && !ReferenceEquals(root, corpseBelt))) continue;
             var slotItems = new List<DrainEntry>();
             await EnumerateItemsForDrainAsync(root, slotKind == EquipmentSlot.ArmBand ? "Belt" : slotKind.ToString(), slotItems, ct);
             CheckSession(ct);
-            // Search nested pouches normally, but leave the equipped belt on its corpse.
+            // Search the contents and leave the equipped belt on the body.
             if (slotKind == EquipmentSlot.ArmBand)
             {
                 slotItems.RemoveAll(entry => ReferenceEquals(entry.Item, corpseBelt));
@@ -1355,7 +1382,7 @@ public partial class OrbitLootHandler : MonoBehaviour, ILootHandler
         }
 
         if (!ValidatePickup(entry, out var name, out var price, out var pricePerSlot, out var inventoryController)) return false;
-        var place = FindPlace(entry, inventoryController, name, price);
+        var place = await FindCargoPlaceAsync(entry.Item, inventoryController, ct);
         if (!place.Succeeded) return false;
 
         Log.Debug($"OrbitLootHandler.Transfer({Nick}): TRY {name} at {entry.Path} (price={price:N0}₽, perSlot={pricePerSlot:N0}₽)");
@@ -1419,31 +1446,12 @@ public partial class OrbitLootHandler : MonoBehaviour, ILootHandler
         Log.Warning($"OrbitLootHandler.WaitForHandsControllerSettleAsync({Nick}): timed out after {maxWaitMs}ms — proceeding anyway");
     }
 
-    /// <summary>
-    /// End-of-session sync. Bot is no longer in the loot animation cycle: fast-forward the hands controller
-    /// and ask the selector for the main weapon with BSG's own callback. The callback matters: the vanilla
-    /// <c>BotWeaponSelector.SetSlotItem</c> sets <c>IsChanging</c> and only <c>OnWeaponTaken</c> clears it and rebinds
-    /// the weapon manager to the new hands controller, so an empty callback (the old code) left <c>IsChanging</c> set
-    /// for good and the manager on a released controller (INK raid 22, kata SPT-INK). Skipped for a bot ORBIT's layer
-    /// no longer owns (see <c>LootActorGuard.OrbitOwnsBody</c>).
-    /// </summary>
+    // Reconcile after inventory completion, including cancellation into combat. Never fast-forward
+    // the new owner's medical/reload operation or redraw from a cancelled loot continuation.
     private void SyncBotWeaponStateAtSessionEnd()
     {
-        if (!HasLiveOwner) return;
-        try
-        {
-            var player = _bot?.GetPlayer;
-            if (player == null) return;
-            try { player.HandsController?.FastForwardCurrentState(); }
-            catch (System.Exception ffEx) { Log.Warning($"OrbitLootHandler.SyncBotWeaponStateAtSessionEnd({Nick}): FastForward THREW {ffEx.Message}"); }
-            try { _bot.WeaponManager?.Selector?.TakeMainWeapon(); }
-            catch (System.Exception ssEx) { Log.Warning($"OrbitLootHandler.SyncBotWeaponStateAtSessionEnd({Nick}): TakeMainWeapon THREW {ssEx.Message}"); }
-            Log.Debug($"OrbitLootHandler.SyncBotWeaponStateAtSessionEnd({Nick}): triggered weapon-draw animation after {_swappedWeaponIds.Count} swapped weapon(s)");
-        }
-        catch (System.Exception e)
-        {
-            Log.Warning($"OrbitLootHandler.SyncBotWeaponStateAtSessionEnd({Nick}) THREW: {e}");
-        }
+        if (HasLiveOwner)
+            Orbit.Systems.LootHandsRecovery.Queue(Singleton<BotRoster>.Instance?.GetAgent(_bot));
     }
 
     private bool IsDescendantOfSwappedWeapon(Item item)
@@ -1467,15 +1475,14 @@ public partial class OrbitLootHandler : MonoBehaviour, ILootHandler
         var entry = new DrainEntry(item, "");
         if (!ValidatePickup(entry, out var name, out var price, out var pricePerSlot, out var inventoryController)) return false;
         var player = _bot.GetPlayer;
-        var place = FindPlace(entry, inventoryController, name, price);
-        if (!place.Succeeded) return false;
-
         // Dormant fast path: the kneel animation callback would never fire on a disabled body — run the
         // transaction directly (identical data op; the world item is consumed by the transaction).
         if (DormantMode)
         {
             await Task.Delay(500, ct); // kneel-time equivalent — the animation can't play on a disabled body
             CheckSession(ct);
+            var place = await FindCargoPlaceAsync(item, inventoryController, ct);
+            if (!place.Succeeded) return false;
             var taken = await RunTransactionAsync(place, name, ct);
             CheckSession(ct);
             if (taken) RecordPickup(item, name, price, entry.Path);
@@ -1483,17 +1490,19 @@ public partial class OrbitLootHandler : MonoBehaviour, ILootHandler
         }
 
         using var body = _bodyGate.Enter(true);
-        var pickupReady = new TaskCompletionSource<bool>();
+        var pickup = new NativeLootPickup(player);
         try
         {
-            player.CurrentManagedState.Pickup(true, () => pickupReady.TrySetResult(true));
-            using (ct.Register(() => pickupReady.TrySetResult(false)))
+            while (!pickup.Ready)
             {
-                var ready = await pickupReady.Task;
                 CheckSession(ct);
-                if (!ready) return false;
+                pickup.Tick();
+                if (!pickup.Ready) await Task.Delay(25, ct);
             }
+            CheckSession(ct);
 
+            var place = await FindCargoPlaceAsync(item, inventoryController, ct);
+            if (!place.Succeeded) return false;
             Log.Debug($"OrbitLootHandler.Loose({Nick}): TRY {name} (price={price:N0}₽, perSlot={pricePerSlot:N0}₽, kneel done)");
             var success = await RunTransactionAsync(place, name, ct);
             CheckSession(ct);
@@ -1509,11 +1518,9 @@ public partial class OrbitLootHandler : MonoBehaviour, ILootHandler
         }
         finally
         {
-            if (OwnsSession(ct) && HasLiveOwner && !DormantMode)
-            {
-                try { player.CurrentManagedState.Pickup(false, null); } catch { }
-                try { player.UpdateInteractionCast(); } catch { }
-            }
+            // Dispose only touches the callback/state owned by this pickup, even
+            // when cancellation handed the bot to another task in the meantime.
+            try { pickup.Dispose(); } catch { }
         }
     }
 
@@ -1586,42 +1593,46 @@ public partial class OrbitLootHandler : MonoBehaviour, ILootHandler
     {
         if (!HasLiveOwner) return false;
         var inventory = _bot.GetPlayer?.InventoryController;
-        return inventory != null && loot?.Item != null
-            && ItemManipulator.QuickFindAppropriatePlace(loot.Item, inventory,
-                new[] { inventory.Inventory.Equipment }, ItemManipulator.EMoveItemOrder.PickUp, true).Succeeded;
-    }
-
-    private OperationResult<IItemOperationResult> FindPlace(DrainEntry entry, InventoryController inventoryController, string name, float price)
-    {
-        var targets = new[] { inventoryController.Inventory.Equipment };
-        var place = ItemManipulator.QuickFindAppropriatePlace(
-            entry.Item, inventoryController, targets,
-            ItemManipulator.EMoveItemOrder.PickUp, true);
-        if (!place.Succeeded)
-            Log.Debug($"OrbitLootHandler.Pickup({Nick}): SKIP {name} at {entry.Path} ({entry.Item.Width}x{entry.Item.Height}, price={price:N0}₽, no slot found — {DescribeFreeSpace(inventoryController)})");
-        return place;
+        if (inventory == null || loot?.Item == null) return false;
+        if (RaidLootPlacement.Find(loot.Item, inventory).Succeeded) return true;
+        // Check the actual rearrangement at pickup, outside the spatial search.
+        return inventory.Inventory.Equipment.GetSlot(EquipmentSlot.Backpack)?.ContainedItem is CompoundItem bag
+            && bag.Grids.Any(g => CouldFit(g, loot.Item));
     }
 
     private async Task<bool> RunTransactionAsync(OperationResult<IItemOperationResult> place, string name, CancellationToken ct)
     {
         CheckSession(ct);
+        EnsureInventoryAvailable(ct);
         var inventoryController = _bot.GetPlayer?.InventoryController;
-        if (inventoryController == null) return false;
+        if (inventoryController == null || PackNStrapCompat.TakesProtectedItem(place.Value)
+            || RaidLootPlacement.GoesIntoSecureSlot(place.Value, inventoryController)) return false;
         try
         {
             CheckSession(ct);
             var transaction = LootActorGuard.TrackTransaction(_bot, inventoryController.TryRunNetworkTransaction(place, null));
             var result = await LootActorGuard.AwaitTransaction(transaction, ct);
+            // The successful pickup can already have destroyed the loose world object.
+            // Never mark a replaced/cancelled session or a container transfer as consumed.
+            if (OwnsSession(ct) && !ct.IsCancellationRequested && CurrentTargetKind == LootKind.Item)
+                _access.CompleteLoosePickup(result.Succeed);
             CheckSession(ct);
             if (!result.Succeed) Log.Warning($"OrbitLootHandler.Pickup({Nick}): TX FAILED on {name} (Error={result.Error})");
+            if (!result.Succeed)
+            {
+                ReportInventoryFailure(ct, false);
+                EnsureInventoryAvailable(ct);
+            }
             if (!result.Succeed && result.Error == "Can not execute")
                 Log.Warning($"OrbitLootHandler.Pickup({Nick}): refusal detail: {WeaponSwapper.DescribeRefusal(_bot, place.Value)}");
             return result.Succeed;
         }
+        catch (LootInventoryBusyException) { throw; }
         catch (System.OperationCanceledException) { throw; }
         catch (System.Exception e)
         {
             CheckSession(ct);
+            ReportInventoryFailure(ct, false);
             Log.Warning($"OrbitLootHandler.Pickup({Nick}, {name}): tx THREW {e}");
             return false;
         }
@@ -1729,7 +1740,7 @@ public partial class OrbitLootHandler : MonoBehaviour, ILootHandler
                     if (slot == null) continue;
                     try
                     {
-                        if (slot.CheckCompatibility(mag))
+                        if (MagazineCompatibility.Fits(w, mag))
                         {
                             reason = $"mag fits {w.LocalizedName()}";
                             return true;

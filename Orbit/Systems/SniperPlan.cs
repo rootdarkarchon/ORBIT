@@ -17,7 +17,10 @@ internal sealed partial class SniperPlan : IObjectiveWork
     private Squad _squad;
     private WaypointSystem _waypoints;
     void IObjectiveWork.ResumeObjectiveWork() => Tick(_squad, _waypoints, _main, WaypointSystem.ObjectiveCombat(_squad));
-    private readonly RushPoint _site;
+    private RushPoint _site;
+    private AuthoredPointSearch _pointRepair;
+    private bool _repairAttempted;
+    private string _repairFailure;
     private readonly float _duration;
     private readonly Dictionary<Agent, Waypoint> _orders = new();
     private readonly Dictionary<Agent, int> _coverAttempts = new();
@@ -38,6 +41,11 @@ internal sealed partial class SniperPlan : IObjectiveWork
     private float _activeTravel, _rescueTravel;
     private int _candidate, _retries;
     private int _relocationMember;
+    private int _spacingMember;
+    private bool _formation;
+    private bool _spacingTurn = true;
+    private Vector3 _formationAnchor;
+    private float _nextSpacing;
     private float _nextRelocation;
     private bool _resolved, _partial, _arrived, _paused, _returningToPost;
     internal string Status { get; private set; } = "pending";
@@ -67,7 +75,7 @@ internal sealed partial class SniperPlan : IObjectiveWork
         if (!ServerConfig.Rush.Allows(squad.Leader?.BotCategory) || squad.ExtractRequested && !_recorded.Active && !_departing)
             return End(squad, w, "cancelled for extraction or settings");
         if (_actor != null && (!squad.Members.Contains(_actor) || _actor.Bot.IsDead || _actor.SoloExtractRequested))
-        { ResetPostShift(); Release(squad, w); _actor = null; _arrived = false; _returningToPost = false; _route.Reset(); _recorded.Reset(); _progress.Reset(); _approachHistory.Clear(); _retries = 0; }
+        { ResetPostShift(); Release(squad, w); _pointRepair = null; _actor = null; _arrived = false; _returningToPost = false; _route.Reset(); _recorded.Reset(); _progress.Reset(); _approachHistory.Clear(); _retries = 0; }
         if (_actor != null && now >= _nextEquipment)
         {
             _nextEquipment = now + 5;
@@ -97,6 +105,7 @@ internal sealed partial class SniperPlan : IObjectiveWork
             w.CancelOperationWork(this);
             if (!_paused)
             {
+                _pointRepair = null;
                 InterruptPostShift("combat");
                 Release(squad, w, keepCombatLease: _arrived);
                 _paused = true;
@@ -110,6 +119,7 @@ internal sealed partial class SniperPlan : IObjectiveWork
             w.CancelOperationWork(this);
             if (!_paused)
             {
+                _pointRepair = null;
                 var anchor = squad.Objective.Location;
                 Release(squad, w);
                 squad.Objective.Location ??= anchor;
@@ -177,7 +187,14 @@ internal sealed partial class SniperPlan : IObjectiveWork
             if (_actor == null) return End(squad, w, "no scoped member");
             _nextEquipment = now + 5;
         }
+        if (_repairFailure != null) return RepairSeed(squad, w);
         if (TryRecordedTransit(w, now)) return true;
+        if (!_formation && !_orders.ContainsKey(_actor))
+        { _formation = true; _formationAnchor = _actor.Position; _nextSpacing = 0; }
+        // Space the approach and survey too, not just the final occupied post.
+        if (_formation && _spacingTurn && SpaceFollowers(squad, w, now))
+        { _spacingTurn = false; return true; }
+        _spacingTurn = true;
         if (!_arrived && !_recorded.Active)
         {
             var target = _resolved ? _post : _recording == null
@@ -201,7 +218,12 @@ internal sealed partial class SniperPlan : IObjectiveWork
                 {
                     var reasons = string.Join(",", _surveyRejections);
                     Log.Info($"SNIPER SURVEY: {squad} candidates={_candidate} rejected={reasons}");
-                    if (_recording == null) return End(squad, w, "no usable post: " + reasons);
+                    if (_recording == null)
+                    {
+                        if (!_surveyRejections.ContainsKey("sightline blocked") && _rejectedPosts.Count == 0)
+                            return StartSeedRepair(squad, w, "no usable post: " + reasons);
+                        return End(squad, w, "no usable post: " + reasons);
+                    }
                     EnableRescue(squad, w, "post survey retry"); _candidate = 0; _nextWork = now + 5f;
                 }
                 return true;
@@ -275,35 +297,92 @@ internal sealed partial class SniperPlan : IObjectiveWork
             SetStatus(squad, "holding");
             SniperCombat.Refresh(_actor, _post, now + 2);
         }
-        // Followers occupy distinct connected positions. No reservation across squads.
-        var index = 0;
-        foreach (var member in squad.Members)
+        return true;
+    }
+
+    private bool StartSeedRepair(Squad squad, WaypointSystem w, string failure)
+    {
+        if (_repairAttempted) return End(squad, w, failure);
+        _repairAttempted = true;
+        Release(squad, w);
+        _repairFailure = failure;
+        ContinueRoute(w);
+        return true;
+    }
+
+    private bool RepairSeed(Squad squad, WaypointSystem w)
+    {
+        if (!w.TryOperationWork(this)) return true;
+        var seed = new Vector3(_site.X, _site.Y, _site.Z);
+        if (_pointRepair == null && NavMesh.SamplePosition(seed, out var local, 1.25f, NavMesh.AllAreas)
+            && (local.position - seed).sqrMagnitude <= 1.25f * 1.25f && w.RepairFloor(_site, local.position))
+            return End(squad, w, _repairFailure);
+        bool Compatible(Vector3 point)
         {
-            index++;
+            if (!w.RepairFloor(_site, point)) return false;
+            // Elevated points are ground seeds. A correction must still have a roof above it.
+            return !_site.Elevated || Physics.Raycast(point + Vector3.up * 16, Vector3.down, out _, 13,
+                LayersMaskController.HighPolyWithTerrainMask, QueryTriggerInteraction.Ignore);
+        }
+        if (!w.RepairPoint(_site, "sniper-seed", seed, seed, _actor, Compatible, ref _pointRepair, out var corrected))
+        { ContinueRoute(w); return true; }
+        if (!corrected.HasValue) return End(squad, w, _repairFailure);
+        var point = corrected.Value;
+        _site = _site.Copy();
+        _site.X = point.x; _site.Y = point.y; _site.Z = point.z;
+        _main.Position = point; _main.CellCoords = w.WorldToCell(point);
+        _repairFailure = null; _pointRepair = null; _candidate = _retries = 0;
+        _surveyRejections.Clear(); _approachHistory.Clear(); _progress.Reset(); _route.Reset();
+        SetStatus(squad, "surveying corrected site");
+        ContinueRoute(w);
+        return true;
+    }
+
+    private bool SpaceFollowers(Squad squad, WaypointSystem w, float now)
+    {
+        if (now < _nextSpacing || squad.Size < 2) return false;
+        // One connected candidate per shared work slot, round-robin on failures.
+        var index = 0;
+        for (var i = 0; i < squad.Size; i++)
+        {
+            index = (_spacingMember + i) % squad.Size;
+            var member = squad.Members[index];
             if (member == _actor || !member.IsActive || member.SoloExtractRequested || CorpseEscort.InFlight(member)) continue;
             if (_orders.TryGetValue(member, out var previous))
             {
-                if (member.Objective.Status != ObjectiveStatus.Failed) continue;
+                if (member.Objective.Status != ObjectiveStatus.Failed && Near(previous.Position, _formationAnchor, 9f)
+                    && FreeFormationPosition(previous.Position, member)) continue;
                 w.ReleaseClaim(previous.Id, member.Id);
                 _orders.Remove(member);
                 member.Objective.Location = null; member.Objective.Status = ObjectiveStatus.None;
                 member.Guard.CoverPoint = null; member.Look.Target = null;
             }
             if (!w.TryOperationWork(this)) return true;
+            _spacingMember = (index + 1) % squad.Size;
+            _nextSpacing = now + .15f;
             _coverAttempts.TryGetValue(member, out var attempts);
             // Squad spacing is optional; a missing follower position must not cancel the sniper post.
             _coverAttempts[member] = (attempts + 1) % 12;
             var offset = Direction(_site.WatchYaw + 120 + index * 65 + attempts * 90, 0) * (3 + index % 3);
-            var target = _leg + offset;
+            var target = _formationAnchor + offset;
             if (NavMesh.SamplePosition(target, out var hit, 1.5f, NavMesh.AllAreas)
-                && Mathf.Abs(hit.position.y - _leg.y) < 1.5f
-                && NavMesh.CalculatePath(_leg, hit.position, NavMesh.AllAreas, _path) && _path.status == NavMeshPathStatus.PathComplete)
+                && Mathf.Abs(hit.position.y - _formationAnchor.y) < 1.5f && FreeFormationPosition(hit.position, member)
+                && NavMesh.CalculatePath(_formationAnchor, hit.position, NavMesh.AllAreas, _path) && _path.status == NavMeshPathStatus.PathComplete)
             {
                 Assign(member, hit.position, w, "Follow sniper");
                 member.Guard.CoverPoint = new CoverPoint(hit.position, offset.normalized, CoverCategory.None, CoverLevel.Stay);
+                Log.Info($"SNIPER SPACING: {member} phase={Status} anchor={_formationAnchor} target={hit.position} separation={(hit.position - _formationAnchor).magnitude:F1}m");
             }
-            break;
+            return true;
         }
+        return false;
+    }
+
+    private bool FreeFormationPosition(Vector3 position, Agent member)
+    {
+        if ((position - _formationAnchor).sqrMagnitude < 2.5f * 2.5f) return false;
+        foreach (var pair in _orders)
+            if (pair.Key != member && pair.Key != _actor && (position - pair.Value.Position).sqrMagnitude < 2.5f * 2.5f) return false;
         return true;
     }
 
@@ -372,7 +451,12 @@ internal sealed partial class SniperPlan : IObjectiveWork
                 _progress.ReachedLeg();
                 _recorded.RememberPartialLeg();
                 OperationRouteSearch.Remember(_approachHistory, _actor.Position);
-                Release(squad, w); _route.Reset(); _retries = 0;
+                // Keep the followers' separated waiting positions during the survey.
+                var actorOrder = _orders[_actor];
+                w.ReleaseClaim(actorOrder.Id, _actor.Id); _orders.Remove(_actor);
+                if (_actor.Objective.Location == actorOrder) { _actor.Objective.Location = null; _actor.Objective.Status = ObjectiveStatus.None; }
+                if (squad.Objective.Location == actorOrder) squad.Objective.Location = null;
+                _route.Reset(); _retries = 0;
             }
             else if (_actor.Objective.Status == ObjectiveStatus.Failed)
             {
@@ -392,15 +476,15 @@ internal sealed partial class SniperPlan : IObjectiveWork
             if (RoutePending) { ContinueRoute(w); return true; }
             if (_recorded.Active) { RetryRecorded(squad, w); return true; }
             ReportRoute(squad, site, "site route failed");
+            if (_recording == null && !_repairAttempted && _route.LocalDestinations == 0)
+                return StartSeedRepair(squad, w, "no advancing site approach");
             _route.Reset(); _nextWork = now + 2;
             if (++_retries >= 3) return _recording == null ? End(squad, w, "no advancing site approach") : RetryPost(squad, w);
             return true;
         }
         _progress.BeginLeg(_recorded.Active && !_recorded.Complete ? _recorded.RouteCorners : _route.RouteCorners, _travel);
         _progress.ObserveLeg(_actor.Position, _travel);
-        foreach (var member in squad.Members)
-            if (member.IsActive && !member.SoloExtractRequested && !CorpseEscort.InFlight(member))
-                Assign(member, _leg, w, "Sniper site approach");
+        Assign(_actor, _leg, w, "Sniper site approach");
         squad.Objective.Location = _orders[_actor]; squad.Objective.Status = SquadObjectiveState.Active;
         return true;
     }
@@ -433,6 +517,8 @@ internal sealed partial class SniperPlan : IObjectiveWork
     {
         if (EnableRescue(squad, w, "autonomous approach exhausted"))
         { RetryRecorded(squad, w); return true; }
+        if (_recording == null && !_resolved && !_repairAttempted && _route.LocalDestinations == 0)
+            return StartSeedRepair(squad, w, "site approach stalled");
         ReportRoute(squad, _post, "post rejected; survey continues");
         _rejectedPosts.Add(_post);
         _progress.Reset();
@@ -467,6 +553,7 @@ internal sealed partial class SniperPlan : IObjectiveWork
 
     private bool Survey(Vector3 origin)
     {
+        ResetViewSurvey();
         var n = _candidate++;
         var angle = n * 137.5f;
         var radius = n == 0 ? 0 : _site.Radius * Mathf.Sqrt(n / 24f);
@@ -476,14 +563,21 @@ internal sealed partial class SniperPlan : IObjectiveWork
         {
             // Start above the authored seed; accept only a roof in the documented elevation band.
             if (!Physics.Raycast(sample + Vector3.up * 16, Vector3.down, out var roof, 13,
-                LayersMaskController.HighPolyWithTerrainMask, QueryTriggerInteraction.Ignore)) return RejectSurvey("roof missing");
+                LayersMaskController.HighPolyWithTerrainMask, QueryTriggerInteraction.Ignore))
+                return RejectPost("roof missing", sample, null);
             sample = roof.point;
         }
         if (!NavMesh.SamplePosition(sample, out var nav, 1.5f, NavMesh.AllAreas)
-            || Mathf.Abs(nav.position.y - sample.y) > 1.25f
-            || _recording == null && _site.Elevated && nav.position.y < _site.Y + 3) return RejectSurvey("post mesh or height");
+            && !TryTerrainPost(ref sample, out nav))
+            return RejectPost("post mesh missing", sample, null);
+        if (Mathf.Abs(nav.position.y - sample.y) > 1.25f)
+            return RejectPost("post height mismatch", sample, nav.position);
+        if (_recording == null && !_site.Elevated && !_waypoints.RepairFloor(_site, nav.position))
+            return RejectPost("post outside configured floor", sample, nav.position);
+        if (_recording == null && _site.Elevated && nav.position.y < _site.Y + 3)
+            return RejectPost("post below roof band", sample, nav.position);
         foreach (var rejected in _rejectedPosts)
-            if ((nav.position - rejected).sqrMagnitude < 9f) return RejectSurvey("previously unreachable post");
+            if ((nav.position - rejected).sqrMagnitude < 9f) return RejectPost("previously unreachable post", sample, nav.position);
         // A usable view from the actual eye height, not a ground-level ray through a parapet.
         _pose = .5f;
         var head = nav.position + Vector3.up * 1.25f;
@@ -492,10 +586,12 @@ internal sealed partial class SniperPlan : IObjectiveWork
         {
             _pose = 1; head = nav.position + Vector3.up * 1.65f;
             SurveyDirections(head);
-            if (_watchDirections.Count == 0) return RejectSurvey("sightline blocked");
+            if (_watchDirections.Count == 0) return RejectPost("sightline blocked", sample, nav.position);
         }
         // Survey certifies the local post. The staged route search owns connectivity and stairs.
-        _post = nav.position; return true;
+        _post = nav.position;
+        ReportSurvey("survey", _candidate, "usable view; route pending", sample, nav.position);
+        return true;
     }
 
     private void SurveyDirections(Vector3 head)
@@ -505,14 +601,9 @@ internal sealed partial class SniperPlan : IObjectiveWork
         for (var i = 0; i < count; i++)
         {
             var direction = Direction(_site.WatchYaw - _site.WatchArc / 2 + i * _site.WatchArc / 4, _site.WatchPitch);
-            if (OpenView(head, direction)) _watchDirections.Add(direction);
+            if (ProbeView(head, direction, out var visible)) _watchDirections.Add(visible);
         }
     }
-
-    private bool OpenView(Vector3 head, Vector3 direction)
-        => !Physics.Raycast(head, direction, out var hit, _site.WatchDistance,
-            LayersMaskController.HighPolyWithTerrainMask, QueryTriggerInteraction.Ignore)
-            || hit.distance >= Mathf.Min(_site.WatchDistance, ServerConfig.Rush.SniperDisengageDistance);
 
     internal bool Watch(Agent agent)
     {
@@ -547,9 +638,11 @@ internal sealed partial class SniperPlan : IObjectiveWork
         }
         _orders.Clear();
         _coverAttempts.Clear();
+        _formation = false;
     }
     private void Assign(Agent member, Vector3 position, WaypointSystem w, string name)
     {
+        if (member == _actor) { _formation = true; _formationAnchor = position; _nextSpacing = 0; }
         if (member.Objective.Location != null) w.ReleaseClaim(member.Objective.Location.Id, member.Id);
         var radiusSqr = member == _actor && _recorded.Active && !_recorded.Complete ? .5f : 1.5f;
         var point = new Waypoint(w.NewRuntimeWaypointId(), WaypointCategory.Synthetic, name, position, radiusSqr, new(), new(), null);

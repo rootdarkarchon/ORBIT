@@ -34,13 +34,14 @@ namespace Orbit;
 [BepInDependency("xyz.drakia.bigbrain")]
 [BepInDependency("xyz.drakia.waypoints")]
 [BepInDependency("me.sol.sain", BepInDependency.DependencyFlags.SoftDependency)]
+[BepInDependency("com.fika.core", BepInDependency.DependencyFlags.SoftDependency)]
 [SuppressMessage("ReSharper", "MemberCanBePrivate.Global")]
 public class Plugin : BaseUnityPlugin
 {
     public const string PluginGuid = "com.chazut.orbit";
     public const string PluginName = "ORBIT";
-    public const string OrbitVersion = "3.1.0";
-    public const string ReleaseVersion = "3.1.0";
+    public const string OrbitVersion = "3.4.0";
+    public const string ReleaseVersion = "3.4.0";
 
     public static ManualLogSource LogSource;
 
@@ -68,8 +69,13 @@ public class Plugin : BaseUnityPlugin
     private const string IsbPluginGuid = "samc137.ISBinfo";
     private const string CombineSoldiersPluginGuid = "com.manimal.combinesoldiers";
 
+    private readonly EmbeddedFika _embeddedFika = new();
+    private RaidDiagnostics.DiagnosticStorage _diagnosticStorage;
+
     private void Update()
     {
+        _diagnosticStorage?.Tick(Singleton<EFT.GameWorld>.Instantiated || DebugExport.Busy, Time.realtimeSinceStartup);
+        _embeddedFika.Update();
         Log.Refresh();
         PerformanceJournal.RefreshWriter();
         DebugExport.Refresh();
@@ -78,15 +84,25 @@ public class Plugin : BaseUnityPlugin
 
     private void OnGUI() => DoorCaptureTool.DrawStatus();
 
-    private void OnApplicationQuit() { DebugExport.Shutdown(); Log.Shutdown(); }
-    private void OnDestroy() { DebugExport.Shutdown(); Log.Shutdown(); }
+    private void OnApplicationQuit() { _diagnosticStorage?.Dispose(); _embeddedFika.Dispose(); DebugExport.Shutdown(); Log.Shutdown(); }
+    private void OnDestroy() { _diagnosticStorage?.Dispose(); _embeddedFika.Dispose(); DebugExport.Shutdown(); Log.Shutdown(); }
 
     private void Awake()
     {
         LogSource = Logger;
         Log.Initialize();
-
         StartCoroutine(DelayedLoad());
+    }
+
+    private void Start()
+    {
+        // Wait until the chainloader has also registered legacy addons depending
+        // on ORBIT, so an upgrade cannot initialize two transports.
+        _embeddedFika.Start(Chainloader.PluginInfos.ContainsKey("com.fika.core"),
+            Chainloader.PluginInfos.ContainsKey("com.chazut.orbit.fika"),
+            () => EmbeddedFika.Load(typeof(Plugin).Assembly, "ORBIT.Fika.Integration.dll", "Orbit.Fika.OrbitFikaPlugin"),
+            Logger, message => Logger.LogInfo(message), message => Logger.LogError(message));
+
     }
 
     private IEnumerator DelayedLoad()
@@ -98,6 +114,9 @@ public class Plugin : BaseUnityPlugin
         try
         {
             SetupConfig();
+            _diagnosticStorage = new RaidDiagnostics.DiagnosticStorage(Config,
+                System.IO.Path.Combine(BepInEx.Paths.BepInExRootPath, "ORBIT"), "ORBIT",
+                message => Logger.LogInfo(message), message => Logger.LogWarning(message));
             Log.ReportSettings("startup");
             QuietLogging.SettingChanged += (_, _) => Log.ReportSettings("quiet-changed");
             LogLevels.SettingChanged += (_, _) => Log.ReportSettings("levels-changed");
@@ -128,8 +147,12 @@ public class Plugin : BaseUnityPlugin
 
         EnableSafe(new DoorCarverShrinkPatch());
         EnableSafe(new DoorUnlockTracePatch());
+        EnableSafe(new DoorInteractionCollisionPatch());
+        EnableSafe(new DoorInteractionCollisionEndPatch());
 
         EnableSafe(new SoftTeleportTracePatch());
+        EnableSafe(new RotationRequestDiagnosticPatch());
+        EnableSafe(new RotationStateDiagnosticPatch());
         EnableSafe(new OrbitMoverHandoffFallbackPatch());
         EnableSafe(new OrbitMoverHandoffLinkedPatch());
         EnableSafe(new HardTeleportTracePatch());

@@ -134,7 +134,8 @@ public static class WeaponScorer
         var loadedPen = 0;
         var loadedDmg = 0;
         var loadedAmmo = weapon.GetCurrentMagazine()?.FirstRealAmmo() as Ammo;
-        if (loadedAmmo != null) ConsiderAmmoQuality(loadedAmmo, ref loadedPen, ref loadedDmg);
+        if (loadedAmmo != null && string.Equals(loadedAmmo.Caliber, caliber, System.StringComparison.OrdinalIgnoreCase))
+            ConsiderAmmoQuality(loadedAmmo, ref loadedPen, ref loadedDmg);
         var bestPen = loadedPen > 0 ? loadedPen : fallbackPen;
         var bestDmg = loadedDmg > 0 ? loadedDmg : fallbackDmg;
 
@@ -199,6 +200,7 @@ public static class WeaponScorer
     public static IEnumerable<Item> Walk(Item root)
     {
         if (root == null) yield break;
+        var protectedBelt = PackNStrapCompat.ProtectedBelt(root);
         var stack = new Stack<Item>();
         stack.Push(root);
         while (stack.Count > 0)
@@ -210,7 +212,7 @@ public static class WeaponScorer
                 if (compound.Slots != null)
                     foreach (var slot in compound.Slots)
                     {
-                        if (slot?.ContainedItem == null) continue;
+                        if (slot?.ContainedItem == null || ReferenceEquals(slot.ContainedItem, protectedBelt)) continue;
                         if (IsSecuredContainerSlot(slot)) continue;
                         stack.Push(slot.ContainedItem);
                     }

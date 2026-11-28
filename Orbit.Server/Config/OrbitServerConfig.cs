@@ -167,6 +167,7 @@ public class LootConfig
     public bool KeepSpawnWeapons { get; set; }
     public bool ReserveMagazineOnSwap { get; set; } = true;
     public bool CleanMagazinesOnSwap { get; set; } = true;
+    public bool LootPlayerBeltContents { get; set; }
 
     public bool ExtractPmc { get; set; } = true;
     public bool ExtractPlayerScav { get; set; } = true;
@@ -226,6 +227,8 @@ public class PoiGuardConfig
 /// <summary>F12 "07. Advection &amp; convergence" plus the convergence master toggle.</summary>
 public class ZonesConfig
 {
+    public bool QuestScavAttraction { get; set; } = true;
+    public float QuestScavRadius { get; set; } = 700f;
     public float ZoneRadiusScale { get; set; } = 1f;
     public float ZoneForceScale { get; set; } = 1f;
     public float ZoneFalloffScale { get; set; } = 1f;

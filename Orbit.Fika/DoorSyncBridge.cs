@@ -37,6 +37,7 @@ internal sealed class DoorSyncBridge : IDisposable
 
     private readonly ManualLogSource _log;
     private readonly ScopeSyncBridge _scopes;
+    private readonly WorldSyncBridge _worldSync;
     private readonly Dictionary<string, Watch> _watches = new();
     private readonly Dictionary<string, Door> _known = new();
     private readonly HashSet<NetPeer> _peers = new();
@@ -52,10 +53,11 @@ internal sealed class DoorSyncBridge : IDisposable
     private ulong _revision;
     private static DoorSyncBridge _active;
 
-    internal DoorSyncBridge(ManualLogSource log, ScopeSyncBridge scopes = null)
+    internal DoorSyncBridge(ManualLogSource log, ScopeSyncBridge scopes = null, WorldSyncBridge worldSync = null)
     {
         _log = log;
         _scopes = scopes;
+        _worldSync = worldSync;
         if (!DoorStateReceiver.Supported)
             throw new NotSupportedException("Door interaction fields do not match this SPT version");
         _active = this;
@@ -75,7 +77,7 @@ internal sealed class DoorSyncBridge : IDisposable
         }
         catch
         {
-            Dispose();
+            FikaPatchCleanup.Rollback(this, log);
             throw;
         }
     }
@@ -86,12 +88,12 @@ internal sealed class DoorSyncBridge : IDisposable
         {
             case FikaNetworkManagerCreatedEvent created:
                 Reset();
+                created.Manager.RegisterPacket<OrbitDoorPacket, NetPeer>(Receive);
                 _network = created.Manager;
                 _host = _network is FikaServer;
                 _connected = true;
                 _hello = Guid.NewGuid().ToString("N");
                 _session = _host ? Guid.NewGuid().ToString("N") : null;
-                _network.RegisterPacket<OrbitDoorPacket, NetPeer>(Receive);
                 break;
             case FikaNetworkManagerDestroyedEvent destroyed when destroyed.Manager == _network:
                 Reset();
@@ -125,9 +127,8 @@ internal sealed class DoorSyncBridge : IDisposable
 
     private void Reset()
     {
-        _network?.UnregisterPacket<OrbitDoorPacket>();
-        _network = null;
-        _connected = false;
+        FikaPatchCleanup.Unregister<OrbitDoorPacket>(ref _network, _log);
+        _host = _connected = false;
         _world = null;
         _session = _hello = null;
         _revision = 0;
@@ -177,8 +178,10 @@ internal sealed class DoorSyncBridge : IDisposable
                 _peers.Add(peer);
                 var welcome = Packet(DoorMessage.Welcome, packet.Session);
                 var scopes = _scopes != null && (packet.Token & ScopeSyncBridge.Capability) != 0;
-                welcome.Token = scopes ? ScopeSyncBridge.Capability : 0;
+                var world = _worldSync != null && (packet.Token & WorldSyncBridge.Capability) != 0;
+                welcome.Token = (scopes ? ScopeSyncBridge.Capability : 0) | (world ? WorldSyncBridge.Capability : 0);
                 _scopes?.HostReady(peer, _session, scopes);
+                _worldSync?.HostReady(peer, _session, world);
                 Send(welcome, peer);
                 // Resolve current objects, never replay cached Open snapshots over a later human close.
                 foreach (var entry in _known)
@@ -200,6 +203,7 @@ internal sealed class DoorSyncBridge : IDisposable
             {
                 _session = packet.Session;
                 _scopes?.ClientReady(_session, (packet.Token & ScopeSyncBridge.Capability) != 0);
+                _worldSync?.ClientReady(_session, (packet.Token & WorldSyncBridge.Capability) != 0);
                 _log.LogInfo("DOOR SYNC: host handshake complete");
             }
             return;
@@ -261,7 +265,8 @@ internal sealed class DoorSyncBridge : IDisposable
     }
 
     private static bool Settled(Door door)
-        => DoorStateReceiver.Terminal(door.DoorState)
+        => door.DoorState == EDoorState.Open ? OrbitDoorPose.OpenPoseError(door) <= 1f
+            : DoorStateReceiver.Terminal(door.DoorState)
             && Mathf.Abs(Mathf.DeltaAngle(door.CurrentAngle, door.GetAngle(door.DoorState))) <= 1f;
 
     private OrbitDoorPacket Snapshot(Door door)
@@ -325,7 +330,8 @@ internal sealed class DoorSyncBridge : IDisposable
             _helloAt = Time.time;
             var hello = Packet(DoorMessage.Hello);
             hello.Session = _hello;
-            hello.Token = _scopes != null ? ScopeSyncBridge.Capability : 0;
+            hello.Token = (_scopes != null ? ScopeSyncBridge.Capability : 0)
+                | (_worldSync != null ? WorldSyncBridge.Capability : 0);
             Send(hello);
         }
         if (!_host && _helloSent && _session == null && !_warned && Time.time > _helloAt + 10f)
@@ -385,11 +391,11 @@ internal sealed class DoorSyncBridge : IDisposable
 
     public void Dispose()
     {
+        if (_active == this) _active = null;
         OrbitDoorEvents.Changed -= OnDoorChanged;
         OrbitInteractionEvents.Changed -= OnSwitchChanged;
         FikaEventDispatcher.OnFikaEvent -= OnFikaEvent;
-        _harmony.UnpatchSelf();
-        Reset();
-        if (_active == this) _active = null;
+        try { FikaPatchCleanup.Unpatch(_harmony, _log); }
+        finally { Reset(); }
     }
 }

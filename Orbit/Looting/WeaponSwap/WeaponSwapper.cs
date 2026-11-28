@@ -17,7 +17,7 @@ namespace Orbit.Looting.WeaponSwap;
 /// needed. Scavs are restricted to equipping into empty slots (no swap). PMCs and PlayerScavs use the full
 /// score-and-displace path.
 /// </summary>
-public static class WeaponSwapper
+public static partial class WeaponSwapper
 {
     public enum Outcome
     {
@@ -200,8 +200,10 @@ public static class WeaponSwapper
             var selector = bot?.WeaponManager?.Selector;
             if (selector == null) return false;
             selector.UpdateWeaponsList();
-            if (!selector.ChangeToMain()) return false;
             try { bot.AIData?.CalcPower(); } catch { }
+            if (MainWeaponReady(bot)) return true;
+            if (selector.IsChanging || bot.GetPlayer.InventoryController.IsChangingWeapon) return false;
+            if (!selector.ChangeToMain()) return false;
             Log.Debug($"GHOST HANDS: {who} main weapon redraw requested");
             return true;
         }
@@ -444,7 +446,7 @@ public static class WeaponSwapper
                 return Outcome.Swapped;
             }
             SyncBotBetweenSwaps(bot, nick);
-            await WaitForIsChangingWeaponAsync(bot, nick, ct);
+            if (!await WaitForIsChangingWeaponAsync(bot, nick, ct)) return Outcome.Swapped;
             LootActorGuard.RequireOrbitOwned(bot, ct);
             if (!await SwapInPlaceAsync(bot, candidate, current1, nick, ct))
             {
@@ -483,7 +485,12 @@ public static class WeaponSwapper
         where T : IOperationResult
     {
         LootActorGuard.RequireOrbitOwned(bot, ct);
+        var handler = Singleton<BotRoster>.Instance?.GetAgent(bot)?.LootHandler;
+        // Non-loot callers also use this helper; only the owning session records its outcome.
+        handler?.CheckInventoryForSession(ct);
+        if (PackNStrapCompat.TakesProtectedItem(op.Value)) return false;
         var ic = bot.GetPlayer.InventoryController;
+        if (RaidLootPlacement.GoesIntoSecureSlot(op.Value, ic)) return false;
         Log.Debug($"WeaponSwap.{label}({nick}): tx STARTED (awaiting TryRunNetworkTransaction)");
         using var timeoutCts = new CancellationTokenSource(NetworkTransactionTimeoutMs);
         using var waitCts = CancellationTokenSource.CreateLinkedTokenSource(ct, timeoutCts.Token);
@@ -494,6 +501,8 @@ public static class WeaponSwapper
             LootActorGuard.RequireOrbitOwned(bot, ct);
             if (!result.Succeed)
             {
+                handler?.ReportInventoryFailure(ct, false);
+                handler?.CheckInventoryForSession(ct);
                 Log.Warning($"WeaponSwap.{label}({nick}): tx FAILED, {result.Error}");
                 if (result.Error == "Can not execute")
                     Log.Warning($"WeaponSwap.{label}({nick}): refusal detail: {DescribeRefusal(bot, op.Value)}");
@@ -509,14 +518,17 @@ public static class WeaponSwapper
         {
             LootActorGuard.RequireOrbitOwned(bot, ct);
             Log.Warning($"WeaponSwap.{label}({nick}): tx TIMEOUT after {NetworkTransactionTimeoutMs}ms, fast-forwarding hands controller");
+            handler?.ReportInventoryFailure(ct, true);
             try { bot.GetPlayer.FastForwardCurrentOperations(); }
             catch (System.Exception ffEx) { Log.Warning($"WeaponSwap.{label}({nick}): FastForward THREW {ffEx.Message}"); }
             return false;
         }
+        catch (LootInventoryBusyException) { throw; }
         catch (System.OperationCanceledException) { throw; }
         catch (System.Exception e)
         {
             LootActorGuard.RequireOrbitOwned(bot, ct);
+            handler?.ReportInventoryFailure(ct, false);
             Log.Warning($"WeaponSwap.{label}({nick}): tx THREW {e}");
             return false;
         }
@@ -581,6 +593,8 @@ public static class WeaponSwapper
         }
         // Whatever the transaction reports (done, refused after the transaction began, or timed out and fast-forwarded), the weapon slots may now hold other weapons than the game's
         // per-slot BotWeaponInfo was built for: bring those entries in line with what the slots hold now.
+        if (itemA is Weapon || itemB is Weapon)
+            Orbit.Systems.LootHandsRecovery.Queue(Singleton<BotRoster>.Instance?.GetAgent(bot));
         var weaponSlots = itemA is Weapon || itemB is Weapon ? WeaponSlotsOf(bot, addrA, addrB) : null;
         try
         {
@@ -766,6 +780,8 @@ public static class WeaponSwapper
             Log.Warning($"WeaponSwap.Move({nick}, {item.LocalizedName()} from {fromDesc} → {destSlotId}): build FAILED — {op.Error}");
             return false;
         }
+        if (item is Weapon)
+            Orbit.Systems.LootHandsRecovery.Queue(Singleton<BotRoster>.Instance?.GetAgent(bot));
         return await RunGuardedTransactionAsync(bot, op, $"Move({item.LocalizedName()}: {fromDesc}→{destSlotId})", nick, ct);
     }
 
@@ -814,52 +830,6 @@ public static class WeaponSwapper
         catch (System.Exception e) { Log.Warning($"WeaponSwap.SyncBetween({nick}): CalcPower THREW {e.Message}"); }
     }
 
-    // Wait for the hands controller's IsChangingWeapon flag to clear before the next op. Polled instead of
-    // blind-delayed so the typical sub-1s case doesn't hold up the bot.
-    private static async Task WaitForIsChangingWeaponAsync(BotOwner bot, string nick, CancellationToken ct)
-    {
-        LootActorGuard.RequireOrbitOwned(bot, ct);
-        const int maxWaitMs = 5000;
-        const int pollIntervalMs = 100;
-        var ic = bot?.GetPlayer?.InventoryController;
-        if (ic == null) return;
-        var elapsed = 0;
-        while (elapsed < maxWaitMs)
-        {
-            bool changing;
-            try { changing = ic.IsChangingWeapon; }
-            catch { changing = false; }
-            if (!changing) return;
-            await Task.Delay(pollIntervalMs, ct);
-            LootActorGuard.RequireOrbitOwned(bot, ct);
-            elapsed += pollIntervalMs;
-        }
-        Log.Warning($"WeaponSwap.WaitForIsChangingWeapon({nick}): hit {maxWaitMs}ms cap — proceeding");
-    }
-
-    // UpdateWeaponsList alone only rebuilds the selector's list while the hands controller still holds the
-    // discarded gun, so the bot "fires" a dead reference until BSG re-selects; ChangeToMain forces the re-draw.
-    private static async Task FinalizeWeaponSwapAsync(BotOwner bot, string nick, CancellationToken ct)
-    {
-        LootActorGuard.RequireOrbitOwned(bot, ct);
-        try
-        {
-            await WaitForIsChangingWeaponAsync(bot, nick, ct);
-            LootActorGuard.RequireOrbitOwned(bot, ct);
-            var selector = bot?.WeaponManager?.Selector;
-            if (selector == null) return;
-            selector.UpdateWeaponsList();
-            selector.ChangeToMain();
-            try { bot.AIData?.CalcPower(); } catch { }
-            Log.Debug($"WeaponSwap.Finalize({nick}): refreshed weapon list + re-drew main weapon so SAIN fires the new gun");
-        }
-        catch (System.OperationCanceledException) { throw; }
-        catch (System.Exception e)
-        {
-            Log.Warning($"WeaponSwap.Finalize({nick}): THREW {e.Message}");
-        }
-    }
-
     private static bool BotHasGoodPenWeapon(BotOwner bot, List<Item> inventoryItems)
     {
         var equipment = bot.GetPlayer?.Inventory?.Equipment;
@@ -896,13 +866,13 @@ public static class WeaponSwapper
 
         // Build the set of weapon mag-slots the post-swap loadout will have. A mag whose template fits any
         // of these is worth keeping (we can extract its rounds for the matching weapon later).
-        var postSwapMagSlots = new List<Slot>(postSwapWeapons?.Count ?? 0);
+        var postSwapMagSlots = new List<Weapon>(postSwapWeapons?.Count ?? 0);
         if (postSwapWeapons != null)
             foreach (var w in postSwapWeapons)
             {
                 if (w == null) continue;
                 var ms = w.GetMagazineSlot();
-                if (ms != null) postSwapMagSlots.Add(ms);
+                if (ms != null) postSwapMagSlots.Add(w);
             }
 
         // Sort by price/slot desc so the most valuable mods get stripped first; if the bot's bag runs out
@@ -923,7 +893,7 @@ public static class WeaponSwapper
             {
                 foreach (var pms in postSwapMagSlots)
                 {
-                    try { if (pms.CheckCompatibility(mag)) { reason = $"mag fits post-swap weapon ({pms.ParentItem?.LocalizedName()})"; break; } }
+                    try { if (MagazineCompatibility.Fits(pms, mag)) { reason = $"mag fits post-swap weapon ({pms.LocalizedName()})"; break; } }
                     catch { /* slot probe can throw — treat as no-fit */ }
                 }
             }
@@ -937,15 +907,12 @@ public static class WeaponSwapper
         candidates.Sort((a, b) => b.pricePerSlot.CompareTo(a.pricePerSlot));
 
         Log.Info($"WeaponStrip({nick}): {candidates.Count} mod(s) to strip off {weaponToDiscard.LocalizedName()} before discard");
-        var emptyGrids = new List<CompoundItem>(0); // QFAP scans the full inventory by default; null = use bot's grids
         foreach (var (slot, mod, pricePerSlot, reason) in candidates)
         {
             ct.ThrowIfCancellationRequested();
             try
             {
-                var place = ItemManipulator.QuickFindAppropriatePlace(
-                    mod, ic, emptyGrids,
-                    ItemManipulator.EMoveItemOrder.PickUp, true);
+                var place = RaidLootPlacement.Find(mod, ic);
                 if (!place.Succeeded)
                 {
                     Log.Debug($"WeaponStrip({nick}): QFAP failed for {mod.LocalizedName()} — no room, leaving on weapon");

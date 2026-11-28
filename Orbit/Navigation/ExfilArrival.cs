@@ -17,6 +17,17 @@ internal static class ExfilArrival
 
     private static readonly ConditionalWeakTable<ExfiltrationPoint, Trigger> Triggers = new();
 
+    internal const string WoodsBunkerKey = "591afe0186f77431bd616a11";
+    internal static bool RequiresOpenGate(ExfiltrationPoint exit) =>
+        string.Equals(exit?.Settings?.Name, "ZB-014", System.StringComparison.OrdinalIgnoreCase);
+
+    internal static Collider BunkerVolume(ExfiltrationPoint exit) =>
+        Triggers.GetValue(exit, static point => new Trigger(point)).Collider;
+
+    internal static bool BunkerContains(Collider volume, Vector3 feet) =>
+        volume != null && volume.bounds.size.sqrMagnitude > .001f && volume.bounds.Contains(feet)
+        && (volume.ClosestPoint(feet) - feet).sqrMagnitude <= .0001f;
+
     internal static bool IsSharedTimer(ExfiltrationPoint exfil) =>
         exfil?.Settings?.ExfiltrationType == EExfiltrationType.SharedTimer;
 
@@ -30,6 +41,12 @@ internal static class ExfilArrival
         if (location?.Target is not ExfiltrationPoint exfil) return false;
         var trigger = Triggers.GetValue(exfil, static point => new Trigger(point));
         var collider = trigger.Collider;
+        if (RequiresOpenGate(exfil))
+        {
+            var gate = location.ExfilGate;
+            return exfil.Status == EExfiltrationStatus.RegularMode && gate != null
+                && gate.DoorState == EDoorState.Open && BunkerContains(collider, agent.Position);
+        }
         if (collider != null)
         {
             var bounds = collider.bounds;
@@ -67,10 +84,10 @@ internal static class ExfilArrival
             : (agent.Position - location.Position).sqrMagnitude <= 225f;
     }
 
-    internal static void Abandon(Agent agent, Waypoint location)
+    internal static void Abandon(Agent agent, Waypoint location, bool squadWide = true)
     {
         var squad = agent.Squad;
-        if (squad != null)
+        if (squadWide && squad != null)
         {
             squad.CompletedPoiIds.Add(location.Id);
             squad.NearestExfilCached = null;

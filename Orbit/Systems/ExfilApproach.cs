@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using EFT.Interactive;
 using Orbit.Entities;
 using Orbit.Helpers;
 using Orbit.Navigation;
@@ -13,11 +14,23 @@ internal sealed class ExfilApproach(Agent agent, MovementSystem movement, Waypoi
     private readonly OperationRouteSearch _route = new();
     private readonly OperationProgress _progress = new();
     private readonly List<Vector3> _history = new();
+    private readonly List<Vector3> _aheadHistory = new();
+    private const float ArrivalSqr = 2f * 2f;
+    private const float LookaheadSqr = 12f * 12f;
+    private bool _aheadStarted, _aheadFinal;
+    private Vector3 _aheadLeg;
     private Waypoint _exit;
     private Vector3 _leg, _searchOrigin;
     private float _nextSearch, _nextEligibility, _lastTick, _elapsed, _issuedAt;
     private int _failures;
     private bool _enabled, _walking, _sprint;
+    private enum BunkerStage { None, Gate, Room }
+    private BunkerStage _stage;
+    private OperationStep _gateStep;
+    private Collider _volume;
+    private bool _holdingGate, _finalLeg;
+    private float _nextGateCheck, _lastAdvance;
+    private int _bunkerRetries;
 
     public void ResumeObjectiveWork()
     {
@@ -31,9 +44,9 @@ internal sealed class ExfilApproach(Agent agent, MovementSystem movement, Waypoi
     internal void Pause()
     {
         waypoints.CancelOperationWork(this);
-        _enabled = _walking = false;
+        _enabled = _walking = _holdingGate = false;
         _lastTick = 0;
-        _route.Reset();
+        ClearSearch();
     }
 
     internal bool Tick(bool sprint)
@@ -51,21 +64,28 @@ internal sealed class ExfilApproach(Agent agent, MovementSystem movement, Waypoi
         {
             Pause(); _exit = exit; _history.Clear(); _progress.Reset();
             _elapsed = _nextSearch = _nextEligibility = 0; _failures = 0;
+            _stage = BunkerStage.None;
         }
         if (Time.time >= _nextEligibility)
         {
             _nextEligibility = Time.time + 1f;
             if (!waypoints.CanUseExfil(agent, exit))
             {
+                if (WoodsBunkerAccess.Applies(exit))
+                { AbandonBunker("spawn, faction or exit requirements changed"); return true; }
                 Report("unavailable", "spawn, faction or exit requirements changed");
                 Pause(); MovementSystem.StopExfilApproach(agent);
                 ExfilArrival.Abandon(agent, exit);
                 return true;
             }
         }
-        var target = exit.ExfilInteriorPosition ?? exit.Position;
-        // Preserve native trigger arrival, payment, backpack and local entrance recovery.
-        if ((target - agent.Position).sqrMagnitude <= 625f || ExfilArrival.IsInside(agent, exit))
+        var bunker = WoodsBunkerAccess.Applies(exit);
+        if (bunker && UpdateBunkerStage(exit)) return true;
+        var target = WoodsBunkerAccess.Destination(exit);
+        // ZB-014 owns its final approach all the way into the trigger, including inside the loose 25m radius.
+        var distanceToLegSqr = (agent.Position - _leg).sqrMagnitude;
+        var approachingWaypoint = _walking && !_finalLeg && distanceToLegSqr > ArrivalSqr;
+        if (!bunker && ((!approachingWaypoint && (target - agent.Position).sqrMagnitude <= 625f) || ExfilArrival.IsInside(agent, exit)))
         {
             if (_enabled) { Pause(); objective.Status = ObjectiveStatus.None; Report("final", "local exit approach"); }
             return false;
@@ -80,14 +100,15 @@ internal sealed class ExfilApproach(Agent agent, MovementSystem movement, Waypoi
         var now = Time.time;
         _elapsed += _lastTick > 0 ? Mathf.Clamp(now - _lastTick, 0, 1) : 0;
         _lastTick = now;
-        _progress.Observe(agent.Position, target, _elapsed);
+        if (_progress.Observe(agent.Position, target, _elapsed)) { _lastAdvance = _elapsed; _bunkerRetries = 0; }
+        if (_stage == BunkerStage.Gate && OperateGate(exit.ExfilGate, now)) return true;
         if (_walking)
         {
             _progress.ObserveLeg(agent.Position, _elapsed);
-            if ((agent.Position - _leg).sqrMagnitude <= 4f)
+            if (!(bunker && _finalLeg) && distanceToLegSqr <= ArrivalSqr)
             {
                 OperationRouteSearch.Remember(_history, _leg);
-                _progress.ReachedLeg(); _walking = false; _route.Reset();
+                _progress.ReachedLeg(); _walking = false;
                 _failures = _progress.Stalled(_elapsed) ? Mathf.Min(2, _failures + 1) : 0;
                 Report("reached", $"point={_leg}");
             }
@@ -97,33 +118,148 @@ internal sealed class ExfilApproach(Agent agent, MovementSystem movement, Waypoi
             {
                 OperationRouteSearch.Remember(_history, _leg);
                 Retry("leg stopped advancing");
+                return true;
             }
-            else return true;
+            else
+            {
+                if (!_finalLeg && distanceToLegSqr <= LookaheadSqr && agent.Movement.HasPath
+                    && agent.Movement.Status == MovementStatus.Moving)
+                    PrepareNextLeg(target);
+                return true;
+            }
+        }
+        if (_aheadStarted)
+        {
+            if (_failures == 0 && distanceToLegSqr <= ArrivalSqr)
+            {
+                if (_route.Pending)
+                {
+                    PrepareNextLeg(target);
+                    if (_route.Pending) return true;
+                }
+                if (_route.RouteCorners != null && movement.TryFollowPreparedPath(agent, _aheadLeg, _route.RouteCorners, _sprint))
+                {
+                    BeginLeg(_aheadLeg, _aheadFinal, target, true);
+                    return true;
+                }
+            }
+            // A speculative miss never penalizes the exit. Search from the actual arrival
+            // position with the normal history, expansion and shared work budget.
+            ClearSearch();
+            waypoints.ContinueOperationWork(this);
+            return true;
         }
         if (now < _nextSearch || !waypoints.TryOperationWork(this)) return true;
         if (!_route.Pending || (agent.Position - _searchOrigin).sqrMagnitude > 9f)
         { _route.Reset(); _searchOrigin = agent.Position; }
-        if (!_route.Find(agent.Position, target, out _leg, out var final,
-                _failures, _history, floorAware: true, allowedPoint: AllowedPoint))
+        if (!FindLeg(agent.Position, target, _history, _failures, out var point, out var final))
         {
             if (_route.Pending) { waypoints.ContinueOperationWork(this); return true; }
             Retry("no connected approach; " + _route.Diagnostics);
             return true;
         }
+        movement.MoveToByPath(agent, point, sprint: _sprint);
+        BeginLeg(point, final, target, false);
+        return true;
+    }
+
+    private void PrepareNextLeg(Vector3 target)
+    {
+        if ((_aheadStarted && !_route.Pending) || !waypoints.TryOperationWork(this)) return;
+        if (!_aheadStarted)
+        {
+            _aheadStarted = true;
+            _aheadHistory.Clear();
+            _aheadHistory.AddRange(_history);
+            OperationRouteSearch.Remember(_aheadHistory, _leg);
+        }
+        if (!FindLeg(_leg, target, _aheadHistory, 0, out _aheadLeg, out _aheadFinal) && _route.Pending)
+            waypoints.ContinueOperationWork(this);
+    }
+
+    private bool FindLeg(Vector3 origin, Vector3 target, List<Vector3> history, int failures, out Vector3 point, out bool final)
+        => _route.Find(origin, target, out point, out final, failures, history, floorAware: true, allowedPoint: AllowedPoint,
+            finalPoint: _stage == BunkerStage.Gate ? _gateStep.InteractionCheck
+                : _stage == BunkerStage.Room ? InsideRoom : null, localAccess: _stage != BunkerStage.None);
+
+    private void ClearSearch()
+    {
+        _aheadStarted = false;
+        _route.Reset();
+    }
+
+    private void BeginLeg(Vector3 point, bool final, Vector3 target, bool prepared)
+    {
+        _leg = point;
         _progress.BeginLeg(_route.RouteCorners, _elapsed);
-        _walking = true; _issuedAt = _elapsed;
-        objective.DispatchTime = now; objective.ArrivalPath = null;
-        // Follow the verified leg directly, without travel-style detours around its endpoint.
-        movement.MoveToByPath(agent, _leg, sprint: _sprint);
-        Report("leg", $"point={_leg} final={final} remaining={Vector3.Distance(agent.Position, target):F1}m");
+        ClearSearch();
+        _walking = true; _finalLeg = final; _issuedAt = _elapsed;
+        agent.Objective.DispatchTime = Time.time; agent.Objective.ArrivalPath = null;
+        Report("leg", $"point={_leg} final={final} remaining={Vector3.Distance(agent.Position, target):F1}m prepared={prepared}");
+    }
+
+    private bool UpdateBunkerStage(Waypoint exit)
+    {
+        // The live state may change between eligibility checks or while another bot operates the gate.
+        if (!WoodsBunkerAccess.Available(exit))
+        { AbandonBunker("gate missing or extraction inactive"); return true; }
+        if (ExfilArrival.IsInside(agent, exit))
+        {
+            Pause(); MovementSystem.StopExfilApproach(agent);
+            agent.Objective.ExfilOutsideTriggerSince = -1f;
+            agent.Objective.Status = ObjectiveStatus.Extracting;
+            Report("inside", "gate open and feet inside ZB-014 trigger");
+            return true;
+        }
+        var stage = exit.ExfilGate.DoorState == EDoorState.Open ? BunkerStage.Room : BunkerStage.Gate;
+        if (stage != _stage)
+        {
+            Pause(); _history.Clear(); _progress.Reset();
+            _stage = stage; _failures = _bunkerRetries = 0; _lastAdvance = _elapsed;
+            _nextSearch = _nextGateCheck = 0;
+            _gateStep = new OperationStep { Kind = OperationStepKind.Access, Object = exit.ExfilGate };
+            _volume = ExfilArrival.BunkerVolume((ExfiltrationPoint)exit.Target);
+            Report(stage == BunkerStage.Gate ? "gate" : "room", $"door={exit.ExfilGate.Id} state={exit.ExfilGate.DoorState}");
+        }
+        return false;
+    }
+
+    private bool OperateGate(Door gate, float now)
+    {
+        if ((gate.transform.position - agent.Position).sqrMagnitude > 16f)
+        { _holdingGate = false; return false; }
+        if (now < _nextGateCheck) return _holdingGate;
+        _nextGateCheck = now + .25f;
+        if (!_gateStep.CanInteract(agent.Position))
+        { _holdingGate = false; return false; }
+        if (!_holdingGate)
+        {
+            MovementSystem.StopExfilApproach(agent);
+            ClearSearch(); _walking = false; _lastAdvance = _elapsed;
+            _holdingGate = true;
+        }
+        if (_elapsed - _lastAdvance > 45f) AbandonBunker("native door interaction did not complete");
+        else movement.UseBunkerGate(agent, gate);
         return true;
     }
 
     private static bool AllowedPoint(Vector3 point) => !DangerZones.IsInside(point);
 
+    private bool InsideRoom(Vector3 point) => ExfilArrival.BunkerContains(_volume, point);
+
+    private void AbandonBunker(string reason)
+    {
+        Report("unavailable", reason);
+        Pause(); MovementSystem.StopExfilApproach(agent);
+        if (agent.SoloExtractRequested) agent.SoloWoodsBunkerChoice = false;
+        ExfilArrival.Abandon(agent, _exit, squadWide: !agent.SoloExtractRequested);
+    }
+
     private void Retry(string reason)
     {
-        _walking = false; _route.Reset(); MovementSystem.StopExfilApproach(agent);
+        if (_stage != BunkerStage.None && ++_bunkerRetries >= 3 && _elapsed - _lastAdvance >= 45f)
+        { AbandonBunker(reason); return; }
+        _walking = false; ClearSearch(); MovementSystem.StopExfilApproach(agent);
         _failures = Mathf.Min(2, _failures + 1);
         _nextSearch = Time.time + (_failures < 2 ? 3f : 10f);
         Report("retry", reason);

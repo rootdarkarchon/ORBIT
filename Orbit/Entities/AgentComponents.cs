@@ -39,6 +39,7 @@ public class Guard
     public CoverPoint? CoverPoint;
     public AreaSweepJob AreaSweepJob;
     public float WatchTimeout;
+    internal int ExtractWatchProbe, ExtractWatchMisses;
     public readonly List<Vector3> WatchDirections = [];
 
     public override string ToString()
@@ -77,6 +78,7 @@ public enum MovementUrgency
 
 public class Movement
 {
+    internal readonly Orbit.Systems.SquadTravelMotion SquadTravel = new();
     internal readonly Orbit.Systems.MovementFailureHistory Failures = new();
     internal readonly Orbit.Systems.SprintControl SprintControl = new();
     internal readonly Orbit.Systems.AwakeMotion AwakeMotion = new();
@@ -103,6 +105,8 @@ public class Movement
     /// interaction is in flight and the open animation is cancelled if the bot keeps
     /// pushing forward through the doorway.</summary>
     public float DoorInteractHoldUntil = -1f;
+    internal readonly Orbit.Systems.DoorRecoveryWindow DoorRecovery = new();
+    internal float NextDoorCloseGuardLog;
     internal readonly Orbit.Systems.NearbyDoorCache GhostDoors = new();
 
     /// <summary>Next local route check. Door candidates are cached for two seconds separately.</summary>
@@ -114,6 +118,7 @@ public class Movement
     public bool GhostExhausted;
     public bool GhostIndoors;
     public float NextGhostIndoorCheck;
+    public float NextGhostHeightCheck, NextGhostHeightLog;
 
     public bool HasPath
     {
@@ -217,6 +222,7 @@ public class SoftStuck
 public class Stuck
 {
     internal readonly Orbit.Systems.OrbitMovementRecovery Recovery = new();
+    internal readonly Orbit.Systems.TravelProgressWatch TravelProgress = new();
     public readonly TimePacing Pacing = new(0.1f);
 
     public HardStuck Hard = new();

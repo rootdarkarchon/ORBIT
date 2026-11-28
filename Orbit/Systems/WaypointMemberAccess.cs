@@ -73,26 +73,53 @@ public partial class WaypointSystem
     {
         pending = false;
         var squad = member.Squad;
+        if (squad?.ExtractRequested == true && ReferenceEquals(pick, squad.Objective.Location)
+            && WoodsBunkerAccess.Applies(pick) && WoodsBunkerAccess.Accepted(squad, null))
+        {
+            CancelMemberAccess(member);
+            if (!squad.CompletedPoiIds.Contains(pick.Id) && WoodsBunkerAccess.Available(pick)) return true;
+            RejectMemberAnchor(squad, pick);
+            return false;
+        }
+        var unavailable = IsUnavailableLooseLoot(pick);
+        var eligibility = squad == null ? "no-squad" : squad.CompletedPoiIds.Contains(pick.Id) ? "already-completed"
+            : member.ValueSkippedPoiIds.Contains(pick.Id) ? "personal-value-skip" : unavailable ? "loot-unavailable"
+            : _claims.TryGetValue(pick.Id, out var claimant) && claimant != member.Id ? "claimed-by-another-member" : null;
+        if (eligibility == null) member.AccessRejectedPoiIds.ClearTemporary(pick.Id);
+        if(pick.LockedDoorsOnPath is {Count:>0})
+        {
+            bool open=true;
+            foreach(var door in pick.LockedDoorsOnPath)if(door!=null&&door.DoorState==EFT.Interactive.EDoorState.Locked){open=false;break;}
+            if(open)member.AccessRejectedPoiIds.DoorOpened(pick.Id);
+        }
+        if (member.AccessRejectedPoiIds.Contains(pick.Id, member.Position, Time.time))
+        {
+            CancelMemberAccess(member);
+            if (member.Squad != null && !CanSelectMemberDoorTarget(member.Squad, pick))
+                RejectMemberAnchor(member.Squad, pick);
+            return false;
+        }
         if (_memberAccess.TryGetValue(member, out var search)
             && (!search.Valid || !ReferenceEquals(search.Pick, pick)))
         { CancelMemberAccess(member); search = null; }
 
         // Recheck live eligibility before consuming a result or opening any carver.
-        if (squad == null || squad.CompletedPoiIds.Contains(pick.Id)
-            || member.ValueSkippedPoiIds.Contains(pick.Id) || IsUnavailableLooseLoot(pick)
-            || (_claims.TryGetValue(pick.Id, out var claimant) && claimant != member.Id))
+        if (eligibility != null)
         {
             CancelMemberAccess(member);
+            if (member.AccessRejectedPoiIds.RejectTemporarily(pick.Id, member.Position, Time.time))
+                Log.Debug($"{member} member waypoint temporarily skipped: {pick} reason={eligibility} retry=1s; route not tested");
             // A finished/value-skipped anchor must not be offered again on every member tick.
             // Let the shared dispatcher choose a target another member can actually use.
             if (squad != null && (squad.CompletedPoiIds.Contains(pick.Id)
-                || IsUnavailableLooseLoot(pick) || AllAliveMembersValueSkipped(squad, pick.Id)))
+                || unavailable || AllAliveMembersValueSkipped(squad, pick.Id)))
                 RejectMemberAnchor(squad, pick);
             return false;
         }
         if (!CanSelectMemberDoorTarget(squad, pick))
         {
             CancelMemberAccess(member);
+            RejectMemberAccess(member, pick, "door-access");
             RejectMemberAnchor(squad, pick);
             return false;
         }
@@ -110,6 +137,8 @@ public partial class WaypointSystem
             CancelMemberAccess(member);
             if (!search.Valid || !search.Reachable)
             {
+                // Invalidated asynchronous work is not evidence that the loot is unreachable.
+                if (search.Valid) RejectMemberAccess(member, pick, "unreachable");
                 RejectMemberAnchor(squad, pick);
                 return false;
             }
@@ -117,6 +146,7 @@ public partial class WaypointSystem
 
         // The check above discovers doors even for splinters that never went through PickFromCell.
         if (TryPrepareMemberWaypoint(squad, pick)) return true;
+        RejectMemberAccess(member, pick, "door-permission");
         RejectMemberAnchor(squad, pick);
         return false;
     }
@@ -125,10 +155,15 @@ public partial class WaypointSystem
     {
         // Leave other members' ongoing loot alone, and do not mark the item consumed.
         // The ordinary dispatcher will apply the new door/unreachable filter on the next tick.
-        if (squad != null && ReferenceEquals(squad.Objective.Location, pick))
+        if (squad != null && ReferenceEquals(squad.Objective.Location, pick) && !squad.Objective.RepickRequested)
         {
             squad.Objective.RepickRequested = true;
             Log.Debug($"{squad} member access rejected squad anchor {pick}; requesting a new waypoint");
         }
+    }
+    private static void RejectMemberAccess(Agent member, Waypoint pick, string reason)
+    {
+        if (member.AccessRejectedPoiIds.Reject(pick.Id, member.Position, Time.time, reason!="unreachable"))
+            Log.Info($"{member} member access cooldown: {pick} reason={reason} retry=15s minimumRetry=3s approachReset=5m origin={member.Position}");
     }
 }

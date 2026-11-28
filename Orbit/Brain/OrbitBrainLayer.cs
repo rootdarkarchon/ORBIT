@@ -38,9 +38,11 @@ public class OrbitBrainLayer : CustomLayer
     private const string LayerName = "OrbitBrainLayer";
 
     private readonly OrbitManager _orbit;
-    private readonly Agent _agent;
+    private Agent _agent;
     private readonly bool _excluded;
-    private readonly Collider _botCollider;
+    private Collider _botCollider;
+    private readonly System.Action _restoreControl;
+    private readonly BaseBrain _brain;
 
     // Tracks the combat layer (SAIN's, INK's or a user-listed name) from OnLayerChanged. Replaces
     // BotOwner.Memory.LastEnemyTimeSeen which SAIN keeps fresh long past actual combat (sticky enemy memory),
@@ -54,6 +56,9 @@ public class OrbitBrainLayer : CustomLayer
 
     // Diag throttling — log gate state on transition and every 5s if off.
     private bool _lastIsActive = true;
+    private readonly NativeDangerGrace _nativeDangerGrace = new();
+    private bool _nativeDangerLayer;
+    private float _dangerReportAt;
     private float _lastIsActiveDiagAt;
 
     // Substrings (case-insensitive) of WildSpawnType names whose bots should NOT be hijacked. Populated at
@@ -202,7 +207,11 @@ public class OrbitBrainLayer : CustomLayer
 
     public OrbitBrainLayer(BotOwner botOwner, int priority) : base(botOwner, priority)
     {
-        var excluded = IsExcludedRole(botOwner);
+        _orbit = Singleton<OrbitManager>.Instance;
+        _brain = botOwner.Brain.BaseBrain;
+        _restoreControl = AttachAgent;
+        _excluded = IsExcludedRole(botOwner);
+        var excluded = _excluded || Orbit.Api.OrbitBotControl.IsBotExcluded(botOwner);
         try
         {
             Log.Info($"BRAIN REGISTRATION: {botOwner.Profile?.Nickname} [{botOwner.ProfileId}] role={botOwner.Profile?.Info?.Settings?.Role}"
@@ -210,32 +219,58 @@ public class OrbitBrainLayer : CustomLayer
                 + $" excluded={excluded} vanillaScavs={_vanillaScavs} playerScav={botOwner.Profile?.WillBeAPlayerScav()}");
         }
         catch { } // Diagnostics must never interrupt brain registration.
-        if (excluded)
+        if (_excluded)
         {
-            _excluded = true;
+            _orbit?.BotExclusions.UnregisterLayer(botOwner);
             return;
         }
 
-        // BSG would otherwise deactivate the bot when far from the player.
-        botOwner.StandBy.CanDoStandBy = false;
-        botOwner.StandBy.Activate();
-
-        _orbit = Singleton<OrbitManager>.Instance;
-        _agent = _orbit.AddAgent(botOwner);
-
-        botOwner.Brain.BaseBrain.OnLayerChangedTo += OnLayerChanged;
+        _orbit.BotExclusions.RegisterLayer(botOwner, _restoreControl);
+        _brain.OnLayerChangedTo += OnLayerChanged;
         botOwner.GetPlayer.OnPlayerDead += OnDead;
+        if (!excluded) AttachAgent();
+    }
+
+    private void AttachAgent()
+    {
+        // A replacement brain may have no ORBIT layer at all. Never revive a stale layer.
+        if (!ReferenceEquals(_brain, BotOwner.Brain.BaseBrain))
+        {
+            _orbit.BotExclusions.UnregisterLayer(BotOwner);
+            return;
+        }
+        // BSG would otherwise deactivate the bot when far from the player.
+        BotOwner.StandBy.CanDoStandBy = false;
+        BotOwner.StandBy.Activate();
+
+        _agent = _orbit.AddAgent(BotOwner);
+        if (_agent == null) throw new InvalidOperationException("ORBIT agent attachment was refused");
+        // BigBrain constructs this layer inside AICoreAgent's constructor, before Brain.Agent is
+        // assigned. Read the strategy directly: no selected layer yet is normal during spawn.
+        // It also avoids the native agent's cached display name during a runtime re-enable.
+        var layerName = _brain.CurLayerInfo?.Name();
+        _sainCombatActive = layerName != null && _combatLayerNames.Contains(layerName);
+        _nativeDangerLayer = layerName?.IndexOf("AvoidDanger", StringComparison.OrdinalIgnoreCase) >= 0;
+        if (_nativeDangerLayer) _nativeDangerGrace.Observe(Time.time);
+        // Exclude + enable can both be requested before BigBrain switches away from ORBIT.
+        // Do not wait for a layer-change event that may never arrive in that case.
+        _agent.IsActive = layerName == LayerName;
 
         // Bot<->door collision is managed per door state by DoorSystem: the bot physically stops at a CLOSED
         // leaf (so it can't phase through a carved-open locked door) and passes freely through an open / opening
         // one so the swing never shoves it.
         _botCollider = _agent.Bot.GetPlayer.CharacterController.GetCollider();
         _orbit.DoorSystem.RegisterBot(_botCollider, _agent.Bot.GetPlayer.POM.Collider);
+        Log.Debug($"BRAIN ATTACHMENT: bot={BotOwner.ProfileId} layer={layerName ?? "none"} nativeAgentReady={BotOwner.Brain.Agent != null} control={_agent.IsActive}");
     }
 
     private void OnDead(Player player, IPlayer lastAggressor, DamageInfo damageInfo, EBodyPart part)
     {
         player.OnPlayerDead -= OnDead;
+        _brain.OnLayerChangedTo -= OnLayerChanged;
+        if (!_orbit.BotExclusions.IsCurrentLayer(BotOwner, _restoreControl)) return;
+        _orbit.BotExclusions.Forget(BotOwner);
+        if (!_orbit.HasAgent(_agent)) return;
         _agent.IsActive = false;
         if (_botCollider != null) _orbit.DoorSystem.UnregisterBot(_botCollider);
         var squad = _agent.Squad;
@@ -250,15 +285,32 @@ public class OrbitBrainLayer : CustomLayer
 
     private void OnLayerChanged(AICoreLayer<BotLogicDecision> layer)
     {
-        // BigBrain has already selected the new layer. Release our movement hooks before any
-        // physical operation can throw, otherwise both controllers can keep driving this bot.
-        var wasActive = _agent.IsActive;
-        _agent.IsActive = false;
+        if (!_orbit.BotExclusions.IsCurrentLayer(BotOwner, _restoreControl)
+            || !ReferenceEquals(_brain, BotOwner.Brain.BaseBrain))
+        {
+            _brain.OnLayerChangedTo -= OnLayerChanged;
+            return;
+        }
         var layerName = layer.Name();
+        bool dangerLayer = layerName.IndexOf("AvoidDanger", StringComparison.OrdinalIgnoreCase) >= 0;
+        if (dangerLayer || _nativeDangerLayer)
+            _nativeDangerGrace.Observe(Time.time);
+        _nativeDangerLayer = dangerLayer;
         var sainCombatNow = _combatLayerNames.Contains(layerName);
         if (_sainCombatActive && !sainCombatNow)
             _sainCombatEndedAt = Time.time;
         _sainCombatActive = sainCombatNow;
+
+        // Keep observing combat while excluded, but never drive the detached agent or mover.
+        if (Orbit.Api.OrbitBotControl.IsBotExcluded(BotOwner) || _agent == null)
+        {
+            if (_agent != null) _agent.IsActive = false;
+            return;
+        }
+        // BigBrain has already selected the new layer. Release our movement hooks before any
+        // physical operation can throw, otherwise both controllers can keep driving this bot.
+        var wasActive = _agent.IsActive;
+        _agent.IsActive = false;
 
         try
         {
@@ -299,6 +351,9 @@ public class OrbitBrainLayer : CustomLayer
             }
         }
 
+        if (wasActive)
+            Sain.GrenadeThreatReader.OnHandoff(_agent, layerName);
+
         Log.Debug($"{_agent} layer changed to: {layerName} priority: {layer.Priority}");
     }
 
@@ -308,7 +363,9 @@ public class OrbitBrainLayer : CustomLayer
 
     public override bool IsActive()
     {
-        if (_excluded) return false;
+        if (_excluded || _agent == null || Orbit.Api.OrbitBotControl.IsBotExcluded(BotOwner)
+            || !_orbit.BotExclusions.IsCurrentLayer(BotOwner, _restoreControl)
+            || !ReferenceEquals(_brain, BotOwner.Brain.BaseBrain)) return false;
         // A sleeper never hands its inactive body to BSG. Healing and combat cannot happen on it, and
         // when the meds gate below let PatrolAssault take a dormant bot, BSG started a first aid on a
         // body whose animator was off: Medecine.Using stayed stuck and the bot could not walk a single
@@ -323,20 +380,33 @@ public class OrbitBrainLayer : CustomLayer
             }
             return true;
         }
-        var timeSinceSainCombatEnded = _sainCombatActive ? 0f : Time.time - _sainCombatEndedAt;
-        // INK's layer is current only while INK holds control and it releases explicitly, so BigBrain's own selection
-        // already says "combat": ORBIT is selectable the moment INK lets go (0 s grace, no stale-flag window). Real SAIN
-        // keeps its sticky enemy memory, hence the 15 s window. The 60 s meds gate below stays for both: it is keyed on
-        // actual medical work, so a bot that is still healing after INK released it is left to the BSG healing layers.
-        var inCombatWindow = !CombatAiMods.InkReplacesSain && (_sainCombatActive || timeSinceSainCombatEnded < 15f);
-        var medsWorking = BotOwner.Medecine.Using || BotOwner.Medecine.SurgicalKit.HaveWork || BotOwner.Medecine.FirstAid.Have2Do;
-        var isHealing = medsWorking && (_sainCombatActive || timeSinceSainCombatEnded < 60f);
-        var isInCombat = BotOwner.Memory.IsUnderFire || inCombatWindow;
-        var active = !isHealing && !isInCombat;
-
-        if (!active && (active != _lastIsActive || Time.time - _lastIsActiveDiagAt > 5f))
+        bool btrDanger = false;
+        try { btrDanger = BotOwner.BewareBTR?.ShallRunAway() == true; } catch { }
+        if (btrDanger || _nativeDangerLayer) _nativeDangerGrace.Observe(Time.time);
+        if (_nativeDangerGrace.Blocks(Time.time))
         {
-            Log.Debug($"{_agent} IsActive=false: sainCombatActive={_sainCombatActive}, timeSinceSainEnd={timeSinceSainCombatEnded:F1}s, IsUnderFire={BotOwner.Memory.IsUnderFire}, medsWorking={medsWorking} (Using={BotOwner.Medecine.Using}, Surgical={BotOwner.Medecine.SurgicalKit.HaveWork}, FirstAid={BotOwner.Medecine.FirstAid.Have2Do})");
+            if (Time.time >= _dangerReportAt)
+            {
+                _dangerReportAt = Time.time + 5f;
+                Log.Debug($"{_agent} native danger hold: btr={btrDanger} layer={_nativeDangerLayer} quietWindow=3s; ORBIT movement remains released");
+            }
+            return false;
+        }
+        // INK's layer is current only while INK holds control and it releases explicitly, so BigBrain's own selection
+        // already says "combat": ORBIT is selectable the moment INK lets go (no 15 s post-combat grace, no stale-flag
+        // window). Real SAIN keeps its sticky enemy memory, hence the grace window. Medical work in progress blocks both.
+        var timeSinceSainCombatEnded = _sainCombatActive ? 0f
+            : CombatAiMods.InkReplacesSain ? float.PositiveInfinity : Time.time - _sainCombatEndedAt;
+        var medicineUsing = BotOwner.Medecine?.Using == true;
+        var medicalHands = BotOwner.GetPlayer?.HandsController is IMedsController;
+        var underFire = BotOwner.Memory.IsUnderFire;
+        var active = OrbitControlPolicy.CanTakeControl(false, _sainCombatActive, underFire,
+            timeSinceSainCombatEnded, medicineUsing, medicalHands);
+
+        if (active != _lastIsActive || !active && Time.time - _lastIsActiveDiagAt > 5f)
+        {
+            // Read need flags only for the throttled diagnostic, never as control gates.
+            Log.Debug($"{_agent} IsActive={active}: sainCombatActive={_sainCombatActive}, timeSinceSainEnd={timeSinceSainCombatEnded:F1}s, IsUnderFire={underFire}, medicalUsing={medicineUsing}, medicalHands={medicalHands}, surgeryNeeded={BotOwner.Medecine?.SurgicalKit?.HaveWork}, firstAidNeeded={BotOwner.Medecine?.FirstAid?.Have2Do}");
             _lastIsActiveDiagAt = Time.time;
         }
         if (active != _lastIsActive)
@@ -351,6 +421,8 @@ public class OrbitBrainLayer : CustomLayer
 
     public override void BuildDebugText(StringBuilder sb)
     {
+        if (_excluded || _agent == null || Orbit.Api.OrbitBotControl.IsBotExcluded(BotOwner))
+        { sb.AppendLine("ORBIT control excluded"); return; }
         var pose = BotOwner.GetPlayer.MovementContext.PoseLevel;
         var actualSpeed = _agent.Player.MovementContext.CharacterMovementSpeed;
 

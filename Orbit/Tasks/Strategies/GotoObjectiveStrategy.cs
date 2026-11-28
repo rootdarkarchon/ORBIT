@@ -71,7 +71,7 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
             if (operatingSquad.MainObjectives != null)
                 foreach (var main in operatingSquad.MainObjectives) main.CampApproach?.Release(operatingSquad, waypointSystem);
         }
-        if (entity is Squad campingSquad) campingSquad.Camp.End(campingSquad, "strategy deactivated");
+        if (entity is Squad campingSquad) campingSquad.Camp.Interrupt(campingSquad, "strategy deactivated");
         if (entity is Squad squad) squad.CorpseEscort.End(squad, waypointSystem, "strategy deactivated");
         if (entity is Squad bossSquad) bossSquad.BossLoot.Cancel(bossSquad, waypointSystem, "strategy deactivated");
         // Return any assignments before deactivating.
@@ -132,6 +132,14 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
             {
                 RaidTimeExtraction.Check(squad);
                 continue;
+            }
+
+            // Keep individual extraction/recovery running, but do not time or redispatch a
+            // shared objective nobody is pursuing. A recovered member can resume it.
+            if (SuspendSoloObjective(squad))
+            {
+                UpdateAgents(squad, out _);
+                if (SuspendSoloObjective(squad)) continue;
             }
 
             // Corpse-stuck watchdog: only bites when nothing completes (unreachable corpse, hung loot, or a
@@ -389,16 +397,7 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
                     // UpdateAgents counts a departing solo-extracter as "finished", so finishedCount can reach
                     // squad.Size with zero real path attempts. Treating that as an en-route failure would
                     // wrongly blacklist the objective — hold it instead so a rejoining member resumes it.
-                    var anyMemberPursuing = false;
-                    for (var m = 0; m < squad.Size; m++)
-                    {
-                        if (!squad.Members[m].SoloExtractRequested) { anyMemberPursuing = true; break; }
-                    }
-                    if (!anyMemberPursuing)
-                    {
-                        Log.Debug($"{squad} 'all finished' is only solo-extract departures — holding {squadObjective.Location}, not counting an en-route failure");
-                        continue;
-                    }
+                    if (SuspendSoloObjective(squad)) continue;
 
                     // Every member's path attempt came back Failed without anyone reaching the POI. After
                     // enough in a row the POI is effectively unreachable for this squad — blacklist it so the
@@ -483,6 +482,11 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
                 }
             }
 
+            // The gate approach handles progress and genuine failures. A normal POI travel timeout
+            // must not replace the selected bunker while members are unlocking or entering it.
+            if (squad.ExtractRequested && WoodsBunkerAccess.Applies(squadObjective.Location)
+                && WoodsBunkerAccess.Available(squadObjective.Location) && WoodsBunkerAccess.Accepted(squad, null))
+                continue;
             if (Time.time < squadObjective.StartTime + squadObjective.Duration)
                 continue;
 
@@ -505,11 +509,11 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
     private HashSet<int> UnionWithAgentSkips(HashSet<int> baseSet, Agent agent)
     {
         var skips = agent?.ValueSkippedPoiIds;
-        if (skips == null || skips.Count == 0) return baseSet;
+        if (agent == null) return baseSet;
         _agentSkipScratch.Clear();
         foreach (var id in baseSet) _agentSkipScratch.Add(id);
-        foreach (var id in skips) _agentSkipScratch.Add(id);
-        Log.Debug($"{agent} splinter dispatch: filtering +{skips.Count} agent value-skipped POIs (total exclude={_agentSkipScratch.Count})");
+        if (skips != null) foreach (var id in skips) _agentSkipScratch.Add(id);
+        agent.AccessRejectedPoiIds.AddTo(_agentSkipScratch, agent.Position, Time.time);
         return _agentSkipScratch;
     }
 
@@ -534,8 +538,21 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
     // when a partial heal plateaued just under the +RecoverFraction recover bar that never cancels.
     private const float EmergencyBleedStoppedSeconds = 12f;
 
+    private static bool SuspendSoloObjective(Squad squad)
+    {
+        var suspended = squad.Size > 0;
+        foreach (var member in squad.Members) suspended &= member.SoloExtractRequested;
+        if (suspended) squad.CorpseWatchdogSince = Time.time;
+        if (suspended != squad.ObjectiveSuspendedForSoloExtraction)
+        {
+            Log.Debug($"{squad} shared objective {(suspended ? "suspended: all members extracting solo" : "resumed: member returned")}");
+            squad.ObjectiveSuspendedForSoloExtraction = suspended;
+        }
+        return suspended;
+    }
+
     // Only PMCs / PlayerScavs extract via exfils in ORBIT; everyone else despawns, so a solo run is moot.
-    // "Extract allowed for" gates this too — None (or a set excluding this bot) means don't peel a wounded
+    // "Extract allowed for" gates this too. None (or a set excluding this bot) means don't peel a wounded
     // bot off its squad for a run it can't finish. PlayerScavs share WildSpawnType.assault so route to the
     // PlayerScav flag explicitly instead of collapsing onto Scav.
     private static bool CanSoloExtract(Agent agent)
@@ -768,13 +785,8 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
         // active phases, but disabled when a combat caller is set (everyone converges on the caller instead),
         // AND disabled once the squad has decided to extract — letting members pick splinter loot on the way
         // to the exfil delays the whole extract chain indefinitely.
-        var useRoam = ShouldUseIndependentDispatch(squad)
-                      && squad.CombatCallerMemberIdx < 0
-                      && !squad.ExtractRequested;
-        // Anchor for the roam splinter search: the active main's Position (Kills zone centre / LootValue cell
-        // centre). Without this, the splinter radius would be centred on each bot's drifting current position
-        // and they'd wander out of the zone over a few re-picks.
-        var activeMain = useRoam ? ActiveIndependentMain(squad) : null;
+        var activeMain = squad.CombatCallerMemberIdx < 0 && !squad.ExtractRequested ? ActiveIndependentMain(squad) : null;
+        var useRoam = activeMain != null;
         var activeType = activeMain?.Type;
         // Per-type category mask. Kills roam = wide net (loot + corpse + synthetic) so members "look for
         // action"; LootValue = loot + corpse only.
@@ -863,7 +875,7 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
 
             if (squad.CorpseEscort.UpdateMember(squad, agent, i, waypointSystem)) continue;
             if (squad.BossLoot.Owns(agent)) continue;
-            if (squad.Camp.PendingAirdrop != null || squad.Camp.RetryMain != null || squad.Camp.Owns(agent)) continue;
+            if (squad.Camp.ReservesPendingAirdrop || squad.Camp.RetryMain != null || squad.Camp.Owns(agent)) continue;
             if (squad.Operation?.Owns(agent) == true || squad.Rush?.Owns(agent) == true
                 || squad.MainApproach.Owns(agent) || ExtractCampApproach.Owns(squad, agent)) continue;
 
@@ -964,7 +976,6 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
                 //   5. Fallback to squad anchor (no splinter found).
                 Waypoint targetLoc;
                 Waypoint splinterParent;
-                var locallyExhausted = false;
                 var tookOwnKillCorpse = false;
                 var anchorReservedForOwnKill = squadObjective.Location != null
                                                && AnyMemberDesignatedForCorpse(squad, squadObjective.Location.Id);
@@ -1045,16 +1056,22 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
                     }
                     else if (localKillRoam || squadObjective.Location != null
                              && (finishedAnchorInRoam
-                                 || (squadObjective.Location.Position - agent.Position).sqrMagnitude <= squadObjective.Location.RadiusSqr))
+                                 || (squadObjective.Location.Position - agent.Position).sqrMagnitude <= squadObjective.Location.RadiusSqr
+                                 || squadObjective.Location.Category == WaypointCategory.Synthetic
+                                    && (squad.RecentlyVisitedPoiCooldowns.TryGetValue(squadObjective.Location.Id, out var fallbackVisitExpiry)
+                                        && Time.time < fallbackVisitExpiry
+                                        || (squadObjective.Location.Position - agent.Position).sqrMagnitude
+                                           < Math.Pow(Math.Sqrt(squadObjective.Location.RadiusSqr) + 10f, 2))))
                     {
                         // This search, rather than an arbitrary null objective, proves local exhaustion.
                         // Once all members settle, re-evaluate the wider cell instead of waiting at this POI.
                         targetLoc = null;
                         splinterParent = null;
-                        locallyExhausted = localKillRoam;
+                        // Guard can move the member just outside the anchor radius after arrival.
+                        // Nulling the assignment must not erase the visit or bypass the splinter
+                        // picker's minimum patrol leg on the next tick (raid388, Synthetic_1990).
                         if (trackLootExhaustion)
                         {
-                            locallyExhausted = true;
                             locallyExhaustedLootCount++;
                         }
                     }
@@ -1131,14 +1148,17 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
                 if (targetLoc != null && !waypointSystem.TryPrepareMemberWaypoint(agent, targetLoc, splinterParent, out var accessPending))
                 {
                     if (accessPending) continue;
-                    Log.Debug($"{agent} member waypoint access rejected: {targetLoc}; selecting another target");
+                    // RejectMemberAccess already logs the real failure and cooldown.
+                    // Polling that cached refusal is not another failed route attempt.
+                    if (!agent.AccessRejectedPoiIds.Contains(targetLoc.Id, agent.Position, Time.time))
+                        Log.Debug($"{agent} member waypoint access rejected: {targetLoc}; selecting another target");
                     targetLoc = null;
                     splinterParent = null;
                 }
 
                 // Keep searching on later ticks (claims can be released and corpses can appear), but do not
                 // repeatedly reset/log the same empty assignment while another member is still looting.
-                if (locallyExhausted && agentObjective.Location == null
+                if (targetLoc == null && agentObjective.Location == null
                     && agentObjective.SplinterParent == null && agentObjective.Status == ObjectiveStatus.None)
                     continue;
 
@@ -1149,10 +1169,9 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
                 // Distance check / already-in-radius short-circuit is per- AGENT (against their splinter or
                 // the squad anchor — whichever they got), not per-squad. Without this followers with a
                 // splinter would inherit the squad- anchor distance check and deadlock.
-                if (targetLoc?.Category == WaypointCategory.Exfil)
+                if (targetLoc?.Category is WaypointCategory.Exfil or WaypointCategory.Corpse)
                 {
-                    // Being above a bunker is inside its loose radius, not an extraction arrival.
-                    // Goto owns the real trigger check and the existing local fallback timeout.
+                    // Goto validates the real exfil trigger or the ragdoll's current position and access.
                     agentObjective.Status = ObjectiveStatus.None;
                     agentObjective.ExfilOutsideTriggerSince = -1f;
                 }
@@ -1367,6 +1386,7 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
                             && waypointSystem.MatchesZoneFloorAtTarget(main.ZoneFloorId, main.Position, squad.Members[i].Position))
                         {
                             main.KillsRoamStartedAt = now;
+                            Orbit.Api.OrbitTelemetry.MainObjectivesRevision++;
                             Log.Info($"{squad} Kills main at {main.CellCoords} entered roam phase (member {i} in cell, {main.KillsRoamTargetDuration:F0}s)");
                             break;
                         }
@@ -1381,10 +1401,13 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
                         if (!squad.Members[i].Bot.IsDead
                             && waypointSystem.MatchesZoneFloorAtTarget(main.ZoneFloorId, main.Position, squad.Members[i].Position))
                             onFloor = true;
-                    if (main.KillsRoamStartedAt > 0f && onFloor)
+                    var running = main.KillsRoamStartedAt > 0f && onFloor;
+                    if (running != (main.KillsFloorLastTick > 0f)) Orbit.Api.OrbitTelemetry.MainObjectivesRevision++;
+                    if (running)
                     {
                         if (main.KillsFloorLastTick > 0f) main.KillsFloorElapsed += now - main.KillsFloorLastTick;
                         main.KillsFloorLastTick = now;
+                        main.AreaReturnDeferred = false;
                     }
                     else main.KillsFloorLastTick = 0f;
                     elapsed = main.KillsFloorElapsed;
@@ -1412,6 +1435,7 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
                         {
                             main.LootValueStartedAt = now;
                             main.LootValueEnteredAt = now;
+                            Orbit.Api.OrbitTelemetry.MainObjectivesRevision++;
                             Log.Info($"{squad} LootValue main at {main.CellCoords} cell entered (member {i}) — {ServerConfig.MainObjectives.LootValueTimeoutSeconds:F0}s timeout armed, cleanup engaged");
                             // Apply the per-POI coverage roll exactly once, on cell entry.
                             waypointSystem.ApplyLootCoverageRollForCell(squad, main.CellCoords);
@@ -1442,9 +1466,11 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
                         if (main.LootValueLastEngagedAt > 0f)
                             main.LootValueElapsedEngaged += now - main.LootValueLastEngagedAt;
                         main.LootValueLastEngagedAt = now;
+                        main.AreaReturnDeferred = false;
                         if (main.LootValueInterrupted)
                         {
                             main.LootValueInterrupted = false;
+                            Orbit.Api.OrbitTelemetry.MainObjectivesRevision++;
                             Log.Info($"{squad} LootValue main at {main.CellCoords} resumed (engaged-time so far {main.LootValueElapsedEngaged:F0}s / {ServerConfig.MainObjectives.LootValueTimeoutSeconds:F0}s)");
                         }
                     }
@@ -1454,6 +1480,7 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
                         if (!main.LootValueInterrupted && main.LootValueEnteredAt > 0f)
                         {
                             main.LootValueInterrupted = true;
+                            Orbit.Api.OrbitTelemetry.MainObjectivesRevision++;
                             var cause = !anyMemberInCell ? "out of cell" : "in combat (SAIN took over)";
                             Log.Info($"{squad} LootValue main at {main.CellCoords} interrupted — {cause} (engaged-time so far {main.LootValueElapsedEngaged:F0}s)");
                         }
@@ -1549,54 +1576,17 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
         squad.LastKnownCell = currentCell;
     }
 
-    private bool ShouldUseIndependentDispatch(Squad squad)
-    {
-        if (squad?.MainObjectives == null) return false;
-        var leader = squad.Leader?.Bot;
-        if (leader == null) return false;
-        for (var i = 0; i < squad.MainObjectives.Count; i++)
-        {
-            var main = squad.MainObjectives[i];
-            if (main.Completed) continue;
-            if (main.Type == MainObjectiveType.Kills && !main.KillAmbush && main.KillsRoamStartedAt > 0f) return true;
-            if (main.Type == MainObjectiveType.LootValue)
-            {
-                for (var k = 0; k < squad.Size; k++)
-                {
-                    var mCell = waypointSystem.WorldToCell(squad.Members[k].Position);
-                    if (mCell == main.CellCoords) return true;
-                }
-            }
-        }
-        return false;
-    }
-
-    /// <summary>
-    /// The squad's currently "active" main objective in the independent- dispatch sense — Kills main in roam
-    /// phase OR LootValue main with at least one member in the cell. Kills wins if both are active. Used as
-    /// the ANCHOR for roam splinter searches so the bot oscillates around the main's anchor position, not
-    /// around its own drifting current position.
-    /// </summary>
     private MainObjective ActiveIndependentMain(Squad squad)
     {
         if (squad?.MainObjectives == null) return null;
-        MainObjective lootValueActive = null;
-        for (var i = 0; i < squad.MainObjectives.Count; i++)
+        foreach (var main in squad.MainObjectives)
         {
-            var main = squad.MainObjectives[i];
-            if (main.Completed) continue;
-            if (main.Type == MainObjectiveType.Kills && !main.KillAmbush && main.KillsRoamStartedAt > 0f)
-                return main;
-            if (main.Type == MainObjectiveType.LootValue && lootValueActive == null)
-            {
-                for (var k = 0; k < squad.Size; k++)
-                {
-                    var mCell = waypointSystem.WorldToCell(squad.Members[k].Position);
-                    if (mCell == main.CellCoords) { lootValueActive = main; break; }
-                }
-            }
+            if (main.AreaStartedAt <= 0f || !main.CanPursue(squad.MainObjectives)) continue;
+            if (main.Type == MainObjectiveType.Kills && !main.KillAmbush &&
+                (string.IsNullOrEmpty(main.ZoneFloorId) || main.KillsFloorLastTick > 0f)) return main;
+            if (main.Type == MainObjectiveType.LootValue && !main.LootValueInterrupted) return main;
         }
-        return lootValueActive;
+        return null;
     }
 
     private void DetectAndUpdateCombatCaller(Squad squad)
@@ -1702,7 +1692,7 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
         for (var i = 0; i < squad.MainObjectives.Count; i++)
         {
             var m = squad.MainObjectives[i];
-            if (m.Completed) continue;
+            if (m.AreaReturnDeferred || !m.CanPursue(squad.MainObjectives)) continue;
             if (m.Type == MainObjectiveType.LootValue && m.LootValueEnteredAt > 0f) return m.Position;
             if (m.Type == MainObjectiveType.Kills && !m.KillAmbush && m.KillsRoamStartedAt > 0f) return m.Position;
         }

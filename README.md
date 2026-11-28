@@ -27,7 +27,7 @@ Bots pursue objectives, loot, upgrade their gear and extract. Ghost Mode keeps d
 
 ---
 
-**ORBIT 3.1.0**: [Downloads](https://github.com/Chazut/ORBIT/releases) · [Full changelog](CHANGELOG.md) · [Fika addon 1.2.0](CHANGELOG.md#orbit-fika-addon-120)
+**ORBIT 3.4.0** · [Downloads](https://github.com/Chazut/ORBIT/releases) · [Full changelog](CHANGELOG.md)
 
 ## Features
 
@@ -63,7 +63,7 @@ Distant bots use a lighter simulation to reduce CPU load while continuing suppor
 - **Web UI & presets:** tune behaviour, Ghost settings and faction control; save and share setups, with supported per-map overrides.
 - **Zone editor:** attraction/avoidance zones, floors, bot filters and optional player convergence.
 - **Door capture:** create custom room-rush points directly from an in-game door.
-- **Fika & diagnostics:** co-op addon, optional Raid Review integration and built-in debug ZIP export.
+- **Fika & diagnostics:** built-in co-op support, optional Raid Review integration and built-in debug ZIP export.
 
 > **ORBIT handles activity between fights and Ghost simulation.** Awake combat stays with SAIN/native AI. Spawns and starting gear stay with your spawn system.
 
@@ -121,9 +121,15 @@ Use **Presets > Save as new preset**. Apply or export behaviour settings, zones,
 
 Draw attraction/avoidance zones, set their radius, filter by floor or bot type, and edit rush destinations. Zones affect ORBIT-controlled bots.
 
+With Fums' Customs 1.3 backport, choose **Customs 1.3 (Fums)** in the editor. On first startup, each existing preset gets a separate copy of its Customs zones and rush points, including custom and sniper points. After that you can tune either layout independently. The editor uses the classic Customs map as a reference. [Fums' Customs backport](https://sp-mod.com/mod/3434/fums-13-customs-backport).
+
 [See the visual zone editor](https://imgur.com/8zGYnfK.png)
 
 ### How do I attract bots to my quest area?
+
+By default, nearby regular scav patrols favor areas where you still need kills for tasks like **Rite of Passage**, **Long Road** and **Safe Corridor**. ORBIT checks progress every 30 seconds using the player quest data available to the host. To turn this off or adjust the default 700 m range, open **Zones and convergence → Active quest zones**, save your changes and start a raid.
+
+You can also set up a hotspot manually.
 
 1. Open **Zone editor** and select your map/layout.
 2. Double-click the quest location to create a zone, or select an existing one.
@@ -152,7 +158,7 @@ Only **ORBIT-controlled bots** follow zones. For regular Scavs, increase **Scavs
 | **[Raid Review](https://sp-mod.com/mod/1479/raid-review)** | (Recommended) Replay of routes, objectives, looting and Ghost activity. |
 | **Faction mods** | (Compatible) Per-faction takeover and supported native Ghost behaviour. Some actions require waking. |
 | **Bot Healing Fixes** | (Compatible) Supported medicine routine paused in native Ghost; unchanged while awake. |
-| **PiP Disabler** | (Compatible) Scoped-wake integration, including remote views with the matching Fika addon. |
+| **PiP Disabler** | (Compatible) Scoped-wake integration, including remote views with Fika. |
 | **Questing Bots, Looting Bots & Phobos** | Incompatible |
 | **Other AI limiters / culling mods** | Incompatible |
 | **Smoothie** | (Not recommended) Reported weird movements and animations. |
@@ -173,7 +179,7 @@ Ghost Mode and its native movement stay available: without SAIN there is no SAIN
 
 **Combat layer pairing.** ORBIT yields to a BigBrain layer named `SAIN : Combat Layer` or `INK : Combat`. INK registers its layer under the SAIN name by default, so the default pairing works out of the box. If you change INK's `Interop` / `CombatLayerName`, enter the same name in F12 > ORBIT > `03. Interop` > **Combat layer names** (comma-separated; applies to bots spawned afterwards).
 
-**Handback.** ORBIT identifies INK by plugin (`com.rootdarkarchon.ink` loaded, `me.sol.sain` not), not by layer name. When INK's layer ends, ORBIT is selectable at once (0 s grace instead of SAIN's 15 s). The 60 s medical gate stays: a bot that is still healing after INK released it is left to BSG's healing layers, and ORBIT resumes after the medicine work ends.
+**Handback.** ORBIT identifies INK by plugin (`com.rootdarkarchon.ink` loaded, `me.sol.sain` not), not by layer name. When INK's layer ends, ORBIT is selectable at once (0 s grace instead of SAIN's 15 s). Medical work in progress (medicine in use or in hands) still blocks ORBIT: a bot that is still healing after INK released it is left to BSG's healing layers, and ORBIT resumes after the treatment ends.
 
 **Build** (PowerShell, `$env:TARKOV_SPT_INSTALL` is the SPT install; `DeployRoot` / `ModDeployDir` must not point at a running install unless you want it overwritten):
 
@@ -186,9 +192,9 @@ Install `Orbit/bin/Release/netstandard2.1/ORBIT.dll` as `BepInEx/plugins/ORBIT/O
 
 ### Playing with Fika
 
-Install the **complete ORBIT ZIP**, dependencies and matching **[Fika addon](https://sp-mod.com/addon/123/orbit-fika-addon)** on the host, joining players and headless client if used. Keep versions identical.
+Install the **complete ORBIT ZIP** and dependencies on the host, joining players and headless client if used. Keep versions identical. Fika support is built into `ORBIT.dll` and activates automatically when Fika is installed. Remove the old `Orbit.Fika.dll` when upgrading; no separate addon is needed.
 
-The addon synchronizes **Ghost gunfire, supported doors/switches and remote scope views**. Configuration is shared through the SPT server.
+The built-in integration synchronizes **Ghost gunfire, supported doors/switches, remote scope views, car extraction state and final bot positions before death**. Configuration is shared through the SPT server. In solo, the Fika component is not loaded.
 
 [Full compatibility notes](https://github.com/Chazut/ORBIT/wiki/Compatibility) · [Fika setup](https://github.com/Chazut/ORBIT/wiki/Fika) · [Raid Review](https://sp-mod.com/mod/1479/raid-review)
 
@@ -216,6 +222,8 @@ Check versions and overlapping mods, then try the Default preset. For a report:
 4. Share the ZIP and a short description on [Discord](https://discord.com/channels/875684761291599922/1509314495019745451) or [GitHub](https://github.com/Chazut/ORBIT/issues).
 
 Reports include available diagnostics and supported Raid Review data. Difficult navigation and unsupported native actions remain limitations; see the wiki below.
+
+**F12 > ORBIT > Diagnostics storage** keeps 20 recent raids and archives older logs within a 5 GB budget, with no age limit. [Storage settings and protected comparisons](DIAGNOSTIC_STORAGE.md).
 
 [Troubleshooting](https://github.com/Chazut/ORBIT/wiki/Troubleshooting) · [Performance guide](https://github.com/Chazut/ORBIT/wiki/Performance) · [Debug reports](https://github.com/Chazut/ORBIT/wiki/Debug-reports-and-Raid-Review)
 

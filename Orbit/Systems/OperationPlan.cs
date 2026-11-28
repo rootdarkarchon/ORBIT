@@ -118,7 +118,9 @@ internal sealed class OperationPlan : IObjectiveWork
             waypoints.CancelOperationWork(this);
             if (_regroupAt >= 0) _regroupAt += delta;
             if (!_paused) { ReleaseOrders(squad, waypoints); _paused = true; Status = "paused"; LogStep(squad); }
-            return false;
+            // SAIN owns the fight. Keep the committed exit so squad dispatch cannot replace it
+            // or search for an ordinary exit on every update while this operation is paused.
+            return Definition.Extraction && squad.ExtractRequested;
         }
         if (_paused)
         { _paused = false; _actor = null; _route.Reset(); _recorded.ResetSearch(); _searchingRecorded = false; Status = "approach"; LogStep(squad); }
@@ -189,7 +191,7 @@ internal sealed class OperationPlan : IObjectiveWork
             if (_accessDoor != null)
             {
                 if (_accessDoor.DoorState == EDoorState.Open
-                    && Mathf.Abs(Mathf.DeltaAngle(_accessDoor.CurrentAngle, _accessDoor.GetAngle(EDoorState.Open))) < 5f)
+                    && OperationInteraction.OpenPoseSettled(_accessDoor))
                 {
                     _accessDoor = null; _route.Reset(); _approachHistory.Clear(); _progress.Reset(); _retries = 0;
                 }
@@ -395,9 +397,9 @@ internal sealed class OperationPlan : IObjectiveWork
         {
             if (Index != 0 || Current.Kind != OperationStepKind.Switch || Current.Object is not Switch
                 || !_hermeticRecovery.Ready(_actor, Definition.Id, Current.Object.Id, _actor.Position,
-                    Current.Position, Current.SwitchApproach, _stepActiveElapsed)) return false;
+                    Current.Position, Current.SwitchApproach, _stepActiveElapsed, _recorded.Active)) return false;
             _hermeticRecovery.Reset();
-            reason = "hermetic proximity fallback after 20s without local progress";
+            reason = _recorded.Active ? "hermetic recorded route within reach" : "hermetic proximity fallback after 20s without local progress";
             Log.Info($"MULTISTEP LOCAL RECOVERY: {squad} operation={Definition.Id} step={Current.Label} range=5m same-floor=True");
         }
         else _hermeticRecovery.Reset();
@@ -550,7 +552,7 @@ internal sealed class OperationPlan : IObjectiveWork
     {
         if (step.Object == null || step.Object.DoorState != EDoorState.Open) return false;
         if (step.Object is Door door)
-            return Mathf.Abs(Mathf.DeltaAngle(door.CurrentAngle, door.GetAngle(EDoorState.Open))) < 5f;
+            return OperationInteraction.OpenPoseSettled(door);
         return true;
     }
 

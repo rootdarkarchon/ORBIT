@@ -36,6 +36,9 @@ internal sealed partial class RushPlan : IObjectiveWork
     private readonly HashSet<int> _attempted = new();
     private readonly List<Vector3> _approachHistory = new();
     private readonly OperationRouteSearch _route = new();
+    private AuthoredPointSearch _pointRepair;
+    private bool _repairedApproach, _repairedInterior;
+    private bool _stageCustomApproach;
     private readonly RecordedRouteSearch _recorded = new();
     private bool _searchingRecorded;
     private readonly RushRouteEstimate _ranker = new();
@@ -46,8 +49,11 @@ internal sealed partial class RushPlan : IObjectiveWork
     private Waypoint _loot;
     private MarkedRoomScope _room;
     private OperationStep _doorStep;
+    private EDoorState? _lastDoorRequest;
+    private const float DoorArrivalRadius = .25f;
     private readonly HashSet<Agent> _roomLooters = new();
     private float _roomIdle;
+    private float _bestDoorGap = float.MaxValue;
     private float _roomEntryIdle, _roomEntryBestDistance = float.MaxValue;
     private const float RoomEntryStallSeconds = 45f;
     private int _current = -1, _candidate, _best = -1, _visited, _processed, _skipped, _retries, _attempts;
@@ -60,7 +66,7 @@ internal sealed partial class RushPlan : IObjectiveWork
     private Vector3 _anchor, _sortOrigin;
 
     internal RushPlan(string kind, List<RushPoint> sites, float searchScale, RushStyle style = null)
-    { Kind = kind; _sites = sites; _states = new string[sites.Count]; _sequence = new int[sites.Count]; _searchScale = searchScale;
+    { Kind = kind; _sites = new List<RushPoint>(sites); _states = new string[sites.Count]; _sequence = new int[sites.Count]; _searchScale = searchScale;
         if (kind == "Sniper") Sniper = new SniperPlan(sites[0], style ?? new()); }
 
     internal bool Owns(Agent agent) => Sniper != null ? Sniper.Owns(agent) : !Main.Completed && !_paused && !agent.SoloExtractRequested
@@ -111,8 +117,8 @@ internal sealed partial class RushPlan : IObjectiveWork
         if (_actor == null || !_actor.IsActive || _actor.Bot.IsDead || !squad.Members.Contains(_actor)
             || _actor.SoloExtractRequested || (CorpseEscort.InFlight(_actor) && (_loot == null || _actor.Objective.Location != _loot)))
         {
-            Release(squad, waypoints); _actor = null; _loot = null; _route.Reset(); _customArrived = false;
-            _recorded.ResetSearch(); _searchingRecorded = false;
+            Release(squad, waypoints); _actor = null; _loot = null; _route.Reset(); _pointRepair = null; _customArrived = false;
+            _recorded.ResetSearch(); _searchingRecorded = false; _voron = null;
             if (CollectingMarkedRoom) _attempted.Clear();
             if (_current < 0) ResetRanking();
             var livingMember = false;
@@ -155,6 +161,30 @@ internal sealed partial class RushPlan : IObjectiveWork
         var site = _sites[_current];
         var door = Kind == "Marked" ? waypoints.RushDoor(site.DoorId) : null;
         if (Kind == "Marked" && door == null) return Skip(squad, waypoints, "door removed");
+        if (door != null && !_inside && !_doorApproach &&
+            OperationRouteSearch.NearInteraction(_actor.Position, door.transform.position))
+        {
+            // The authored point may sit across a wall. The native standing position
+            // and the existing reach check decide which side can actually use the door.
+            Release(squad, waypoints);
+            _route.Reset();
+            _pointRepair = null;
+            _recorded.ResetSearch();
+            _searchingRecorded = false;
+            _approachHistory.Clear();
+            _doorApproach = true;
+            _retries = 0;
+            _bestDoorGap = Vector3.Distance(_actor.Position, door.transform.position);
+            Log.Info($"RUSH DOOR APPROACH: {squad} site={site.Name} door={door.Id} feet={_actor.Position} authored={Position(site)} gap={_bestDoorGap:F1}m");
+        }
+        if (_voron != null && !_voron.AtHandle && !_inside)
+            return TickVoronEntrance(squad, waypoints, site, door);
+        // A native door transition can outlive the movement order (especially on Ghost wake).
+        if (door != null && _doorApproach && !_inside &&
+            ((door.DoorState == EDoorState.Open && (!IsVoronDoor(waypoints, door)
+                || (_actor.Position - VoronHallHandle).sqrMagnitude <= 4f))
+             || Status is "unlocking door" or "opening door"))
+            return InteractDoor(squad, waypoints, site, door);
         if (_loot != null)
         {
             if (_actor.Objective.Location == _loot && _actor.Objective.Status is not (ObjectiveStatus.Finished or ObjectiveStatus.Failed)) return true;
@@ -198,10 +228,31 @@ internal sealed partial class RushPlan : IObjectiveWork
             if (door != null && !_inside && _doorApproach) target = door.GetInteractionParameters(_actor.Position).InteractionPosition;
             // Marked rooms, boss areas and Other points on another floor may need distant stairs.
             var final = false;
+            var staging = _stageCustomApproach && OperationRouteSearch.CanStageFrom(_actor.Position, target);
+            if (_route.InvalidDestination)
+            {
+                if (!(_inside ? _repairedInterior : _repairedApproach) && !_recorded.Active)
+                    return RepairDestination(squad, waypoints, site, door);
+                ReportInvalidDestination(squad, site, target);
+                return Skip(squad, waypoints, "no NavMesh near configured point");
+            }
             var found = !_searchingRecorded && _route.Find(_actor.Position, target, out _anchor, out final, _retries, _approachHistory,
-                floorAware: (Kind is "Marked" or "Boss" or "Custom") && Mathf.Abs(_actor.Position.y - target.y) > 2.5f,
+                floorAware: Kind == "Custom" || (Kind is "Marked" or "Boss") && Mathf.Abs(_actor.Position.y - target.y) > 2.5f,
                 finalPoint: door != null && !_inside && _doorApproach ? DoorStep(door).InteractionCheck : null,
-                localAccess: door != null && !_inside && _doorApproach);
+                localAccess: door != null && !_inside && _doorApproach,
+                requireLocalDestination: !_recorded.Active && (!_doorApproach || _inside),
+                destinationScope: Kind == "Custom" ? point => waypoints.CustomRushInZone(site, point)
+                    : _inside && _room != null ? _room.Contains
+                    : !string.IsNullOrEmpty(site.FloorId) && !_doorApproach ? point => waypoints.RepairFloor(site, point) : null,
+                destinationRadius: Kind == "Custom" && (site.CustomMode is "Camp" or "CampThenLoot") ? site.Radius : 0,
+                stageDisconnectedTarget: staging);
+            if (_route.InvalidDestination)
+            {
+                // The last ordinary probes consumed this frame's route slot.
+                _nextWork = now;
+                waypoints.ContinueOperationWork(this);
+                return true;
+            }
             if (_searchingRecorded)
             {
                 found = _recorded.Find(_actor.Position, out _anchor);
@@ -215,13 +266,18 @@ internal sealed partial class RushPlan : IObjectiveWork
             {
                 if (_route.Pending) { ContinueSpawnSearch(waypoints); return true; }
                 Log.Info($"RUSH APPROACH: {squad} kind={Kind} site={site.Name} from={_actor.Position} target={target} samples={_route.Samples} partial={_route.PartialPaths} invalid={_route.InvalidPaths} attempt={_retries + 1}/3");
+                if (TryStartVoronEntrance(squad, waypoints, door)) return true;
                 _route.Reset(); _nextWork = now + 2;
                 if (++_retries >= 3) return Skip(squad, waypoints, "unreachable");
                 return true;
             }
             _partial = !final;
+            if (Kind == "Custom") ReportCustomApproach(squad, site, final ? "final" : "leg",
+                staging && !final ? "approaching disconnected destination" : "route selected");
             if (_partial) Log.Info($"RUSH APPROACH: {squad} kind={Kind} site={site.Name} leg={_anchor} target={target} remaining={Vector3.Distance(_anchor, target):F1}m");
-            SetOrder(_actor, Point(waypoints, _anchor, site.Name), waypoints);
+            // Guide the mover to a precise spot. Door use is checked from its actual feet.
+            var arrivalRadius = door != null && !_inside && _doorApproach && !_partial ? DoorArrivalRadius : 1f;
+            SetOrder(_actor, Point(waypoints, _anchor, site.Name, arrivalRadius), waypoints);
             squad.Objective.Location = _orders[_actor]; squad.Objective.Status = SquadObjectiveState.Active;
         }
         foreach (var member in squad.Members)
@@ -233,17 +289,38 @@ internal sealed partial class RushPlan : IObjectiveWork
         }
         // A partial leg can end beside its anchor even when the mover reports failure.
         // Count actual arrival before the status, then recalculate from the closer position.
-        if (_partial && (_actor.Position - _anchor).sqrMagnitude <= 9f)
+        // A local door leg may itself be only two metres long. Let its mover
+        // approach the assigned one-metre radius before evaluating progress.
+        bool localDoorLeg = door != null && _doorApproach && !_inside && !_recorded.Active;
+        bool moverEnded = _actor.Objective.Status is ObjectiveStatus.Finished or ObjectiveStatus.Failed;
+        if (_partial && (_actor.Position - _anchor).sqrMagnitude <= (localDoorLeg && !moverEnded ? 1f : 9f))
         {
             RememberApproach(_actor.Position);
-            Release(squad, waypoints); _route.Reset(); _retries = 0; return true;
+            Release(squad, waypoints);
+            _route.Reset();
+            if (localDoorLeg)
+            {
+                float gap = Vector3.Distance(_actor.Position, door.transform.position);
+                if (OperationRouteSearch.AdvancedTowardDoor(gap, ref _bestDoorGap))
+                    _retries = 0;
+                else if (++_retries >= 3)
+                {
+                    Log.Info($"RUSH DOOR STALL: {squad} site={site.Name} door={door.Id} best={_bestDoorGap:F1}m current={gap:F1}m");
+                    return Skip(squad, waypoints, "unreachable");
+                }
+            }
+            else _retries = 0;
+            return true;
         }
-        // Arrival at the handle takes precedence over a stopped mover's failure. Let the
-        // normal door interaction settle without consuming navigation retries at the handle.
-        if (door != null && !_inside && _doorApproach && !_partial
-            && (_actor.Position - _anchor).sqrMagnitude <= 1f)
-            return InteractDoor(squad, waypoints, site, door);
-        if (_actor.Objective.Status == ObjectiveStatus.Failed)
+        // A stopped mover may still be on the correct side and within reach.
+        if (door != null && !_inside && _doorApproach && !_partial)
+        {
+            if ((_actor.Position - _anchor).sqrMagnitude <= DoorArrivalRadius * DoorArrivalRadius
+                || _actor.Objective.Status is ObjectiveStatus.Finished or ObjectiveStatus.Failed)
+                return InteractDoor(squad, waypoints, site, door);
+            return true;
+        }
+        if (_actor.Objective.Status == ObjectiveStatus.Failed || _partial && localDoorLeg && moverEnded)
         {
             RememberApproach(_anchor);
             Release(squad, waypoints); _route.Reset();
@@ -251,13 +328,25 @@ internal sealed partial class RushPlan : IObjectiveWork
             return true;
         }
         if (Status == "searching" && _held >= site.SearchSeconds * _searchScale) return Visit(squad, waypoints);
-        if (Status != "searching" && (_actor.Position - _anchor).sqrMagnitude > (door != null ? 1f : 9f)) return true;
+        var arrivalDistanceSqr = door != null ? 1f : 9f;
+        if (Status != "searching" && (_actor.Position - _anchor).sqrMagnitude > arrivalDistanceSqr)
+            return true;
         if (_partial) return true;
+        // Proximity to a destination upstairs is not arrival. A mover may stop on a
+        // landing within the ordinary three-metre arrival radius.
+        if (Kind == "Custom" && !waypoints.CustomRushInZone(site, _actor.Position))
+        {
+            if (_actor.Objective.Status != ObjectiveStatus.Finished) return true;
+            ReportCustomApproach(squad, site, "rejected", "arrival outside zone or floor");
+            Release(squad, waypoints); _route.Reset();
+            if (++_retries >= 3) return Skip(squad, waypoints, "arrival outside zone or floor");
+            return true;
+        }
         if (door != null && !_inside && !_doorApproach)
         {
+            _bestDoorGap = Vector3.Distance(_actor.Position, door.transform.position);
             _doorApproach = true; Release(squad, waypoints); _route.Reset(); _approachHistory.Clear(); _retries = 0; return true;
         }
-        if (door != null && !_inside) return InteractDoor(squad, waypoints, site, door);
         if (Kind == "Marked") { _held = 0; SetStatus(squad, "looting"); return true; }
         if (Kind == "Custom" && site.CustomMode != "Search")
         { _customArrived = true; return TickCustom(squad, waypoints, site, 0); }
@@ -271,6 +360,7 @@ internal sealed partial class RushPlan : IObjectiveWork
             var sample = Position(site) + new Vector3(offset.x, 0, offset.y);
             if (NavMesh.SamplePosition(sample, out var hit, 2, NavMesh.AllAreas)
                 && Mathf.Abs(hit.position.y - site.Y) < 2.5f
+                && (Kind != "Custom" || waypoints.CustomRushInZone(site, hit.position))
                 && NavMesh.CalculatePath(_actor.Position, hit.position, NavMesh.AllAreas, _path)
                 && _path.status == NavMeshPathStatus.PathComplete)
                 SetOrder(_actor, Point(waypoints, hit.position, "Search " + site.Name), waypoints);
@@ -285,6 +375,8 @@ internal sealed partial class RushPlan : IObjectiveWork
     {
         if (door.DoorState == EDoorState.Open)
         {
+            if (!_lastDoorRequest.HasValue && (_actor.Position - VoronHallHandle).sqrMagnitude > 4f
+                && TryStartVoronEntrance(squad, waypoints, door)) return true;
             _room ??= waypoints.MarkedRoom(site);
             _inside = true; Release(squad, waypoints); _route.Reset(); _elapsed = 0; _retries = 0; _approachHistory.Clear();
             Main.Position = RoomCenter(site); Main.CellCoords = waypoints.WorldToCell(Main.Position);
@@ -293,29 +385,33 @@ internal sealed partial class RushPlan : IObjectiveWork
         }
         try
         {
-            var interaction = door.GetInteractionParameters(_actor.Position).InteractionPosition;
-            if ((_actor.Position - interaction).sqrMagnitude > 4f)
-            {
-                Release(squad, waypoints); _route.Reset();
-                if (++_retries >= 3) return Skip(squad, waypoints, "door interaction point unreachable");
-                return true;
-            }
-            var reach = OperationSwitchReach.Evaluate(_actor.Position, door);
+            if (!door.Operatable || door.DoorState == EDoorState.Interacting || OperationInteraction.IsOwned(door)) return true;
+            var feet = _actor.Position;
+            var gap = Vector3.Distance(feet, _anchor);
+            // A displaced actor may have only a short window at the handle after waking.
+            // Once a native unlock has settled, opening is a distinct request.
+            bool displacedAfterUnlock = gap > DoorArrivalRadius && _lastDoorRequest == EDoorState.Locked && door.DoorState == EDoorState.Shut;
+            var now = Time.time;
+            if (now < _interactAt && !displacedAfterUnlock) return true;
+            var interaction = door.GetInteractionParameters(feet).InteractionPosition;
+            var tooFar = (feet - interaction).sqrMagnitude > 4f;
+            var reach = tooFar ? default : OperationSwitchReach.Evaluate(feet, door);
             if (!reach.Reachable)
             {
-                Log.Info($"RUSH REACH: {squad} door={door.Id} {reach.Diagnostics}");
-                RememberApproach(_actor.Position);
+                var detail = tooFar ? $"reason=interaction-position target={interaction}" : reach.Diagnostics;
+                Log.Info($"RUSH REACH: {squad} door={door.Id} feet={feet} anchor={_anchor} gap={gap:F2}m {detail}");
+                RememberApproach(feet);
                 Release(squad, waypoints); _route.Reset(); _nextWork = Time.time + 2f;
-                if (++_retries >= 3) return Skip(squad, waypoints, "door interaction blocked");
+                if (++_retries >= 3) return Skip(squad, waypoints, tooFar ? "door interaction point unreachable" : "door interaction blocked");
+                if (Status != "approach") SetStatus(squad, "approach");
                 return true;
             }
             _actor.Look.Target = reach.Point;
             _actor.Look.Type = LookType.Position;
             if (!_actor.IsDormant) LookSystem.LookToPoint(_actor, reach.Point, 360f);
-            var now = Time.time;
-            if (now < _interactAt || !door.Operatable || door.DoorState == EDoorState.Interacting || OperationInteraction.IsOwned(door)) return true;
             _interactAt = now + 5;
             if (++_attempts > 3) return Skip(squad, waypoints, "door interaction failed");
+            _lastDoorRequest = door.DoorState;
             if (door.DoorState == EDoorState.Locked)
             {
                 if (!MultiStepAccess.CanForceUnlock(door)) return Skip(squad, waypoints, "door requires power");
@@ -323,7 +419,11 @@ internal sealed partial class RushPlan : IObjectiveWork
                 SetStatus(squad, "unlocking door");
             }
             else if (waypoints.OpenRushDoor?.Invoke(_actor, door) == true)
+            {
+                if (gap > DoorArrivalRadius)
+                    Log.Info($"RUSH DOOR: {squad} door={door.Id} open-requested actor={_actor} ghost={_actor.IsDormant} feet={feet} anchor={_anchor} gap={gap:F2}m {reach.Diagnostics}");
                 SetStatus(squad, "opening door");
+            }
         }
         catch (Exception error) { Log.Warning($"RUSH: {squad} door={site.DoorId} error={error}"); }
         return true;
@@ -362,7 +462,7 @@ internal sealed partial class RushPlan : IObjectiveWork
     private bool Pause(Squad squad, WaypointSystem waypoints, string reason)
     {
         waypoints.CancelOperationWork(this);
-        if (!_paused) { Release(squad, waypoints); _loot = null; _actor = null; _paused = true; _customArrived = false; }
+        if (!_paused) { Release(squad, waypoints); _loot = null; _actor = null; _pointRepair = null; _paused = true; _customArrived = false; }
         if (Status != reason) SetStatus(squad, reason);
         if (_current < 0) ResetRanking();
         _nextWork = Time.time + .25f;
@@ -442,11 +542,103 @@ internal sealed partial class RushPlan : IObjectiveWork
         PerformanceJournal.Event(selected ? "rush-select" : "rush-route", squad.Leader?.Bot?.Profile?.Id, detail, squad.Id);
     }
 
+    private bool RepairDestination(Squad squad, WaypointSystem waypoints, RushPoint site, Door door)
+    {
+        var authored = _inside ? LootPosition(site) : Position(site);
+        var seed = authored;
+        var threshold = Vector3.zero;
+        if (door != null)
+        {
+            threshold = door.GetInteractionParameters(_actor.Position).InteractionPosition;
+            seed = _inside ? RoomCenter(site) : threshold;
+            seed.y = threshold.y;
+        }
+        bool Allowed(Vector3 point)
+        {
+            if (!waypoints.RepairFloor(site, point)) return false;
+            if (door == null) return true;
+            if (Mathf.Abs(point.y - threshold.y) > 2f) return false;
+            if (!_inside) return (point - threshold).sqrMagnitude <= 4f;
+            if (_room.HasNativeVolume) return _room.InNativeVolume(point);
+            // Without a native room volume, keep the authored side of the doorway.
+            var pivot = door.transform.position;
+            var dx = authored.x - pivot.x;
+            var dz = authored.z - pivot.z;
+            return dx * dx + dz * dz > .01f && (point.x - pivot.x) * dx + (point.z - pivot.z) * dz > 0f
+                && (point.x - authored.x) * (point.x - authored.x) + (point.z - authored.z) * (point.z - authored.z) <= 2.25f;
+        }
+        var part = _inside ? "interior" : "approach";
+        if (!waypoints.RepairPoint(site, part, authored, seed, _actor, Allowed, ref _pointRepair, out var corrected))
+        {
+            _nextWork = Time.time;
+            waypoints.ContinueOperationWork(this);
+            return true;
+        }
+        var repair = _pointRepair;
+        _pointRepair = null;
+        if (!corrected.HasValue)
+        {
+            if (Kind == "Custom" && repair.HasDisconnectedSurface && OperationRouteSearch.CanStageFrom(_actor.Position, seed))
+            {
+                // Let the route search verify intermediate legs. Near the site it must
+                // validate the authored floor again before a camp or loot order can start.
+                _stageCustomApproach = true;
+                _route.Reset();
+                _nextWork = Time.time;
+                waypoints.ContinueOperationWork(this);
+                return true;
+            }
+            ReportInvalidDestination(squad, site, authored);
+            return Skip(squad, waypoints, repair.Outcome switch
+            {
+                "ambiguous-floors" => "ambiguous floors near configured point",
+                "no-reachable-surface" => "no reachable correction for configured point",
+                _ => "no NavMesh near configured point"
+            });
+        }
+        var copy = site.Copy();
+        _stageCustomApproach = false;
+        var position = corrected.Value;
+        if (_inside)
+        {
+            _repairedInterior = true;
+            copy.LootX = position.x; copy.LootY = position.y; copy.LootZ = position.z;
+            _room = waypoints.MarkedRoom(copy);
+        }
+        else
+        {
+            _repairedApproach = true;
+            copy.X = position.x; copy.Y = position.y; copy.Z = position.z;
+        }
+        _sites[_current] = copy;
+        Main.Position = position; Main.CellCoords = waypoints.WorldToCell(position);
+        _route.Reset(); _approachHistory.Clear();
+        _nextWork = Time.time;
+        waypoints.ContinueOperationWork(this);
+        return true;
+    }
+
+    private void ReportInvalidDestination(Squad squad, RushPoint site, Vector3 target)
+    {
+        if (!Log.InfoEnabled && !PerformanceJournal.Enabled) return;
+        // One record per rejected site, using the existing sliced route probes.
+        // Never snap a malformed target onto a different floor or spend its travel
+        // timeout searching for stairs to a destination with no local NavMesh.
+        var detail = $"kind={Kind} site={site.Name} id={site.Id} mode={site.CustomMode} target={target} from={_actor.Position}"
+            + $" reason=no-local-mesh {_route.Diagnostics}";
+        Log.Info($"RUSH TARGET REJECTED: {squad} {detail}");
+        PerformanceJournal.Event("rush-target-rejected", _actor.Bot.Profile.Id, detail, squad.Id);
+    }
+
     private bool Visit(Squad squad, WaypointSystem waypoints)
     { _states[_current] = "visited"; _visited++; return Advance(squad, waypoints); }
     private bool Skip(Squad squad, WaypointSystem waypoints, string reason)
     {
-        var navigationFailure = reason is "room entrance stalled" or "travel timeout" or "unreachable"
+        if (_current >= 0 && Kind == "Marked" && _doorApproach && !_inside
+            && reason is "unreachable" or "movement failed" or "door interaction point unreachable" or "door interaction blocked"
+            && TryStartVoronEntrance(squad, waypoints, waypoints.RushDoor(_sites[_current].DoorId))) return true;
+        var navigationFailure = reason is "no NavMesh near configured point" or "ambiguous floors near configured point"
+            or "no reachable correction for configured point" or "room entrance stalled" or "travel timeout" or "unreachable"
             or "movement failed" or "door interaction point unreachable" or "door interaction failed";
         if (navigationFailure && _current >= 0 && Kind == "Marked"
             && _sites[_current].DoorId == "door_Reserve_Base_Casarms_00042")
@@ -465,9 +657,11 @@ internal sealed partial class RushPlan : IObjectiveWork
     private bool Advance(Squad squad, WaypointSystem waypoints)
     {
         SetStatus(squad, _states[_current]); Release(squad, waypoints); _processed++;
-        _current = -1; _retries = _attempts = 0; ResetRanking();
+        _pointRepair = null; _repairedApproach = _repairedInterior = _stageCustomApproach = false;
+        _bestDoorGap = float.MaxValue;
+        _current = -1; _retries = _attempts = 0; _lastDoorRequest = null; ResetRanking();
         _customArrived = _customCampDone = false; _customCampHeld = _customLootHeld = 0;
-        _recorded.Reset(); _searchingRecorded = false;
+        _recorded.Reset(); _searchingRecorded = false; _voron = null;
         _elapsed = _held = _interactAt = _roomIdle = 0; _inside = _doorApproach = false; _loot = null; _room = null; _roomLooters.Clear(); _attempted.Clear(); _route.Reset();
         _roomEntryIdle = 0; _roomEntryBestDistance = float.MaxValue;
         if (_visited >= Count || _processed >= _sites.Count) return End(squad, waypoints, FinishReason());
@@ -477,7 +671,8 @@ internal sealed partial class RushPlan : IObjectiveWork
     private bool RetryRecorded(Squad squad, WaypointSystem waypoints)
     {
         Release(squad, waypoints); _route.Reset(); _recorded.ResetSearch(); _approachHistory.Clear();
-        _retries = _attempts = 0; _elapsed = _roomEntryIdle = 0; _searchingRecorded = false;
+        _bestDoorGap = float.MaxValue;
+        _retries = _attempts = 0; _lastDoorRequest = null; _elapsed = _roomEntryIdle = 0; _searchingRecorded = false;
         _nextWork = Time.time + 3f; return true;
     }
 
@@ -525,8 +720,8 @@ internal sealed partial class RushPlan : IObjectiveWork
                 SetOrder(member, Point(waypoints, _room.Center, "Hold marked room"), waypoints);
         }
     }
-    private static Waypoint Point(WaypointSystem w, Vector3 position, string name)
-        => new(w.NewRuntimeWaypointId(), WaypointCategory.Synthetic, name, position, 1, new(), new(), null);
+    private static Waypoint Point(WaypointSystem w, Vector3 position, string name, float radius = 1f)
+        => new(w.NewRuntimeWaypointId(), WaypointCategory.Synthetic, name, position, radius * radius, new(), new(), null);
     private void SetOrder(Agent member, Waypoint point, WaypointSystem w)
     {
         if (member.Objective.Location != null && member.Objective.Location != point) w.ReleaseClaim(member.Objective.Location.Id, member.Id);

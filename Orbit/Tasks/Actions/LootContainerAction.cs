@@ -63,6 +63,8 @@ public class LootContainerAction(AgentData dataset, WaypointSystem waypointSyste
             if (now - startedAt >= LootingWatchdogSeconds)
             {
                 Log.Warning($"{agent} stuck at Status=Looting on {agent.Objective.Location} for {now - startedAt:F1}s without LootContainerAction taking over — failing objective");
+                if (agent.Objective.Location != null)
+                    waypointSystem.ReleaseClaim(agent.Objective.Location.Id, agent.Id);
                 agent.Objective.Status = ObjectiveStatus.Failed;
                 _lootingStartTime.Remove(agent.Id);
                 agent.TaskScores[ordinal] = 0f;
@@ -85,15 +87,33 @@ public class LootContainerAction(AgentData dataset, WaypointSystem waypointSyste
         // something invalidated it, fail clean.
         if (location == null)
         {
-            Log.Debug($"{agent} LootContainerAction: location/target null, failing");
-            objective.Status = ObjectiveStatus.Failed;
+            // A completed action can remain scheduled until the next score tick.
+            // Do not turn the strategy's new empty assignment back into Failed.
+            if (_states.Remove(agent.Id, out var abandoned))
+            {
+                abandoned.Cancel();
+                waypointSystem.EndLootSession(abandoned.Location, agent.Id);
+            }
+            _lootingStartTime.Remove(agent.Id);
+            if (objective.Status == ObjectiveStatus.Looting)
+            {
+                Log.Debug($"LOOT TARGET LOST: {agent} active loot target cleared; session released");
+                objective.Status = ObjectiveStatus.Failed;
+            }
             return;
         }
 
         // Dormant bots loot for real since phase 2: BotLootState flips the handler into DormantMode
         // (pure data transfers, no animations/delays/equips), so ghost squads bank loot value and the
         // world state matches what an awake bot would have produced.
-        if (!_states.TryGetValue(agent.Id, out var state))
+        if (_states.TryGetValue(agent.Id, out var state) && state.Location != location)
+        {
+            state.Cancel();
+            waypointSystem.EndLootSession(state.Location, agent.Id);
+            _states.Remove(agent.Id);
+            state = null;
+        }
+        if (state == null)
         {
             // The scheduler may retain this action between strategy ticks even after completion.
             // Only a new loot order may start another session; existing sessions still finish below.
@@ -108,7 +128,14 @@ public class LootContainerAction(AgentData dataset, WaypointSystem waypointSyste
             }
             if (location.Target == null)
             {
+                waypointSystem.ReleaseClaim(location.Id, agent.Id);
                 objective.Status = ObjectiveStatus.Failed;
+                return;
+            }
+            if (location.IsAirdrop && !waypointSystem.BeginAirdropLoot(location.Id, agent.Id))
+            {
+                objective.Status = waypointSystem.IsClaimedByOther(location.Id, agent.Id)
+                    ? ObjectiveStatus.Finished : ObjectiveStatus.Failed;
                 return;
             }
             Log.Debug($"{agent} LootContainerAction: starting loot on {location} (target={location.Target?.GetType().Name ?? "null"})");
@@ -120,7 +147,26 @@ public class LootContainerAction(AgentData dataset, WaypointSystem waypointSyste
         state.Tick();
 
         if (!state.IsDone) return;
+        if (location.IsAirdrop) waypointSystem.EndLootSession(location, agent.Id);
 
+        if (!state.Success && agent.Squad?.Camp.PreserveInterruptedAirdropLoot(agent.Squad, location, waypointSystem) == true)
+        {
+            waypointSystem.ReleaseClaim(location.Id, agent.Id);
+            _states.Remove(agent.Id);
+            return;
+        }
+
+        if (state.WallBlocked && location.Target != null)
+        {
+            // The bot or loot can move after the arrival check. Return the claim and continue
+            // with untried stands, including when the first transfer already succeeded.
+            waypointSystem.ReleaseClaim(location.Id, agent.Id);
+            _states.Remove(agent.Id);
+            WallLootApproach.ResumeAfterBlockedSession(agent);
+            Log.Debug($"LOOT WALL DETOUR: {agent} point={location.Id} wall detected during interaction");
+            return;
+        }
+        objective.WallApproach = null;
         var squadWasExtracting = agent.Squad?.ExtractRequested == true;
         var wasSoloExtracting = agent.SoloExtractRequested;
 
@@ -634,6 +680,9 @@ public class LootContainerAction(AgentData dataset, WaypointSystem waypointSyste
         // The room planner owns the next pickup; an ordinary sweep may lead through floors or walls.
         if (agent.Squad?.Rush?.CollectingMarkedRoom == true) return false;
         if (agent.Squad?.Camp.Active == true) return false;
+        // Finish this kill detour, then resume the already chosen crate instead of
+        // extending the interruption into an unrelated chain of nearby pickups.
+        if (agent.Squad?.Camp.PendingAirdrop != null) return false;
         // A second live session may finish during an escort, but only the shared looter extends
         // that detour. Everyone else rejoins after releasing their current transfer normally.
         if (agent.Squad?.CorpseEscort.Active == true && !agent.Squad.CorpseEscort.Owns(agent))
@@ -722,12 +771,14 @@ public class LootContainerAction(AgentData dataset, WaypointSystem waypointSyste
         {
             Log.Debug($"{entity} LootContainerAction.Deactivate: cancelling in-flight loot");
             state.Cancel();
+            waypointSystem.EndLootSession(state.Location, entity.Id);
             _states.Remove(entity.Id);
+            if (state.Location != entity.Objective.Location) return;
         }
-
-        var location = entity.Objective.Location;
-        if (location != null)
-            waypointSystem.ReleaseClaim(location.Id, entity.Id);
+        else if (entity.Objective.Location != null)
+        {
+            waypointSystem.ReleaseClaim(entity.Objective.Location.Id, entity.Id);
+        }
 
         // Reset to None so the bot can re-attempt later (or pick a new objective) if this task gets
         // re-activated. Terminal statuses are left alone.
@@ -746,6 +797,7 @@ public class LootContainerAction(AgentData dataset, WaypointSystem waypointSyste
 
 internal class BotLootState
 {
+    internal Waypoint Location => _location;
     // Hard cap on how long we'll wait for loot handler.LootTaskRunning to clear. The brain has its own
     // internal timeout (LootConfig.LootTimeout default 180s) backed by a CancellationTokenSource — but if
     // something inside doesn't honour the cancel (a hung NavMesh callback, a coroutine waiting on a
@@ -755,13 +807,20 @@ internal class BotLootState
 
     private readonly Agent _agent;
     private readonly Waypoint _location;
-    private readonly ILootHandler _brain;
+    private readonly OrbitLootHandler _brain;
     private float _lootedAtStart;
     private float _beganAt;
     private bool _started;
+    private int _inventoryRetries;
+    private float _inventoryRetryAt;
+    private float? _poseBeforeCorpseLoot;
+    private bool _proneBeforeCorpseLoot;
+    private bool _lootingProne;
+    private CorpseLootFacing _corpseFacing;
 
     public bool IsDone { get; private set; }
     public bool Success { get; private set; }
+    public bool WallBlocked { get; private set; }
 
     /// <summary>
     /// True iff the bot actually took at least one item during this operation. Used by LootContainerAction to
@@ -776,6 +835,7 @@ internal class BotLootState
         _location = location;
 
         var handler = OrbitLootHandler.ForBot(agent.Bot);
+        handler.CorpseLootReachSqr = agent.Objective.CorpseLootReachSqr;
         _brain = handler;
         agent.LootHandler = handler;
     }
@@ -843,7 +903,7 @@ internal class BotLootState
         // Snapshot cumulative looted value so we can tell at the end whether the bot actually pocketed
         // anything (vs. opening the container and skipping everything because items were below the value
         // threshold).
-        _lootedAtStart = _brain.Stats != null ? _brain.Stats.TotalGained : 0f;
+        if (_inventoryRetries == 0) _lootedAtStart = _brain.Stats != null ? _brain.Stats.TotalGained : 0f;
 
         // Immersion: crouch and face the loot before kicking off the transaction. Wrapped defensively because
         // some BotOwner specialisations (boss followers, event bots) don't expose every steering/mover hook.
@@ -852,9 +912,13 @@ internal class BotLootState
         {
             try
             {
-                _agent.Bot.SetPose(0.25f);
-                _agent.Bot.Steering.LookToPoint(loot.transform.position);
                 if (_agent.Bot.Mover != null) _agent.Bot.Mover.Sprint(false);
+                if (lootKind == LootKind.Corpse) MaintainCorpsePosture();
+                else
+                {
+                    _agent.Bot.SetPose(0.25f);
+                    _agent.Bot.Steering.LookToPoint(loot.transform.position);
+                }
             }
             catch (System.Exception e)
             {
@@ -871,6 +935,21 @@ internal class BotLootState
     public void Tick()
     {
         if (IsDone) return;
+        var mem = _agent.Bot?.Memory;
+        bool inCombat = mem != null && (mem.HaveEnemy || mem.IsUnderFire);
+        if (_inventoryRetryAt > 0f)
+        {
+            if (inCombat)
+            { Cancel(); return; }
+            if (Time.time < _inventoryRetryAt) return;
+            _inventoryRetryAt = 0f;
+            Begin();
+            if (IsDone)
+            {
+                CleanupBrainTarget();
+                return;
+            }
+        }
         if (!_started) return;
 
         // Pickup can destroy or pool the target. Reconcile a completed transfer before inspecting that
@@ -880,9 +959,21 @@ internal class BotLootState
                             || (_location.Target is LootItem item && item.Item == null);
         if (!_brain.LootTaskRunning)
         {
-            ItemsTaken = lootedNow > _lootedAtStart;
-            Success = ItemsTaken || (!_brain.LastSessionCancelled && !targetMissing);
-            Log.Debug($"{_agent} BotLootState.Tick: brain.LootTaskRunning=false -> done, lootedDelta={(lootedNow - _lootedAtStart):N0}₽, ItemsTaken={ItemsTaken}, cancelled={_brain.LastSessionCancelled}, success={Success}");
+            // The backpack continuation can notice combat before this tick. Release the container and pose as usual.
+            if (_brain.LastSessionCancelled && inCombat) { Cancel(); return; }
+            ItemsTaken = ItemsTaken || _brain.Stats?.LastItemsTaken == true || lootedNow > _lootedAtStart;
+            if (_brain.LastSessionRetryable && !_brain.LastSessionCancelled && !targetMissing && _inventoryRetries < 3)
+            {
+                _inventoryRetries++;
+                _inventoryRetryAt = Time.time + 2f;
+                _started = false;
+                Log.Info($"LOOT RETRY: {_agent} location={_location} attempt={_inventoryRetries}/3 reason=inventory-pending");
+                return;
+            }
+            // A partial transfer does not prove the rest of a failed inspection was completed.
+            WallBlocked = _brain.LastSessionWallBlocked && !_brain.LastSessionCancelled && !targetMissing;
+            Success = !_brain.LastSessionFailed && (ItemsTaken || (!_brain.LastSessionCancelled && !targetMissing));
+            Log.Info($"LOOT RESULT: {_agent} location={_location} itemsTaken={ItemsTaken} failed={_brain.LastSessionFailed} retryable={_brain.LastSessionRetryable} retries={_inventoryRetries} cancelled={_brain.LastSessionCancelled} success={Success}");
             IsDone = true;
             CleanupBrainTarget();
             return;
@@ -913,14 +1004,49 @@ internal class BotLootState
         // route through Deactivate → Cancel anyway, but the layer-change path takes 1-2 frames during which
         // the loot animation keeps the bot pinned in the open. Cancelling here closes the container right
         // away so SAIN takes over a free agent, not a kneeling target.
-        var mem = _agent.Bot?.Memory;
-        if (mem != null && (mem.HaveEnemy || mem.IsUnderFire))
+        if (inCombat)
         {
             Log.Info($"{_agent} BotLootState: combat interrupt mid-loot (HaveEnemy={mem.HaveEnemy}, IsUnderFire={mem.IsUnderFire}) — cancelling");
             Cancel();
             return;
         }
 
+        MaintainCorpsePosture();
+    }
+
+    private void MaintainCorpsePosture()
+    {
+        if (_brain.CurrentTargetKind != LootKind.Corpse || _brain.CurrentTarget == null || _agent.IsDormant || !_agent.IsActive
+            || _agent.Bot?.Memory?.HaveEnemy == true || _agent.Bot?.Memory?.IsUnderFire == true
+            || !LootActorGuard.IsCurrent(_agent.Bot, _agent.Player)) return;
+        if (_agent.Movement.Status == MovementStatus.Moving || _agent.Movement.HasPath)
+            MovementSystem.StopAtCorpse(_agent);
+        _corpseFacing.Hold(_agent, _brain.CurrentTarget);
+        // MovementSystem reapplies its desired pose even when the bot has no path.
+        // Setting BotOwner.SetPose alone is overwritten by the next movement tick.
+        if (!_poseBeforeCorpseLoot.HasValue)
+        {
+            _poseBeforeCorpseLoot = _agent.Movement.Pose;
+            _proneBeforeCorpseLoot = _agent.Movement.Prone;
+            var context = _agent.Player.MovementContext;
+            // BotLay.TryLay is a combat decision that can reject a safe spot solely because
+            // there is no enemy. Use the player's clearance test and the native pose transition.
+            var profile = _agent.Bot.Profile;
+            var role = profile?.Info?.Settings?.Role;
+            bool pmc = role?.IsPMC() == true;
+            bool playerScav = role == EFT.WildSpawnType.assault && profile.WillBeAPlayerScav();
+            bool alreadyProne = context.IsInPronePose;
+            bool preferProne = CorpseApproach.PreferProne(pmc, playerScav, alreadyProne,
+                !alreadyProne && (pmc || playerScav) && context.CanProne);
+            if (alreadyProne != preferProne)
+                _agent.Bot.Mover?.DoProne(preferProne);
+            _lootingProne = preferProne && context.IsInPronePose;
+            Log.Debug($"{_agent} BotLootState: corpse posture={(_lootingProne ? "prone" : "crouched")} until session ends");
+        }
+        else if (_lootingProne && !_agent.Player.MovementContext.IsInPronePose)
+            _lootingProne = false;
+        _agent.Movement.Prone = _lootingProne;
+        _agent.Movement.Pose = 0f;
     }
 
     public void Cancel()
@@ -948,6 +1074,15 @@ internal class BotLootState
 
     private void CleanupBrainTarget()
     {
+        _corpseFacing.Release(_agent);
+        if (_poseBeforeCorpseLoot.HasValue)
+        {
+            // Restore only our desired pose; combat and the current body owner control
+            // actual animation. Do not overwrite a pose assigned by a different task.
+            if (_agent.Movement.Pose == 0f) _agent.Movement.Pose = _poseBeforeCorpseLoot.Value;
+            if (_agent.Movement.Prone == _lootingProne) _agent.Movement.Prone = _proneBeforeCorpseLoot;
+            _poseBeforeCorpseLoot = null;
+        }
         _brain.CurrentTarget = null;
         _brain.CurrentTargetKind = LootKind.None;
         _brain.ForceEnabled = false;

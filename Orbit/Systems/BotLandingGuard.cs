@@ -37,13 +37,15 @@ internal static class BotLandingGuard
     private sealed class WakeSearch
     {
         internal Vector3 Origin;
-        internal int Candidate;
-        internal float RetryAt, LogAt;
+        internal Vector3 LastChecked;
+        internal int Candidate, Attempts, Probes;
+        internal float RetryAt, LogAt, Started;
     }
     private static readonly Dictionary<BotOwner, WakeSearch> WakeSearches = new();
     private const float WakeHeightLimit = 0.65f;
     private const float WakeRadius = 3f;
-    private static readonly NavMeshPath LocalPath = new();
+    private static NavMeshPath _localPath;
+    private static NavMeshPath LocalPath => _localPath ??= new NavMeshPath();
     private static readonly Vector3[] WakeCorners = new Vector3[64];
     private static float _nextTick;
     private static float _probeWindow;
@@ -57,6 +59,7 @@ internal static class BotLandingGuard
         Rejections.Clear();
         CorrectedUntil.Clear();
         WakeSearches.Clear();
+        _localPath = null;
         _nextTick = 0f;
         _probeWindow = 0f;
         _nearbyProbes = 0;
@@ -174,30 +177,53 @@ internal static class BotLandingGuard
         if (!WakeSearches.TryGetValue(bot, out var search))
         {
             if (WakeSearches.Count >= 256) WakeSearches.Clear();
-            WakeSearches[bot] = search = new WakeSearch { Origin = origin };
+            WakeSearches[bot] = search = new WakeSearch { Origin = origin, Started = Time.time };
         }
-        if ((search.Origin - origin).sqrMagnitude > .01f)
-        { search.Origin = origin; search.Candidate = 0; search.RetryAt = 0; }
-        if (Time.time < search.RetryAt) return false;
+        // Recenter on the moving Ghost without restarting the ring cursor or the retry budget.
+        // Otherwise even a 10 cm step prevents us from ever testing the outer rings.
+        search.Origin = origin;
+        // Moving Ghosts can cross a narrow supported area between two lateral batches.
+        // Recheck their current floor after meaningful motion, while keeping expensive
+        // NavMesh searches on the original shared budget and retry cadence.
+        bool lateralDue = Time.time >= search.RetryAt;
+        if (!lateralDue && (origin-search.LastChecked).sqrMagnitude < .16f) return false;
+        search.LastChecked = origin;
+        search.Attempts++;
         var reason = "rejected-position";
-        if (!IsRejected(bot, origin) && BotGroundPlacement.TryResolve(player, origin, out var current, out reason)
-            && SameWakeFloor(origin, current) && ClearOfOtherBodies(bot, current))
+        if (!IsRejected(bot, origin) && BotGroundPlacement.TryResolve(player, origin, out var current, out reason))
         {
-            if ((current - origin).sqrMagnitude > .0001f) player.Teleport(current);
-            WakeSearches.Remove(bot);
-            return true;
+            if(!SameWakeFloor(origin,current)) reason="different-floor";
+            else if(!ClearOfOtherBodies(bot,current)) reason="another-body";
+            else
+            {
+                if ((current - origin).sqrMagnitude > .0001f) player.Teleport(current);
+                WakeSearches.Remove(bot);
+                if(search.Attempts>1) Log.Info($"GHOST WAKE GROUND: {bot.Profile.Nickname} supported before activation from={origin} to={current} sameFloor=True attempts={search.Attempts} probes={search.Probes} elapsedMs={(Time.time-search.Started)*1000f:F1} source=current");
+                return true;
+            }
         }
+        var initialReason = reason;
+        if (!lateralDue) return false;
         // Resume a bounded lateral search across retries. Never probe another height band:
         // a mesh point above or below the sleeper is not proof of its intended floor.
         for (var probe = 0; probe < 8; probe++)
         {
             if (!TakeProbe()) { reason = "query-budget"; break; }
-            var index = search.Candidate;
-            search.Candidate = (index + 1) % 32;
-            var radius = index < 8 ? .5f : index < 16 ? 1f : index < 24 ? 2f : WakeRadius;
-            var angle = index % 8 * Mathf.PI / 4f;
-            var candidate = origin + new Vector3(Mathf.Cos(angle), 0f, Mathf.Sin(angle)) * radius;
-            if (!NavMesh.SamplePosition(candidate, out var hit, .35f, NavMesh.AllAreas))
+            search.Probes++;
+            // A narrow supported strip may exist only under the moving body. Probe
+            // its mesh height first on every batch, then resume the lateral cursor.
+            var index = probe == 0 ? 32 : search.Candidate;
+            if (probe != 0) search.Candidate = (index + 1) % 32;
+            // Interleave radii: an overlapping squad must reach free space outside
+            // its own bodies on the first batch, not wait through three inner rings.
+            var ring=index%4;
+            var radius = ring==0 ? .5f : ring==1 ? 1f : ring==2 ? 2f : WakeRadius;
+            var angle = index / 4 * Mathf.PI / 4f;
+            var candidate = index==32 ? origin : origin + new Vector3(Mathf.Cos(angle), 0f, Mathf.Sin(angle)) * radius;
+            // Ghost bodies can be above the mesh within the permitted floor band.
+            // A .35 m sample discarded those meshes before the .65 m floor check.
+            // Larger sample radius does NOT relax landing height, wall or route checks.
+            if (!NavMesh.SamplePosition(candidate, out var hit, .75f, NavMesh.AllAreas))
             { reason = "no-local-mesh"; continue; }
             if (!SameWakeFloor(origin, hit.position)) { reason = "different-floor"; continue; }
             if (DangerZones.IsInside(hit.position) || IsRejected(bot, hit.position))
@@ -209,13 +235,13 @@ internal static class BotLandingGuard
             { reason = "blocked-segment"; continue; }
             player.Teleport(landing);
             WakeSearches.Remove(bot);
-            Log.Info($"GHOST WAKE GROUND: {bot.Profile.Nickname} supported before activation from={origin} to={landing} sameFloor=True");
+            Log.Info($"GHOST WAKE GROUND: {bot.Profile.Nickname} supported before activation from={origin} to={landing} sameFloor=True attempts={search.Attempts} probes={search.Probes} elapsedMs={(Time.time-search.Started)*1000f:F1} source=lateral");
             return true;
         }
         if (Time.time >= search.LogAt)
         {
-            Log.Warning($"GHOST WAKE GROUND: {bot.Profile.Nickname} activation deferred at={origin} reason={reason} nextProbe={search.Candidate} "
-                + BotGroundPlacement.DescribeBody(player));
+            Log.Warning($"GHOST WAKE GROUND: {bot.Profile.Nickname} activation deferred at={origin} reason={reason} initialReason={initialReason} nextProbe={search.Candidate} "
+                + $"attempts={search.Attempts} probes={search.Probes} elapsedMs={(Time.time-search.Started)*1000f:F1} " + BotGroundPlacement.DescribeBody(player));
             search.LogAt = Time.time + 10f;
         }
         search.RetryAt = Time.time + .25f;

@@ -57,6 +57,7 @@ public class OrbitManager
     public readonly SquadRegistry SquadRegistry;
 
     private readonly BotRoster _botRoster;
+    internal readonly BotExclusions BotExclusions;
     private readonly BotsController _botsController;
     private readonly List<Agent> _destroyedScratch = new();
     private readonly List<Agent> _liveAgents;
@@ -76,6 +77,7 @@ public class OrbitManager
         Orbit.Looting.LootWorkBudget.Reset(true);
 
         var gameWorld = Singleton<GameWorld>.Instance;
+        BotExclusions = new BotExclusions(this, botRoster);
 
         MapId = gameWorld.LocationId;
         MapVariant = Orbit.Helpers.MapVariants.Detect(MapId);
@@ -130,14 +132,18 @@ public class OrbitManager
 
     public void Dispose()
     {
+        BotExclusions.Dispose();
         foreach (var agent in _liveAgents) agent.LootHandler?.Retire();
         Orbit.Navigation.OperationSwitchReach.Reset();
         OperationInteraction.Clear();
+        Orbit.Navigation.DangerZones.Clear();
+        Orbit.Helpers.DoorNavMesh.Clear();
         SniperCombat.Clear();
         Orbit.Patches.AirdropLandedPatch.OnAirdropLanded -= WaypointSystem.RegisterLandedAirdrop;
         Orbit.Patches.AirdropReleasedPatch.OnAirdropReleased -= OnAirdropReleased;
         try { _botsController.BotSpawner.OnBotRemoved -= OnBotRemoved; } catch { }
         try { DormancySystem?.Dispose(); } catch { }
+        DoorSystem.Dispose();
         foreach (var task in ActionManager.Tasks)
             if (task is System.IDisposable disposable)
                 try { disposable.Dispose(); }
@@ -157,12 +163,14 @@ public class OrbitManager
 
     public Agent AddAgent(BotOwner bot)
     {
+        if (BotExclusions.BlocksRegistration(bot)) return null;
         // A runtime brain swap (e.g. MoreBotsAPI on custom bots) makes BigBrain rebuild the brain and re-enter
         // here for a BotOwner that already has an Agent. Without this dedup each swap leaves an orphan agent that
         // holds a squad slot and never moves (its layer is dead), stalling the squad on the "all arrived" gate.
         var existing = _botRoster.GetAgent(bot);
         if (existing != null)
         {
+            if (!ReferenceEquals(existing.Bot, bot)) return null;
             Log.Debug($"AddAgent: reusing {existing} (brain re-instantiation, no duplicate agent created)");
             return existing;
         }
@@ -183,6 +191,7 @@ public class OrbitManager
     /// </summary>
     private void OnBotRemoved(BotOwner bot)
     {
+        BotExclusions.Forget(bot);
         DormancySystem.OnVanillaRemoved(bot);
         var agent = _botRoster.GetAgent(bot);
         if (agent == null) return;
@@ -223,23 +232,31 @@ public class OrbitManager
         return _destroyedScratch.Count;
     }
 
-    public void RemoveAgent(Agent agent)
+    public void RemoveAgent(Agent agent) => RemoveAgent(agent, detachedAlive: false);
+
+    internal bool HasAgent(Agent agent)
+        => agent != null && ReferenceEquals(_botRoster.GetAgent(agent.Bot), agent);
+
+    internal void RemoveAgent(Agent agent, bool detachedAlive)
     {
         using var timing = TransitionPerformance.Measure(TransitionPhase.AgentRemove);
         // Death can fire RemoveAgent once per brain layer wired for this bot (each layer's OnPlayerDead survives
         // brain swaps), but the teardown below is not idempotent (id slots get recycled). Bail unless this agent
         // is still the live registration; the first pass nulls the roster slot and later passes no-op.
-        if (_botRoster.GetAgent(agent.Bot) != agent) return;
+        if (!HasAgent(agent)) return;
 
         agent.LootHandler?.Retire();
+        WaypointSystem.ReleaseAirdropClaims(agent.Id);
 
         // First, so a dormant body is re-activated before teardown (corpses must never stay hidden
         // inside an inactive GameObject).
         DormancySystem.OnAgentRemoved(agent);
 
+        // A live handoff can be retried. Stop tasks before removing their entity/component storage.
+        if (detachedAlive) ActionManager.RemoveEntity(agent);
         AgentData.RemoveEntity(agent);
-        SquadRegistry.RemoveAgent(agent);
-        ActionManager.RemoveEntity(agent);
+        SquadRegistry.RemoveAgent(agent, detachedAlive);
+        if (!detachedAlive) ActionManager.RemoveEntity(agent);
         _botRoster.RemoveAgent(agent);
     }
 
@@ -248,6 +265,7 @@ public class OrbitManager
         var captureStart = Orbit.Helpers.DiagnosticCapture.BeginFrame();
         try
         {
+            BotExclusions.Tick();
             using (TransitionPerformance.Measure(TransitionPhase.UpdatePurge))
                 PurgeDestroyedAgents();
             using (TransitionPerformance.Measure(TransitionPhase.UpdateLanding))

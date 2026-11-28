@@ -162,6 +162,7 @@ public sealed partial class NativeGhostSystem
 
     public bool CanSleep(BotOwner bot, float humanDistance = -1f, int groupSize = 1)
     {
+        if (Orbit.Api.OrbitBotControl.IsBotSleepBlocked(bot)) return false;
         bool Refuse(string reason) => NativeGhostDiagnostics.Refuse(bot, reason, humanDistance, groupSize);
         if (!DecisionGuardReady || !BrainBridgeReady || bot?.Brain?.Agent == null || bot.Mover == null)
             return Refuse("brain-bridge");
@@ -175,6 +176,7 @@ public sealed partial class NativeGhostSystem
             var decision = bot.Brain.LastDecision;
             if (!decision.HasValue) return Refuse("no-decision");
             NativeReloadRecovery.BeforeSleep(bot);
+            if (!GhostSleepReadiness.Ready(bot)) return Refuse("hands-not-settled");
             var bodyReason = BodyReason(bot);
             if (bodyReason != null) return Refuse(bodyReason);
             if (CombatRequiresBody(bot)) return Refuse("native-combat");
@@ -243,6 +245,7 @@ public sealed partial class NativeGhostSystem
 
     public void Add(BotOwner bot)
     {
+        if (Orbit.Api.OrbitBotControl.IsBotSleepBlocked(bot)) return;
         NativePatrolDiagnostics.BeforeSleep(bot);
         var state = new Sleeper
         {
@@ -489,6 +492,7 @@ public sealed partial class NativeGhostSystem
         skip = false;
         if (!Brains.TryGetValue(brain, out var state)) return false;
         skip = true;
+        if (Orbit.Api.OrbitBotControl.IsBotSleepBlocked(state.Bot)) return true;
         if (state.WakeReason != null || Time.time < state.PinnedUntil || Time.time < state.NextDecision)
             return true;
         state.NextDecision = Time.time + DecisionInterval;
@@ -642,6 +646,7 @@ public sealed partial class NativeGhostSystem
 
     public void Move(BotOwner bot)
     {
+        if (Orbit.Api.OrbitBotControl.IsBotSleepBlocked(bot)) return;
         if (!Sleepers.TryGetValue(bot, out var state)) return;
         try
         {

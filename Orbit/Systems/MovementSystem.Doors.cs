@@ -230,8 +230,10 @@ public partial class MovementSystem
     /// </summary>
     private static void SnapDoorState(Door door, EDoorState state)
     {
+        // The open pose is the swing's result angle when the interaction set one (OrbitDoorPose), else the door's open angle.
+        var angle = state == EDoorState.Open ? Orbit.Api.OrbitDoorPose.TargetAngle(door) : door.GetAngle(state);
         door.DoorState = state;
-        door.CurrentAngle = door.GetAngle(state);
+        door.CurrentAngle = angle;
         EFT.GlobalEvents.GlobalEventsController.CreateEvent<EFT.GlobalEvents.InteractiveObjectInteractionResultEvent>()
             .Invoke(door, state);
         if (state == EDoorState.Open)

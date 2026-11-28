@@ -42,6 +42,7 @@ public partial class MovementSystem
         _humanPlayers = humanPlayers;
         _waypointSystem = waypointSystem;
         _waypointSystem.OpenRushDoor = OpenObjectiveDoor;
+        _waypointSystem.CrossVoronEntrance = TryCrossVoronEntrance;
         _waypointSystem.TrySniperRelocation = TryEnterSniperPost;
         _waypointSystem.TrySniperTransit = TryRecordedSniperTransit;
         _travelWorld = new TravelRouteWorld(waypointSystem);
@@ -63,11 +64,15 @@ public partial class MovementSystem
         for (var i = 0; i < liveAgents.Count; i++)
         {
             var agent = liveAgents[i];
+            if (agent.IsDormant) agent.GrenadeInterruptions = null;
+            agent.Movement.SquadTravel.PreparedFrame = -1;
             using var timing = MeasureMovement(TransitionPhase.MovementAgent,
                 !agent.IsActive ? "inactive" : agent.IsDormant ? "ghost" : "awake", agent);
 
             if (!agent.IsActive)
             {
+                agent.Movement.DoorRecovery.Reset();
+                agent.Stuck.TravelProgress.Reset();
                 ObserveRescueProgress(agent, paused: true);
                 agent.Movement.Failures.Reset();
                 agent.Stuck.IdleRescueSince = -1f;
@@ -84,6 +89,18 @@ public partial class MovementSystem
                 ObserveAwakeRecovery(agent, CanRecoverAirborneFall(agent.Player));
                 continue;
             }
+            if (agent.GrenadeInterruptions?.Waiting(agent.Movement.PathRevision, Time.time) == true)
+            {
+                // A deliberate wait for a route must not arm an island rescue.
+                ObserveRescueProgress(agent, paused: true);
+                agent.Stuck.IdleRescueSince = -1f;
+                agent.Stuck.IdleRescueIntent = false;
+                agent.Stuck.Recovery.Suspend();
+                agent.Stuck.TravelProgress.Reset();
+                StopAwakeInput(agent, "grenade-detour");
+                continue;
+            }
+            if (HoldForDoorRecovery(agent)) continue;
             if (HoldForTravelObservation(agent)) { ObserveRescueProgress(agent, paused: true); continue; }
             if (agent.SniperReturn?.Tick(this, _waypointSystem) == true) { ObserveRescueProgress(agent, paused: true); continue; }
 
@@ -104,6 +121,7 @@ public partial class MovementSystem
             // (world keeps moving); everything else waits for the wake resync in DormancySystem.
             if (agent.IsDormant)
             {
+                agent.Stuck.TravelProgress.Reset();
                 agent.Stuck.Recovery.Suspend();
                 // Pinned while a simulated ghost fight plays out: nobody walks their route mid-firefight.
                 if (agent.Squad != null && Time.time < agent.Squad.GhostFightUntil)
@@ -182,6 +200,12 @@ public partial class MovementSystem
                     agent.Objective.Status = ObjectiveStatus.Failed;
                     continue;
                 }
+                if (!ResolveGrenadeRoute(agent, job, revision))
+                {
+                    _moveJobs.Enqueue((agent, job, revision));
+                    continue;
+                }
+                // After the grenade detour: the avoided-edge check judges the corners the bot will actually walk.
                 if (!AvoidRescuedEdges(agent, job, out var defer))
                 {
                     if (defer) _moveJobs.Enqueue((agent, job, revision));
@@ -230,10 +254,54 @@ public partial class MovementSystem
     public void MoveToDirect(Agent agent, Vector3 destination)
         => throw new NotImplementedException();
 
+    // The baked Shoreline mesh can end on each side of an open power station doorway.
+    // Walk this short threshold only when its floor and the entire body passage are clear.
+    private bool TryCrossVoronEntrance(Agent agent, Door door, Vector3 inside)
+    {
+        var from = agent.Position;
+        var delta = inside - from;
+        if (door == null || door.DoorState != EDoorState.Open || delta.sqrMagnitude > 10.24f
+            || Mathf.Abs(delta.y) > .65f || (door.transform.position - from).sqrMagnitude > 6.25f)
+            return false;
+        var mask = LayersMaskController.HighPolyWithTerrainMask | (1 << LayersMaskController.DoorLayer);
+        if (Physics.CapsuleCast(from + Vector3.up * .4f, from + Vector3.up * 1.45f, .24f,
+            delta.normalized, out _, delta.magnitude, mask, QueryTriggerInteraction.Ignore)) return false;
+        for (int i = 0; i <= 4; i++)
+        {
+            var point = from + delta * (i * .25f);
+            if (DangerZones.IsInside(point) || !Physics.Raycast(point + Vector3.up * .55f, Vector3.down,
+                out var hit, 1.05f, LayersMaskController.HighPolyWithTerrainMask, QueryTriggerInteraction.Ignore)
+                || hit.normal.y < .65f) return false;
+        }
+        return TryFollowPreparedPath(agent, inside, new[] { from, inside }, false);
+    }
+
+    // The caller verified the supplied route. Join its first corner from the actual
+    // arrival position. Special movement orders still
+    // use the normal job pipeline, including grenade detours and sniper path restrictions.
+    internal bool TryFollowPreparedPath(Agent agent, Vector3 destination, Vector3[] corners, bool sprint)
+    {
+        if (corners == null || corners.Length < 2 || (corners[0] - agent.Position).sqrMagnitude > 9f
+            || (corners[corners.Length - 1] - destination).sqrMagnitude > 1f
+            || agent.GrenadeInterruptions?.Armed(Time.time) == true || agent.Squad?.Rush?.Sniper?.IsPostShift(agent) == true
+            || NavMesh.Raycast(agent.Position, corners[0], out _, NavMesh.AllAreas))
+            return false;
+
+        var job = new NavJob(corners[0], destination) { Path = corners, Status = NavMeshPathStatus.PathComplete };
+        StartMovement(agent, job, continuing: true);
+        if (job.Status == NavMeshPathStatus.PathInvalid) return false;
+        agent.Movement.PathRevision++;
+        agent.Movement.Retry = 0;
+        ResetGait(agent, sprint: sprint);
+        return true;
+    }
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private void MoveRetry(Agent agent, Vector3 destination)
     {
-        ResetPath(agent);
+        // Replanning is still travel. Stopped made GotoObjectiveAction fail the
+        // objective while its asynchronous replacement path was still queued.
+        ResetPath(agent, MovementStatus.Moving);
 
         if (agent.Movement.Retry >= RetryLimit)
         {
@@ -245,6 +313,7 @@ public partial class MovementSystem
 
         ScheduleMoveJob(agent, destination);
         agent.Movement.Retry++;
+        Log.Debug($"MOVEMENT RETRY: {agent} action=queued retry={agent.Movement.Retry} revision={agent.Movement.PathRevision} target={destination} status={agent.Movement.Status}");
     }
 
     private void ScheduleMoveJob(Agent agent, Vector3 destination, bool styledTravel = false)
@@ -314,10 +383,13 @@ public partial class MovementSystem
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static void StartMovement(Agent agent, NavJob job)
+    private static void StartMovement(Agent agent, NavJob job, bool continuing = false)
     {
+        if (job.Status != NavMeshPathStatus.PathInvalid && DirectionalMineSafety.Blocks(agent.Position, job.Path, out _))
+            job.Status = NavMeshPathStatus.PathInvalid;
         if (job.Status == NavMeshPathStatus.PathInvalid)
         {
+            if (continuing) return;
             agent.Movement.Failures.FailedRoute(agent.Position);
             Log.Debug($"{agent} movement failed due to an invalid path");
             agent.Movement.Target = job.Target;
@@ -329,7 +401,7 @@ public partial class MovementSystem
 
         // A dormant bot's BotMover sleeps with the GameObject — leave it alone, the wake resync restores
         // the Stop+Pause state before the mover runs again.
-        if (!agent.IsDormant)
+        if (!agent.IsDormant && !(continuing && agent.Bot.Mover.Pause))
         {
             agent.Bot.Mover.Stop();
             agent.Bot.Mover.Pause = true;
@@ -456,6 +528,13 @@ public partial class MovementSystem
         }
 
         var next = pos + toCorner * (step / dist);
+        var grounded = Orbit.Navigation.GhostPathHeight.Project(next, Time.time, Time.frameCount, ref movement.NextGhostHeightCheck);
+        if (Mathf.Abs(grounded.y - next.y) >= .3f && Time.time >= movement.NextGhostHeightLog)
+        {
+            movement.NextGhostHeightLog = Time.time + 5f;
+            Log.Debug($"GHOST PATH HEIGHT: {agent} from={next} to={grounded} localSurface=True");
+        }
+        next = grounded;
         if (Orbit.Navigation.DangerZones.IsInside(next))
         {
             SkipGhostDangerSegment(agent, movement, next);
@@ -601,8 +680,9 @@ public partial class MovementSystem
     {
         try
         {
+            var targetAngle = Orbit.Api.OrbitDoorPose.TargetAngle(door);
             door.DoorState = EDoorState.Open;
-            door.CurrentAngle = door.GetAngle(EDoorState.Open);
+            door.CurrentAngle = targetAngle;
             EFT.GlobalEvents.GlobalEventsController.CreateEvent<EFT.GlobalEvents.InteractiveObjectInteractionResultEvent>()
                 .Invoke(door, EDoorState.Open);
             Orbit.Api.OrbitDoorEvents.Raise(door, Orbit.Api.OrbitDoorEvents.Operation.Finalize);
@@ -716,11 +796,7 @@ public partial class MovementSystem
         // corner for the animation window instead of advancing. Observed in testing: at full walking
         // speed the door never finishes opening and the bot phases through; the only passes that opened
         // it were the ones where the bot happened to slow down.
-        if (Time.time < movement.DoorInteractHoldUntil)
-        {
-            HoldForDoorInteraction(agent);
-            return;
-        }
+        if (HoldForDoorRecovery(agent)) return;
 
         // Speed
         var movementSpeed = movement.Speed * moveSpeedMult;
@@ -761,7 +837,11 @@ public partial class MovementSystem
         {
             // Last corner reached: maybe the path doesn't go all the way to the target (navmesh truncation,
             // dynamic geometry). Retry if we're still too far from the actual destination.
-            if ((movement.Path[movement.CurrentCorner] - agent.Player.Position).sqrMagnitude <= TargetEpsSqr)
+            var objective = agent.Objective;
+            bool preciseArrival = objective?.Status == ObjectiveStatus.Moving
+                && (objective.Location?.Category == WaypointCategory.Corpse || objective.WallApproach?.Stand != null);
+            var stopRadiusSqr = preciseArrival ? CornerWalkEpsSqr : TargetEpsSqr;
+            if ((movement.Path[movement.CurrentCorner] - agent.Player.Position).sqrMagnitude <= stopRadiusSqr)
             {
                 if ((movement.Target - movement.Path[movement.CurrentCorner]).sqrMagnitude > TargetEpsSqr)
                 {
@@ -813,12 +893,14 @@ public partial class MovementSystem
 
         // Decide after advancing corners and computing steering, so the old corner does not
         // request sprint while the body needs to turn toward the next segment.
+        var wantsSprint = WantsTravelSprint(agent, movement.Sprint);
+        var canSprint = wantsSprint && CanSprint(agent);
+        moveVector = SquadTravel.Steer(agent, moveVector, doorsNearby, canSprint);
         var moveDir = CalcMoveDirection(moveVector, player.Rotation);
         var headingDot = moveDir.normalized.y;
         var distanceSqr = (movement.Target - agent.Position).sqrMagnitude;
-        var wantsSprint = WantsTravelSprint(agent, movement.Sprint);
         var shouldSprint = movement.SprintControl.Evaluate(wantsSprint,
-            wantsSprint && CanSprint(agent) && (player.Physical.Sprinting || player.Physical.CanSprint) && !doorsNearby,
+            canSprint && (player.Physical.Sprinting || player.Physical.CanSprint) && !doorsNearby,
             player.Physical.Sprinting, distanceSqr, headingDot, Time.time,
             detectStutter: player.Physical.CanSprint && player.MovementContext.CanWalk
                 && player.PoseLevel >= .99f && movement.Pose >= .99f && !movement.Prone
@@ -1016,6 +1098,7 @@ public partial class MovementSystem
                     Log.Debug($"DoorWatch: failed to finalize door Id={watch.Door.Id}: {e.Message}");
                 }
             }
+            FinishWatchedDoorInteraction(watch.Agent, watch.Door);
             _doorWatchRemoveBuffer.Add(kv.Key);
         }
         for (var i = 0; i < _doorWatchRemoveBuffer.Count; i++) _pendingDoorOpens.Remove(_doorWatchRemoveBuffer[i]);
@@ -1165,7 +1248,7 @@ public partial class MovementSystem
         if (agent.IsDormant)
         {
             if (IsGhostDoorPending(door)) return false;
-            GhostOpenDoor(agent, door, "for marked rush", respectCooldown: true);
+            GhostOpenDoor(agent, door, "for objective", respectCooldown: true);
             return IsGhostDoorPending(door);
         }
         if (!OpenDoor(agent, door)) return false;
@@ -1179,9 +1262,8 @@ public partial class MovementSystem
     /// and produces the proper internal transition struct), then fire ExecuteInteraction with THAT result. The
     /// previous implementation built an InteractionResult by hand — BSG silently no-op'd when the missing
     /// internal fields were stale, which manifested as our PHANTOM-WALK signature on Customs dorm doors
-    /// (148 interactions initiated, 0 logged successfully opened, 7 phantom-walks). Also pre-enables
-    /// IgnoreInteractionCollision so the bot doesn't bounce off the door's collider during the animation
-    /// window.
+    /// (148 interactions initiated, 0 logged successfully opened, 7 phantom-walks).
+    /// DoorSystem alone owns the collision policy as the door changes state.
     /// </summary>
     private bool OpenDoor(Agent agent, Door door)
     {
@@ -1228,11 +1310,8 @@ public partial class MovementSystem
             }
             player.ExecuteInteraction(door, gstruct.Value);
             Orbit.Api.OrbitDoorEvents.Raise(door, Orbit.Api.OrbitDoorEvents.Operation.Open);
-            // Set collision-pass AFTER ExecuteInteraction so the door's animation can drive the bot's traversal
-            // through the swing arc. Order matters: setting it before ExecuteInteraction lets the bot rush the
-            // collider before the animation has actually started.
-            if (door.Collider != null)
-                player.MovementContext.IgnoreInteractionCollision(door.Collider, true);
+            // Do not enlist the door in native temporary collision cleanup. It would
+            // restore the collision after the animation, undoing DoorSystem's policy.
             // Freeze forward path-following for the animation window — movement input cancels the
             // interact state and the door never completes Interacting → Open (see UpdateMovement).
             agent.Movement.DoorInteractHoldUntil = Time.time + DoorInteractHoldSeconds;
@@ -1321,8 +1400,8 @@ public partial class MovementSystem
     /// for wedging the bot's nav, and a recalculated path through a clean cross-section often succeeds.
     /// Cheap: only walks the agent's own opened-doors list, only fires under explicit stuck signals.
     /// </summary>
-    /// <param name="includeNear">When true (hard-stuck path), also close doors inside the normal 4 m floor: a
-    /// pinned bot is usually wedged on the swing arc of a door right next to it, which the floor would skip.</param>
+    /// <param name="includeNear">Hard recovery may close doors inside the normal 4 m range,
+    /// but the 2 m occupied-door guard always applies, including other bots and players.</param>
     public void CloseRecentDoorsBehindAgent(Agent agent, bool includeNear = false)
     {
         var list = agent?.RecentOpenedDoors;
@@ -1341,6 +1420,20 @@ public partial class MovementSystem
             }
             // Mid-animation: let the DoorWatch settle the state first, retry on the next fire.
             if (door.DoorState == EDoorState.Interacting) continue;
+            if (door.DoorState != EDoorState.Open)
+            {
+                list.RemoveAt(i);
+                continue;
+            }
+            if (IsDoorOccupied(agent, door, out var occupant))
+            {
+                if (Time.time >= agent.Movement.NextDoorCloseGuardLog)
+                {
+                    agent.Movement.NextDoorCloseGuardLog = Time.time + 5f;
+                    Log.Debug($"DOOR CLOSE: {agent} door={door.Id} action=deferred reason=occupied occupant={occupant} includeNear={includeNear}");
+                }
+                continue;
+            }
             var dist = XzDistance(agentPos, door.transform.position);
             if (!includeNear && dist < CloseDoorBehindMinDistance) continue;
             if (dist > CloseDoorBehindMaxDistance)
@@ -1352,12 +1445,8 @@ public partial class MovementSystem
             }
             try
             {
-                // Every door in this list was opened by us and sits visually open, but its state reads
-                // Shut (bot interactions never finalize state; the DoorWatch settled it). BSG validates
-                // Close against Open state only — re-align the state with the visual truth first, then
-                // settle it to Shut right after firing the close, matching the swing we just played.
-                if (door.DoorState != EDoorState.Open)
-                    door.DoorState = EDoorState.Open;
+                // The watch now finalizes opens. Never force a shut/locked door back
+                // open just because it remains in this agent's recent-door list.
                 player.MovementContext.ResetCanUsePropState();
                 var gstruct = Door.Interact(player, EInteractionType.Close);
                 if (gstruct.Succeeded)
@@ -1495,11 +1584,19 @@ public partial class MovementSystem
     internal static void StopSniperPostShift(Agent agent) => ResetPath(agent);
     internal static void StopExfilApproach(Agent agent) => ResetPath(agent);
 
+    internal static void StopAtCorpse(Agent agent)
+    {
+        agent.Movement.Target = agent.Position;
+        agent.Movement.Sprint = false;
+        ResetPath(agent);
+    }
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static void ResetPath(Agent agent, MovementStatus status = MovementStatus.Stopped, bool invalidatePending = true)
     {
         StopAwakeInput(agent);
         EndTravelObservation(agent);
+        agent.Movement.SquadTravel.Suspend();
         agent.Movement.Travel = null;
         // A queued result belongs to the old route even if the executor finishes after this reset.
         if (invalidatePending) agent.Movement.PathRevision++;
@@ -1647,7 +1744,7 @@ public partial class MovementSystem
         if (Time.time - stuck.IdleRescueSince < threshold || !stuck.Recovery.ProbeDue(pos)) return;
 
         var goal = objective?.Location;
-        Vector3? target = goal == null ? null : goal.ExfilInteriorPosition ?? goal.Position;
+        Vector3? target = goal == null ? null : WoodsBunkerAccess.Destination(goal);
         var nearby = TryNearbyEscape(agent, target, out var landing);
         if (nearby == EscapeResult.Pending) return;
         if (nearby == EscapeResult.Found)
@@ -1745,7 +1842,7 @@ public partial class MovementSystem
         objective.ArrivalPath = null;
         var movement = agent.Movement;
         var destination = objective.Location.Category == WaypointCategory.Exfil
-            ? objective.Location.ExfilInteriorPosition ?? objective.Location.Position
+            ? WoodsBunkerAccess.Destination(objective.Location)
             : objective.Location.Position;
         MoveToByPath(agent, destination, movement.Pose, movement.Speed,
             movement.Prone, movement.Sprint, movement.Urgency);
@@ -2069,7 +2166,7 @@ public partial class MovementSystem
     private bool ContinueSpawnEscape(Agent agent)
     {
         var goal = agent.Objective?.Location;
-        Vector3? target = goal == null ? null : goal.ExfilInteriorPosition ?? goal.Position;
+        Vector3? target = goal == null ? null : WoodsBunkerAccess.Destination(goal);
         var nearby = TryNearbyEscape(agent, target, out var localDest);
         if (nearby == EscapeResult.Exhausted) return false;
         var stuck = agent.Stuck;
@@ -2204,6 +2301,7 @@ public partial class MovementSystem
             if (stuck.Pacing.Blocked())
                 return;
 
+            if (movementSystem.CheckTravelProgress(agent)) return;
             _softRemediation.Update(agent);
             _hardRemediation.Update(agent);
         }
@@ -2282,19 +2380,25 @@ public partial class MovementSystem
                 // uncontrolled fall (Customs raid 18, jumps at the pit floor). IsGrounded rather than the strict
                 // HasSupport gap, which stairs and rubble can miss.
                 case SoftStuckStatus.None when stuck.Timer >= VaultAttemptDelay && agent.Player.MovementContext?.IsGrounded == true:
-                    agent.Movement.AwakeMotion.TraceRecovery(agent, "vault-request", stuck.Timer, distanceMoved, stuckThreshold);
-                    Log.Debug($"{agent} is stuck, attempting to vault.");
                     stuck.Status = SoftStuckStatus.Vaulting;
-                    agent.Player.MovementContext?.TryVaulting();
+                    if (agent.Stuck.TravelProgress.TryAssist())
+                    {
+                        agent.Movement.AwakeMotion.TraceRecovery(agent, "vault-request", stuck.Timer, distanceMoved, stuckThreshold);
+                        Log.Debug($"{agent} is stuck, attempting to vault.");
+                        agent.Player.MovementContext?.TryVaulting();
+                    }
                     break;
                 case SoftStuckStatus.Vaulting when stuck.Timer >= JumpAttemptDelay && agent.Player.MovementContext?.IsGrounded == true:
-                    agent.Movement.AwakeMotion.TraceRecovery(agent, "jump-request", stuck.Timer, distanceMoved, stuckThreshold);
-                    stuck.StillSince = Time.time;
-                    stuck.StillOrigin = currentPos;
-                    agent.Movement.AwakeMotion.Jump.Request(agent);
-                    Log.Debug($"{agent} is stuck, attempting to jump.");
                     stuck.Status = SoftStuckStatus.Jumping;
-                    agent.Player.MovementContext?.TryJump();
+                    if (agent.Stuck.TravelProgress.TryAssist())
+                    {
+                        agent.Movement.AwakeMotion.TraceRecovery(agent, "jump-request", stuck.Timer, distanceMoved, stuckThreshold);
+                        stuck.StillSince = Time.time;
+                        stuck.StillOrigin = currentPos;
+                        Log.Debug($"{agent} is stuck, attempting to jump.");
+                        agent.Movement.AwakeMotion.Jump.Request(agent);
+                        agent.Player.MovementContext?.TryJump();
+                    }
                     break;
                 case SoftStuckStatus.Jumping when stuck.Timer >= FailedDelay:
                     agent.Movement.AwakeMotion.TraceRecovery(agent, "failed", stuck.Timer, distanceMoved, stuckThreshold);
@@ -2409,7 +2513,7 @@ public partial class MovementSystem
             if (!TeleportSafe(agent, humanPlayers) || !agent.Stuck.Recovery.ProbeDue(agent.Position)) return;
 
             var objLoc = agent.Objective?.Location;
-            Vector3? target = objLoc == null ? null : objLoc.ExfilInteriorPosition ?? objLoc.Position;
+            Vector3? target = objLoc == null ? null : WoodsBunkerAccess.Destination(objLoc);
             var nearby = movementSystem.TryNearbyEscape(agent, target, out var localDest);
             if (nearby == EscapeResult.Pending) return;
             if (nearby == EscapeResult.Found) { movementSystem.CompleteNearbyEscape(agent, localDest); return; }

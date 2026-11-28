@@ -41,6 +41,13 @@ public class Objective
     /// </summary>
     public float DispatchTime;
 
+    internal WallLootApproachState WallApproach;
+    internal Vector3? CorpseApproachPosition;
+    internal Vector3? CorpseLastStand;
+    internal int CorpseProbeIndex;
+    internal bool CorpseProbing;
+    internal float CorpseLootReachSqr;
+
     /// <summary>
     /// Time.time when the agent last made meaningful progress inside the loose exfil radius
     /// but outside its trigger. The local fallback can despawn a stuck bot from its current
@@ -51,6 +58,16 @@ public class Objective
     public Vector3 ExfilOutsideTriggerLastPosition;
 
     public override string ToString() => $"Objective({Location}, status: {Status})";
+}
+
+internal sealed class WallLootApproachState(Waypoint location)
+{
+    internal readonly Waypoint Location = location;
+    internal Vector3? Stand;
+    internal Vector3? RejectedStand;
+    internal int NextSample;
+    internal bool RequireNewStand;
+    internal System.Func<Vector3, bool> AllowedStand;
 }
 
 // ── Per-squad objective ──────────────────────────────────────────────

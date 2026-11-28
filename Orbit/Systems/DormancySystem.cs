@@ -381,7 +381,11 @@ public partial class DormancySystem
     public void Update(List<Agent> liveAgents, List<Squad> squads)
     {
         // Redraws can finish after a wake, including when spectators suspend Ghost Mode.
-        for (var i = 0; i < liveAgents.Count; i++) GhostHandsRecovery.Tick(liveAgents[i]);
+        for (var i = 0; i < liveAgents.Count; i++)
+        {
+            LootHandsRecovery.Tick(liveAgents[i]);
+            GhostHandsRecovery.Tick(liveAgents[i]);
+        }
         if (!_enabled) return;
         using (TransitionPerformance.Measure(TransitionPhase.GhostWeaponVisuals)) GhostWeaponVisuals.Tick();
         // Check before scheduled shots/kills: spectators must see live combat after waking.
@@ -496,7 +500,7 @@ public partial class DormancySystem
             if (AnyRemainingAwakeBotNear(squad)) { _blockedProximity++; continue; }
 
             SleepSquad(squad);
-            awakeStandard -= standard;
+            awakeStandard -= standard - SquadAwakeStandardCount(squad);
         }
         WakeIncompleteSquads(squads);
         UpdateVanilla(ref awakeStandard, floor);
@@ -607,6 +611,8 @@ public partial class DormancySystem
 
     private static bool IsSquadDormant(Squad squad)
     {
+        foreach (var member in squad.Members)
+            if (Orbit.Api.OrbitBotControl.IsBotSleepBlocked(member.Bot)) return false;
         // Registration is staggered: a late member can temporarily join an already sleeping squad.
         return squad.Members.Count > 0 && SquadDormantCount(squad) == squad.Members.Count;
     }
@@ -650,6 +656,8 @@ public partial class DormancySystem
     private bool CanSleep(Squad squad, bool joining = false)
     {
         if (IsWaking(squad)) return false;
+        foreach (var member in squad.Members)
+            if (Orbit.Api.OrbitBotControl.IsBotSleepBlocked(member.Bot)) return false;
         // Distance gate first: a squad near a human is simply "in play", not diagnostic. Everything
         // counted below answers the verification question "why does a FAR squad stay awake?".
         // Default-dormant types (per-type toggles) use the tighter ring.
@@ -680,7 +688,7 @@ public partial class DormancySystem
             if (!bot.gameObject.activeSelf) { _farBlockedState++; return false; } // someone else owns the GameObject — never fight over it
             if (agent.SoloExtractRequested && (agent.SoloExtractIsEmergency || NearOwnExfil(agent))) { _farBlockedExtract++; return false; }
             var loot = agent.LootHandler;
-            if (agent.GhostHandsResync) { _farBlockedHands++; return false; }
+            if (agent.GhostHandsResync || agent.LootHandsPending) { _farBlockedHands++; return false; }
             if (loot != null && loot.LootTaskRunning && !_cfg.GhostLooting)
             { _farBlockedLoot++; return false; }
             if (OrbitBrainLayer.InCombatLayer(bot))
@@ -698,6 +706,8 @@ public partial class DormancySystem
                 _farBlockedCombat++;
                 return ReportInitialSleepCombatBlock(bot, "targeted", targeting);
             }
+            // Observe busy hands too, so the settling timer starts only after their operation ends.
+            if (!GhostSleepReadiness.Ready(bot)) { _farBlockedHands++; return false; }
             var bodyReady = loot != null ? loot.CanEnterGhost : !GhostBodyTransition.Busy(agent.Player);
             if (!bodyReady)
             {
@@ -747,6 +757,7 @@ public partial class DormancySystem
     /// keeps blocking sleep exactly as before, so the old wake/sleep bleed loop stays impossible.</summary>
     private void TryGhostPatchUp(Agent agent)
     {
+        if (Orbit.Api.OrbitBotControl.IsBotSleepBlocked(agent.Bot)) return;
         if (Time.time - agent.LastGhostPatchUpAt < GhostPatchUpCooldownSeconds) return;
         agent.LastGhostPatchUpAt = Time.time;
         if (!GhostPatchUp(agent.Player)) return;
@@ -756,6 +767,7 @@ public partial class DormancySystem
 
     private void TryGhostPatchUpVanilla(BotOwner bot)
     {
+        if (Orbit.Api.OrbitBotControl.IsBotSleepBlocked(bot)) return;
         if (_vanillaPatchUpAt.TryGetValue(bot, out var at) && Time.time - at < GhostPatchUpCooldownSeconds) return;
         _vanillaPatchUpAt[bot] = Time.time;
         if (!GhostPatchUp(bot.GetPlayer)) return;
@@ -783,6 +795,10 @@ public partial class DormancySystem
     /// wake log line so a single raid read tells premature wakes from legit ones.</summary>
     private GhostWakeReason? WakeReason(Squad squad, bool proximity = true)
     {
+        // Managed squads transition together; do not leave sleeping peers behind a kept-awake member.
+        foreach (var member in squad.Members)
+            if (Orbit.Api.OrbitBotControl.IsBotSleepBlocked(member.Bot))
+                return new(GhostWakeCause.GroupChanged, "external sleep restriction in squad");
         GhostWakeReason? reason = null;
         // Extract-bound squads ghost their way to the exfil and only wake shortly before its
         // radius, so the real AI handles just the trigger interaction (not the whole walk).
@@ -799,6 +815,8 @@ public partial class DormancySystem
         for (var i = 0; i < squad.Members.Count; i++)
         {
             var agent = squad.Members[i];
+            if (agent.IsDormant && agent.LootHandler?.NeedsAwakeInventory == true)
+                return new(GhostWakeCause.GroupChanged, $"{agent} inventory operation needs an awake body");
             if (agent.SoloExtractRequested && (agent.SoloExtractIsEmergency || NearOwnExfil(agent)))
             {
                 reason ??= new GhostWakeReason(GhostWakeCause.Extraction,
@@ -945,8 +963,14 @@ public partial class DormancySystem
     private void SleepSquad(Squad squad)
     {
         if (IsWaking(squad)) return;
+        foreach (var member in squad.Members)
+            if (Orbit.Api.OrbitBotControl.IsBotSleepBlocked(member.Bot)) return;
         using var timing = TransitionPerformance.Measure(TransitionPhase.SleepGroup);
         var joining = SquadDormantCount(squad) > 0;
+        // Admission and mutation are separate passes. Recheck every awake body before
+        // changing any member, including deferred hands requests from another hook.
+        for (var i = 0; i < squad.Members.Count; i++)
+            if (!squad.Members[i].IsDormant && !GhostSleepReadiness.Ready(squad.Members[i].Bot)) return;
         var added = 0;
         var minHumanSqr = float.MaxValue;
         for (var i = 0; i < squad.Members.Count; i++)
@@ -972,6 +996,7 @@ public partial class DormancySystem
     private void SleepAgent(Agent agent)
     {
         var bot = agent.Bot;
+        if (Orbit.Api.OrbitBotControl.IsBotSleepBlocked(bot)) return;
 
         try
         {
@@ -1027,8 +1052,9 @@ public partial class DormancySystem
             for (var i = 0; i < squad.Members.Count; i++)
                 // Awake or initializing newcomers already own their body. Never PostActivate them here.
                 if (squad.Members[i].IsDormant) WakeAgentWithReason(squad.Members[i], reason);
+            RetainGroundWake(squad, squad, null, reason);
             if (SquadDormantCount(squad) == before) return;
-            squad.DormancySleepAllowedAt = Time.time + reason.CooldownSeconds;
+            ProtectWake(squad, squad, reason);
             _windowWakes++;
             RecordWake(reason.Cause);
             Log.Info($"{squad} awake: {reason.Message} ({_dormantAgents.Count} still dormant) wakeCause={reason.Cause} retryAfter={reason.CooldownSeconds:F0}s");
@@ -1064,6 +1090,7 @@ public partial class DormancySystem
             UnthrottleBrain(bot);
             using (TransitionPerformance.Measure(TransitionPhase.WakeBody))
                 bot.gameObject.SetActive(true);
+            if (agent.LootHandler != null) agent.LootHandler.NeedsAwakeInventory = false;
             wakePose.RestoreIfMoved("body activation");
             bot.PatrollingData.Unpause();
             wakePose.RestoreIfMoved("patrol resume");
@@ -1112,12 +1139,20 @@ public partial class DormancySystem
             // collision verdicts or the bot walks through closed doors (or gets shoved by open ones).
             _doorSystem.ResyncBot(player.CharacterController.GetCollider(), player.POM.Collider);
 
+            if (Orbit.Api.OrbitBotControl.IsBotExcluded(bot))
+            {
+                // The external controller takes over at this position, never resume the old ORBIT path.
+                bot.Mover.Pause = false;
+                return;
+            }
+
             // Back to the ORBIT-driven mover state (StartMovement skipped these while dormant).
             bot.Mover.Stop();
             bot.Mover.Pause = true;
 
             // Re-path from the real wake position if a move was in flight: the ghost walk followed the old
             // corners, but doors it phased through are still closed and the mesh may differ locally.
+            Tasks.Actions.GuardAction.RestoreCampOnWake(agent);
             var movement = agent.Movement;
             if (movement.Status == MovementStatus.Moving && movement.Target != Movement.Infinity)
                 _movementSystem.MoveToByPath(agent, movement.Target,
@@ -1887,6 +1922,12 @@ public partial class DormancySystem
             var fight = _activeFights[i];
             try
             {
+                if (HasSleepBlockedMember(fight.Winner) || HasSleepBlockedMember(fight.Loser))
+                {
+                    ReleaseFightPins(fight);
+                    _activeFights.RemoveAt(i);
+                    continue;
+                }
                 // Escalation: if either side woke mid-window (player proximity, scope, damage), the
                 // other side wakes only if current weather, personal sight and physical LOS still
                 // permit contact. Always drop the remaining scripted casualties and wear.
@@ -1947,6 +1988,15 @@ public partial class DormancySystem
             if (bot != null && !bot.IsDead && !_vanillaDormant.Contains(bot))
                 return true;
         }
+        return false;
+    }
+
+    private static bool HasSleepBlockedMember(GhostUnit unit)
+    {
+        foreach (var agent in unit.Agents)
+            if (Orbit.Api.OrbitBotControl.IsBotSleepBlocked(agent.Bot)) return true;
+        foreach (var bot in unit.VanillaBots)
+            if (Orbit.Api.OrbitBotControl.IsBotSleepBlocked(bot)) return true;
         return false;
     }
 
@@ -2574,6 +2624,7 @@ public partial class DormancySystem
                 if (!player.AIData.IsAI) continue;
                 var owner = player.AIData.BotOwner;
                 if (owner == null) continue;
+                if (Orbit.Api.OrbitBotControl.IsBotSleepBlocked(owner)) continue;
                 AwakeVisionDiagnostics.Observe(owner);
                 var agent = _botRoster.GetAgent(owner);
                 if (agent != null)
@@ -2581,7 +2632,7 @@ public partial class DormancySystem
                     NativeAwakeGrenadeDiagnostics.ObserveAgent(owner, agent.IsDormant);
                     // A late brain registration transfers ownership back to the normal circuit.
                     if (WakeVanillaBot(owner) && agent.Squad != null)
-                        agent.Squad.DormancySleepAllowedAt = Time.time + new GhostWakeReason(GhostWakeCause.GroupChanged, null).CooldownSeconds;
+                        ProtectWake(agent.Squad, agent.Squad, new GhostWakeReason(GhostWakeCause.GroupChanged, null));
                     continue;
                 }
                 var role = owner.Profile?.Info?.Settings?.Role;
@@ -2654,7 +2705,8 @@ public partial class DormancySystem
                 var standard = NativeStandardCount(group);
                 if (standard > 0 && awakeStandard - standard < floor) { _blockedFloor++; continue; }
                 SleepVanillaGroup(kv.Key, group);
-                awakeStandard -= standard;
+                for (var i = 0; i < group.Count; i++)
+                    if (_vanillaDormant.Contains(group[i]) && !IsDefaultDormant(group[i])) awakeStandard--;
             }
         }
     }
@@ -2669,6 +2721,7 @@ public partial class DormancySystem
         for (var i = 0; i < group.Count; i++)
         {
             var bot = group[i];
+            if (Orbit.Api.OrbitBotControl.IsBotSleepBlocked(bot)) return false;
             if (joining && (_vanillaDormant.Contains(bot)
                 || bot.BotState is EBotState.PreActive or EBotState.NonActive)) continue;
             var player = bot.GetPlayer;
@@ -2684,6 +2737,7 @@ public partial class DormancySystem
             if (_targetedBy.ContainsKey(player.ProfileId)) return Refuse("targeted");
             if (humanDistance * humanDistance <= gate) return Refuse("human-distance");
             if (InScopedView(player.Position, out _)) return Refuse("scoped-view");
+            if (!GhostSleepReadiness.Ready(bot)) return Refuse("hands-not-settled");
             if (_cfg.NativeGhostMovement && GhostMovementEnabled && !_nativeGhosts.CanSleep(bot, humanDistance, group.Count)) return false;
 
             // Same bleed gate as ORBIT squads.
@@ -2733,6 +2787,16 @@ public partial class DormancySystem
         using var timing = TransitionPerformance.Measure(TransitionPhase.SleepGroup);
         var native = _cfg.NativeGhostMovement && GhostMovementEnabled;
         var joining = VanillaDormantCount(group) > 0;
+        // The stationary fallback freezes the same body and needs the same hands guard.
+        // Check the whole group before changing any member.
+        for (var i = 0; i < group.Count; i++)
+        {
+            var bot = group[i];
+            if (Orbit.Api.OrbitBotControl.IsBotSleepBlocked(bot)) return;
+            if (_vanillaDormant.Contains(bot)) continue;
+            if (joining && bot.BotState is EBotState.PreActive or EBotState.NonActive) continue;
+            if (!GhostSleepReadiness.Ready(bot)) return;
+        }
         var added = 0;
         for (var i = 0; i < group.Count; i++)
         {
@@ -2791,8 +2855,9 @@ public partial class DormancySystem
             var activated = 0;
             for (var i = 0; i < group.Count; i++)
                 if (WakeVanillaBotWithReason(group[i], reason)) activated++;
+            RetainGroundWake(key, null, group, reason);
             if (activated == 0) return;
-            _vanillaSleepAllowedAt[key] = Time.time + reason.CooldownSeconds;
+            ProtectWake(key, null, reason);
             _windowWakes++;
             RecordWake(reason.Cause);
             Log.Info($"vanilla group ({group[0].GetPlayer?.Profile?.Nickname} +{group.Count - 1}) awake: {reason.Message} ({_vanillaDormant.Count} vanilla dormant) wakeCause={reason.Cause} retryAfter={reason.CooldownSeconds:F0}s");
