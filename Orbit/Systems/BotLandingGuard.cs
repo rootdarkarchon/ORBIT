@@ -392,7 +392,7 @@ internal static class BotLandingGuard
             return false;
         }
         // Normal navigation is free to leave the landing. Do not pull a walker back to an old point.
-        if (age >= PlacementVerifySeconds && drift > 3f * 3f || delta.y > 1f) return false;
+        if (drift > 3f * 3f || delta.y > 1f) return false;
         if (BotGroundPlacement.HasSupport(player))
         {
             if (watch.StableSince < 0f) watch.StableSince = Time.time;
