@@ -7,8 +7,8 @@ using DrakiaXYZ.BigBrain.Brains;
 using EFT;
 using Orbit.Core;
 using Orbit.Entities;
-using Orbit.Interop;
 using Orbit.Helpers;
+using Orbit.Interop;
 using UnityEngine;
 
 namespace Orbit.Brain;
@@ -27,8 +27,7 @@ internal class IdleAction(BotOwner botOwner) : CustomLogic(botOwner)
 
 /// <summary>
 /// BigBrain layer registered against every non-combat brain we care about. Priority 19 sits below SAIN Combat
-/// (20) and INK's combat layer (105) so an enemy contact preempts it, and above PatrolAssault (0) so it owns
-/// idle/loot/quest behaviour.
+/// (20) so an enemy contact preempts it, and above PatrolAssault (0) so it owns idle/loot/quest behaviour.
 ///
 /// Per-bot construction either attaches an Agent (and overrides BSG's mover + door-collision) or stays inert
 /// when the bot's role is excluded by the faction-mod takeover / vanilla-scavs / vanilla-goons toggles.
@@ -44,12 +43,9 @@ public class OrbitBrainLayer : CustomLayer
     private readonly System.Action _restoreControl;
     private readonly BaseBrain _brain;
 
-    // Tracks the combat layer (SAIN's, INK's or a user-listed name) from OnLayerChanged. Replaces
-    // BotOwner.Memory.LastEnemyTimeSeen which SAIN keeps fresh long past actual combat (sticky enemy memory),
-    // trapping ORBIT off. INK registers its layer under SAIN's name by default, so who owns the layer is decided
-    // by plugin presence (CombatAiMods), not by name.
-    private static readonly string[] BuiltInCombatLayerNames = { "SAIN : Combat Layer", "INK : Combat" };
-    private static HashSet<string> _combatLayerNames = new(BuiltInCombatLayerNames);
+    // Tracks SAIN combat layer state from OnLayerChanged. Replaces BotOwner.Memory.LastEnemyTimeSeen which
+    // SAIN keeps fresh long past actual combat (sticky enemy memory), trapping ORBIT off.
+    private const string SainCombatLayerName = "SAIN : Combat Layer";
     private bool _sainCombatActive;
     private float _sainCombatEndedAt = float.NegativeInfinity;
     private float _nextHandoffWarningAt;
@@ -76,33 +72,20 @@ public class OrbitBrainLayer : CustomLayer
     internal static bool LegacyUntarHunts { get; set; }
 
     /// <summary>
-    /// Replaces the user-listed combat layer names (comma-separated, from the F12 Interop entry). The built-in names
-    /// always stay recognised.
-    /// </summary>
-    public static void SetExtraCombatLayerNames(string names)
-    {
-        var set = new HashSet<string>(BuiltInCombatLayerNames);
-        if (!string.IsNullOrWhiteSpace(names))
-        {
-            foreach (var part in names.Split(','))
-            {
-                var name = part.Trim();
-                if (name.Length > 0) set.Add(name);
-            }
-        }
-        _combatLayerNames = set;
-    }
-
-    /// <summary>
-    /// True while the bot's current BigBrain layer is a combat layer (SAIN's, INK's or a listed name). Dormancy never puts such a bot to sleep: the combat layer outranks ORBIT's layer (priority 19) even on an inactive body, drives it
-    /// with no animator behind it and, while it is current, ORBIT's ghost walk stops (<see cref="OnLayerChanged"/> clears <c>Agent.IsActive</c>), so a ghost taken by a combat layer can never walk to a floor it can wake on
-    /// (INK raid 46 slot 17: asleep from 95 s, taken at 122 s, 62 deferred wakes over 620 s).
+    /// True while the bot's current BigBrain layer is SAIN's combat layer. Dormancy never puts such a bot to sleep: the combat layer outranks ORBIT's layer
+    /// (priority 19) even on an inactive body and drives it with no animator behind it, and while it is current ORBIT's ghost walk stops
+    /// (<see cref="OnLayerChanged"/> clears <c>Agent.IsActive</c>), so a ghost taken by a combat layer can never walk to a floor it can wake on
+    /// (observed: asleep at 95 s, taken by the combat layer at 122 s, 62 deferred wakes over 620 s).
     /// </summary>
     public static bool InCombatLayer(BotOwner bot)
-    {
-        var name = bot?.Brain?.BaseBrain?.CurLayerInfo?.Name();
-        return name != null && _combatLayerNames.Contains(name);
-    }
+        => IsCombatLayer(bot?.Brain?.BaseBrain?.CurLayerInfo?.Name(), bot?.ProfileId);
+
+    /// <summary>
+    /// SAIN's combat layer by name, or a layer INK currently steers the bot with (INK's layer name is configurable, so
+    /// the name alone cannot identify it).
+    /// </summary>
+    private static bool IsCombatLayer(string layerName, string profileId)
+        => layerName == SainCombatLayerName || InkBridge.IsControlled(profileId);
 
     public static void AddExcludedRoleSubstring(string sub)
     {
@@ -249,7 +232,7 @@ public class OrbitBrainLayer : CustomLayer
         // assigned. Read the strategy directly: no selected layer yet is normal during spawn.
         // It also avoids the native agent's cached display name during a runtime re-enable.
         var layerName = _brain.CurLayerInfo?.Name();
-        _sainCombatActive = layerName != null && _combatLayerNames.Contains(layerName);
+        _sainCombatActive = IsCombatLayer(layerName, BotOwner.ProfileId);
         _nativeDangerLayer = layerName?.IndexOf("AvoidDanger", StringComparison.OrdinalIgnoreCase) >= 0;
         if (_nativeDangerLayer) _nativeDangerGrace.Observe(Time.time);
         // Exclude + enable can both be requested before BigBrain switches away from ORBIT.
@@ -296,7 +279,7 @@ public class OrbitBrainLayer : CustomLayer
         if (dangerLayer || _nativeDangerLayer)
             _nativeDangerGrace.Observe(Time.time);
         _nativeDangerLayer = dangerLayer;
-        var sainCombatNow = _combatLayerNames.Contains(layerName);
+        var sainCombatNow = IsCombatLayer(layerName, BotOwner.ProfileId);
         if (_sainCombatActive && !sainCombatNow)
             _sainCombatEndedAt = Time.time;
         _sainCombatActive = sainCombatNow;
@@ -392,11 +375,10 @@ public class OrbitBrainLayer : CustomLayer
             }
             return false;
         }
-        // INK's layer is current only while INK holds control and it releases explicitly, so BigBrain's own selection
-        // already says "combat": ORBIT is selectable the moment INK lets go (no 15 s post-combat grace, no stale-flag
-        // window). Real SAIN keeps its sticky enemy memory, hence the grace window. Medical work in progress blocks both.
+        // INK bots have no post-combat window: INK's layer is current only while INK holds control and releases it
+        // explicitly, so ORBIT is selectable the moment INK lets go. SAIN keeps its sticky enemy memory, hence its grace.
         var timeSinceSainCombatEnded = _sainCombatActive ? 0f
-            : CombatAiMods.InkReplacesSain ? float.PositiveInfinity : Time.time - _sainCombatEndedAt;
+            : InkBridge.IsInkBot(BotOwner.ProfileId) ? float.PositiveInfinity : Time.time - _sainCombatEndedAt;
         var medicineUsing = BotOwner.Medecine?.Using == true;
         var medicalHands = BotOwner.GetPlayer?.HandsController is IMedsController;
         var underFire = BotOwner.Memory.IsUnderFire;

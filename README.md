@@ -165,11 +165,19 @@ Only **ORBIT-controlled bots** follow zones. For regular Scavs, increase **Scavs
 
 ### Running with INK
 
-This fork (branch `ink`) also runs without SAIN, next to [INK](https://github.com/rootdarkarchon/SPT-INK), a combat AI that replaces SAIN. SAIN is a soft dependency: with SAIN installed ORBIT behaves as upstream.
+This fork (branch `ink`) also runs without SAIN, next to [INK](https://github.com/rootdarkarchon/SPT-INK), a combat AI that replaces SAIN. SAIN is a soft dependency: with SAIN installed ORBIT behaves as upstream (INK disables itself when SAIN is installed).
+
+**Detection.** ORBIT reads INK's read API (`INK.Api.InkTelemetry` in `INK.dll`) by reflection, without a compile reference, once the plugin `com.rootdarkarchon.ink` is found. INK bots and controlled bots are identified per bot by profile id, not by plugin presence or layer name. If INK is loaded but the API cannot be resolved, ORBIT logs one line and behaves as if INK were absent.
+
+**Combat layer.** ORBIT yields to the BigBrain layer `SAIN : Combat Layer` (INK's default layer name) or to any layer INK currently steers the bot with, so a custom INK `Interop` / `CombatLayerName` needs no ORBIT setting.
+
+**Handback.** For a bot INK registered, ORBIT is selectable the moment INK's layer ends: no post-combat grace (SAIN's 15 s stays for every other bot). INK takes a released bot back to treat it, and vanilla healing never runs for INK's bots, so there is no healing layer to wait for. ORBIT only waits while medicine is in use or in the bot's hands.
+
+**Personalities.** With SAIN installed, PMC squad personalities come from SAIN. Without SAIN and with INK, ORBIT reads the squad leader's INK personality (same names as SAIN's) and maps it through the same F12 brain-name lists; until INK has drawn it the resolution stays deferred, up to the usual 30 s, then the squad locks **Average**. With neither SAIN nor INK every PMC squad locks **Average** at once and uses the fallback tables.
 
 **Unavailable without SAIN:**
 
-- SAIN personalities. Every PMC squad locks **Average** at once (no 30 s wait) and uses the fallback tables.
+- SAIN personalities (INK's replace them, see above).
 - Sniper alert hold and SAIN's distant-shooting preference for Ghost snipers (`SniperCombat` stays off).
 - SAIN-mediated contact for awake Ghost snipers: the sniper keeps its native target.
 - SAIN weather vision coefficients: Ghost visibility uses the native weather values.
@@ -177,14 +185,10 @@ This fork (branch `ink`) also runs without SAIN, next to [INK](https://github.co
 
 Ghost Mode and its native movement stay available: without SAIN there is no SAIN cleanup to protect a sleeping Ghost from, so that bridge counts as satisfied. The SAIN-only patches are not registered, so no misleading error lines appear in `LogOutput.log`.
 
-**Combat layer pairing.** ORBIT yields to a BigBrain layer named `SAIN : Combat Layer` or `INK : Combat`. INK registers its layer under the SAIN name by default, so the default pairing works out of the box. If you change INK's `Interop` / `CombatLayerName`, enter the same name in F12 > ORBIT > `03. Interop` > **Combat layer names** (comma-separated; applies to bots spawned afterwards).
-
-**Handback.** ORBIT identifies INK by plugin (`com.rootdarkarchon.ink` loaded, `me.sol.sain` not), not by layer name. When INK's layer ends, ORBIT is selectable at once (0 s grace instead of SAIN's 15 s). Medical work in progress (medicine in use or in hands) still blocks ORBIT: a bot that is still healing after INK released it is left to BSG's healing layers, and ORBIT resumes after the treatment ends.
-
 **Build** (PowerShell, `$env:TARKOV_SPT_INSTALL` is the SPT install; `DeployRoot` / `ModDeployDir` must not point at a running install unless you want it overwritten):
 
 ```powershell
-dotnet build Orbit/Orbit.csproj -c Release -p:SptRoot=$env:TARKOV_SPT_INSTALL -p:DeployRoot=<deploy folder>
+dotnet build Orbit/Orbit.csproj -c Release -p:SptRoot=$env:TARKOV_SPT_INSTALL -p:DeployRoot=<deploy folder> -p:FikaRef=$env:TARKOV_SPT_INSTALL\BepInEx\plugins\Fika\Fika.Core.dll
 dotnet build Orbit.Server/Orbit.Server.csproj -c Release -p:SPT_DIR=$env:TARKOV_SPT_INSTALL\SPT_Runtime -p:ModDeployDir=<folder>
 ```
 

@@ -186,7 +186,7 @@ public class SquadRegistry(SquadData squadData, StrategyManager strategyManager,
         squad.Archetype = PersonalityArchetype.Average;
         squad.Personality = null;
         squad.SainResolutionPending = false;
-        if (isPmc && ServerConfig.Personalities.Enabled && CombatAiMods.SainLoaded)
+        if (isPmc && ServerConfig.Personalities.Enabled && (CombatAiMods.SainLoaded || InkBridge.Loaded))
         {
             squad.SainResolutionPending = true;
             squad.SainResolveDeadline = UnityEngine.Time.time + SainResolveTimeoutSeconds;
@@ -195,9 +195,9 @@ public class SquadRegistry(SquadData squadData, StrategyManager strategyManager,
         }
         else if (isPmc && ServerConfig.Personalities.Enabled)
         {
-            // No SAIN: nothing will ever attach a personality, so lock Average now instead of idling for the resolve deadline.
+            // Neither SAIN nor INK: nothing will ever attach a personality, so lock Average now instead of idling for the resolve deadline.
             squad.Personality = PersonalityProfile.Roll(squad.Archetype);
-            Log.Info($"{squad} PMC personality locked: SAIN absent → {squad.Archetype} | extract={squad.Personality.ExtractLootThreshold:N0}₽ coverage={squad.Personality.LootCoverage:P0} mains={squad.Personality.MainCount} sprint={squad.Personality.SprintPropensity:F1}");
+            Log.Info($"{squad} PMC personality locked: no SAIN or INK → {squad.Archetype} | extract={squad.Personality.ExtractLootThreshold:N0}₽ coverage={squad.Personality.LootCoverage:P0} mains={squad.Personality.MainCount} sprint={squad.Personality.SprintPropensity:F1}");
         }
 
         // Roll the squad's main objectives at creation. Builder is player-blind and self-contained — skips
@@ -227,7 +227,10 @@ public class SquadRegistry(SquadData squadData, StrategyManager strategyManager,
     {
         if (squad == null || !squad.SainResolutionPending) return;
 
-        var brainName = SainPersonality.GetBrainName(squad.Leader.Bot);
+        // SAIN wins when both are present (INK disables itself then); without SAIN the leader's INK personality is read.
+        var brainName = CombatAiMods.SainLoaded
+            ? SainPersonality.GetBrainName(squad.Leader.Bot)
+            : InkBridge.GetPersonalityName(squad.Leader.Bot.ProfileId);
         var resolved = !string.IsNullOrEmpty(brainName);
         if (!resolved && !AnyMemberActive(squad))
         {
@@ -240,7 +243,7 @@ public class SquadRegistry(SquadData squadData, StrategyManager strategyManager,
         squad.Archetype = SainPersonality.MapBrainToArchetype(brainName);
         squad.Personality = PersonalityProfile.Roll(squad.Archetype);
         squad.SainResolutionPending = false;
-        var reason = resolved ? "SAIN resolved" : "timeout, lock to Average";
+        var reason = resolved ? (CombatAiMods.SainLoaded ? "SAIN resolved" : "INK resolved") : "timeout, lock to Average";
         Log.Info($"{squad} PMC personality locked: brain='{brainName ?? "(none)"}' → {squad.Archetype} ({reason}) | extract={squad.Personality.ExtractLootThreshold:N0}₽ coverage={squad.Personality.LootCoverage:P0} mains={squad.Personality.MainCount} sprint={squad.Personality.SprintPropensity:F1}");
 
         // Now that the archetype is known, generate the main objectives using the locked mix weights.
