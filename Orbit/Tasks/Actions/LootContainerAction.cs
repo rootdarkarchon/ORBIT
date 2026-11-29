@@ -595,7 +595,7 @@ public class LootContainerAction(AgentData dataset, WaypointSystem waypointSyste
         var isPmc = role.Value.IsPMC();
         if (isPmc && (ServerConfig.Personalities.Enabled))
         {
-            var brainName = SainPersonality.GetBrainName(agent.Bot);
+            var brainName = Orbit.Interop.CombatAiMods.PersonalityName(agent.Bot);
             if (string.IsNullOrEmpty(brainName)) return ResolveFallbackThreshold(agent);
 
             var archetype = SainPersonality.MapBrainToArchetype(brainName);
@@ -639,7 +639,7 @@ public class LootContainerAction(AgentData dataset, WaypointSystem waypointSyste
 
         if (isPmc && (ServerConfig.Personalities.Enabled))
         {
-            var brainName = SainPersonality.GetBrainName(agent.Bot);
+            var brainName = Orbit.Interop.CombatAiMods.PersonalityName(agent.Bot);
             if (!string.IsNullOrEmpty(brainName))
             {
                 var archetype = SainPersonality.MapBrainToArchetype(brainName);

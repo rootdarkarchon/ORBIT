@@ -227,10 +227,7 @@ public class SquadRegistry(SquadData squadData, StrategyManager strategyManager,
     {
         if (squad == null || !squad.SainResolutionPending) return;
 
-        // SAIN wins when both are present (INK disables itself then); without SAIN the leader's INK personality is read.
-        var brainName = CombatAiMods.SainLoaded
-            ? SainPersonality.GetBrainName(squad.Leader.Bot)
-            : InkBridge.GetPersonalityName(squad.Leader.Bot.ProfileId);
+        var brainName = CombatAiMods.PersonalityName(squad.Leader.Bot);
         var resolved = !string.IsNullOrEmpty(brainName);
         if (!resolved && !AnyMemberActive(squad))
         {

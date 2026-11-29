@@ -21,6 +21,13 @@ public static class CombatAiMods
         get { Ensure(); return _sain; }
     }
 
+    /// <summary>
+    /// The bot's combat-AI personality name (SAIN's brain name, or INK's personality, which uses the same names), or null
+    /// while it is not known yet. SAIN wins when it is loaded (INK disables itself then).
+    /// </summary>
+    public static string PersonalityName(EFT.BotOwner bot)
+        => SainLoaded ? Sain.SainPersonality.GetBrainName(bot) : InkBridge.GetPersonalityName(bot?.ProfileId);
+
     private static void Ensure()
     {
         if (_checked) return;
