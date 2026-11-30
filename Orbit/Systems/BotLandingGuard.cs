@@ -59,6 +59,7 @@ internal static class BotLandingGuard
         Rejections.Clear();
         CorrectedUntil.Clear();
         WakeSearches.Clear();
+        FloorWriteLog.Clear();
         _localPath = null;
         _nextTick = 0f;
         _probeWindow = 0f;
@@ -142,7 +143,7 @@ internal static class BotLandingGuard
             Log.Debug($"GROUND PLACEMENT: {bot.Profile.Nickname} rejected source={source} surface={surface} reason={reason}");
             return false;
         }
-        Place(bot, surface, landing, source, repath, corrected);
+        Place(bot, surface, landing, source, repath, corrected, corrected || validateGround);
         return true;
     }
 
@@ -162,7 +163,7 @@ internal static class BotLandingGuard
             return false;
         }
         if (Mathf.Abs(landing.y - player.Position.y) > maxShift || !ClearOfOtherBodies(bot, landing)) return false;
-        Place(bot, surface, landing, source, null, Corrected(bot));
+        Place(bot, surface, landing, source, null, Corrected(bot), true);
         return true;
     }
 
@@ -196,9 +197,10 @@ internal static class BotLandingGuard
             else if(!ClearOfOtherBodies(bot,current)) reason="another-body";
             else
             {
-                if ((current - origin).sqrMagnitude > .0001f) player.Teleport(current);
+                var moved = (current - origin).sqrMagnitude > .0001f;
+                if (moved) player.Teleport(current);
                 WakeSearches.Remove(bot);
-                if(search.Attempts>1) Log.Info($"GHOST WAKE GROUND: {bot.Profile.Nickname} supported before activation from={origin} to={current} sameFloor=True attempts={search.Attempts} probes={search.Probes} elapsedMs={(Time.time-search.Started)*1000f:F1} source=current");
+                if(moved || search.Attempts>1) Log.Info($"GHOST WAKE GROUND: {bot.Profile.Nickname} supported before activation from={origin} to={current} sameFloor=True attempts={search.Attempts} probes={search.Probes} elapsedMs={(Time.time-search.Started)*1000f:F1} source=current{FloorWriteLog.Fields(player, origin, current, true)}");
                 return true;
             }
         }
@@ -235,7 +237,7 @@ internal static class BotLandingGuard
             { reason = "blocked-segment"; continue; }
             player.Teleport(landing);
             WakeSearches.Remove(bot);
-            Log.Info($"GHOST WAKE GROUND: {bot.Profile.Nickname} supported before activation from={origin} to={landing} sameFloor=True attempts={search.Attempts} probes={search.Probes} elapsedMs={(Time.time-search.Started)*1000f:F1} source=lateral");
+            Log.Info($"GHOST WAKE GROUND: {bot.Profile.Nickname} supported before activation from={origin} to={landing} sameFloor=True attempts={search.Attempts} probes={search.Probes} elapsedMs={(Time.time-search.Started)*1000f:F1} source=lateral{FloorWriteLog.Fields(player, origin, landing, true)}");
             return true;
         }
         if (Time.time >= search.LogAt)
@@ -282,7 +284,7 @@ internal static class BotLandingGuard
     }
     private static readonly float[] WakeClearanceHeights = { .35f, 1f, 1.5f };
 
-    private static void Place(BotOwner bot, Vector3 surface, Vector3 landing, string source, Action repath, bool corrected)
+    private static void Place(BotOwner bot, Vector3 surface, Vector3 landing, string source, Action repath, bool corrected, bool validated)
     {
         var player = bot.GetPlayer;
         var from = player.Position;
@@ -297,7 +299,7 @@ internal static class BotLandingGuard
             Watches.Add(new Watch { Bot = bot, Surface = surface, Landing = landing, From = from, Source = source,
                 Started = Time.time, NextRetry = Time.time + 0.5f, Repath = repath });
         }
-        Log.Debug($"GROUND PLACEMENT: {bot.Profile.Nickname} placed source={source} from={from} surface={surface} to={landing} controller={player.CharacterController.GetType().Name} mask={player.MovementContext.GroundMask} corrected={corrected}");
+        Log.Info($"GROUND PLACEMENT: {bot.Profile.Nickname} placed source={source} from={from} surface={surface} to={landing} controller={player.CharacterController.GetType().Name} mask={player.MovementContext.GroundMask} corrected={corrected}{FloorWriteLog.Fields(player, from, landing, validated)}");
     }
 
     internal static void Wake(BotOwner bot, Vector3 surface, Action repath = null)
@@ -469,6 +471,7 @@ internal static class BotLandingGuard
             return true;
         }
         watch.Attempts++;
+        var recoveryFrom = player.Position;
         player.Teleport(landing);
         // Combat's native mover must not pull the rescued body back to an old below-floor anchor.
         if (bot.Mover != null) OrbitMovementRecovery.InvalidateNativePosition(bot.Mover, landing);
@@ -478,7 +481,7 @@ internal static class BotLandingGuard
         watch.DeferredReason = null;
         // The rescue restores the body, but combat keeps its own movement order.
         if (!bot.Memory.IsUnderFire && bot.Memory.GoalEnemy == null) watch.Repath?.Invoke();
-        Log.Info($"GROUND PLACEMENT: {bot.Profile.Nickname} local recovery source={watch.Source} to={landing} attempt={watch.Attempts}");
+        Log.Info($"GROUND PLACEMENT: {bot.Profile.Nickname} local recovery source={watch.Source} to={landing} attempt={watch.Attempts} from={recoveryFrom}{FloorWriteLog.Fields(player, recoveryFrom, landing, true)}");
         return true;
     }
 

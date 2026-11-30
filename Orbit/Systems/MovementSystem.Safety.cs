@@ -62,7 +62,7 @@ public partial class MovementSystem
         if (!BotLandingGuard.TryRaise(agent.Bot, new Vector3(from.x, meshY, from.z), RaiseMaxMetres, "floor-raise", out var landing))
             return false;
         recovery.Raised();
-        Log.Warning($"{agent} movement recovery: body raised onto its floor trigger={trigger} from={from} to={landing} mesh={meshY:F2}");
+        Log.Warning($"{agent} movement recovery: body raised onto its floor trigger={trigger} from={from} to={landing} mesh={meshY:F2} source=floor-raise{FloorWriteLog.Fields(player, from, landing, true)}");
         return true;
     }
 
