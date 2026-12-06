@@ -333,14 +333,12 @@ public partial class MovementSystem
             if (NavMesh.SamplePosition(origin, out hit, 3f, NavMesh.AllAreas))
             {
                 origin = hit.position;
-                FloorWriteLog.Step(agent.Player, "ghost-repath-snap", agent.Player.Transform.position, origin);
                 agent.Player.Transform.position = origin;
             }
             else if (agent.Movement.HasPath)
             {
                 var corner = Mathf.Clamp(agent.Movement.CurrentCorner, 0, agent.Movement.Path.Length - 1);
                 origin = agent.Movement.Path[corner];
-                FloorWriteLog.Step(agent.Player, "ghost-repath-corner", agent.Player.Transform.position, origin);
                 agent.Player.Transform.position = origin;
                 Log.Debug($"{agent} ghost re-path from off-mesh — snapped to corner {origin}");
             }
@@ -498,7 +496,6 @@ public partial class MovementSystem
 
         var transform = agent.Player.Transform;
         var pos = transform.position;
-        var from = pos;
         var step = GhostSpeed(agent) * Time.deltaTime;
 
         var corner = movement.Path[movement.CurrentCorner];
@@ -520,7 +517,6 @@ public partial class MovementSystem
         {
             // Final corner reached — same truncated-path retry rule as the live walker.
             transform.position = corner;
-            FloorWriteLog.Step(agent.Player, "ghost-follow-end", from, corner);
             if ((movement.Target - corner).sqrMagnitude > TargetEpsSqr)
             {
                 MoveRetry(agent, movement.Target);
@@ -546,7 +542,6 @@ public partial class MovementSystem
         }
         GhostHandleDoors(agent, pos, toCorner / dist);
         transform.position = next;
-        FloorWriteLog.Step(agent.Player, "ghost-follow", from, next);
     }
 
     // The carvers keep paths out of minefields and sniper zones, but the trigger volumes are wider than the
@@ -560,7 +555,6 @@ public partial class MovementSystem
             var corner = movement.Path[i];
             if (Orbit.Navigation.DangerZones.IsInside(corner)) continue;
             Log.Debug($"{agent} ghost walk clipped a danger zone at {blocked}: jumped {Vector3.Distance(agent.Position, corner):F0}m to corner {i}");
-            FloorWriteLog.Step(agent.Player, "ghost-danger-skip", agent.Player.Transform.position, corner);
             agent.Player.Transform.position = corner;
             movement.CurrentCorner = Mathf.Min(i + 1, movement.Path.Length - 1);
             return;

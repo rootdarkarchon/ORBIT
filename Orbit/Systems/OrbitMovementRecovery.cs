@@ -263,7 +263,7 @@ internal sealed class OrbitMovementRecovery
             if (BotLandingGuard.TryHandoffLanding(mover._owner, out var landing))
             {
                 InvalidateNativePosition(mover, landing);
-                Log.Info($"MOVEMENT HANDOFF: {mover._owner.Profile.Nickname} local recovery from={position} to={landing} source=handoff-fallback{FloorWriteLog.Fields(mover._owner.GetPlayer, position, landing, true)}");
+                Log.Debug($"MOVEMENT HANDOFF: {mover._owner.Profile.Nickname} local recovery from={position} to={landing}");
                 return landing;
             }
             if (Time.time >= _nextHandoffReport)

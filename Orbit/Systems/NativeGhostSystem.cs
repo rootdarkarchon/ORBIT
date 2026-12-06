@@ -732,7 +732,6 @@ public sealed partial class NativeGhostSystem
                     return;
                 }
                 bot.GetPlayer.Transform.position = hit.position;
-                FloorWriteLog.Step(bot.GetPlayer, "native-ghost-walk", from, hit.position);
                 var travelled = Vector3.Distance(from, hit.position);
                 state.Travelled += travelled;
                 state.Navigation.Walked(from, hit.position);

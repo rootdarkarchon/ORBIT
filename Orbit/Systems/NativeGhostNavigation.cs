@@ -414,7 +414,7 @@ internal sealed class NativeGhostNavigation(BotOwner bot, DoorSystem doors)
             // itself is excluded from that measurement, including any previous walking delta.
             _progressPosition = candidate;
             _walkedDelta = default;
-            Log.Info($"NATIVE GHOST: {bot.Profile.Nickname} relocated in Ghost: {Vector3.Distance(origin, candidate):F1}m from={origin} to={candidate} nativeTarget={target} nav={_status} end={end} probe={(edgeProbe ? "edge" : "radial")} source=native-ghost-relocate{FloorWriteLog.Fields(bot.GetPlayer, origin, candidate, false)}");
+            Log.Info($"NATIVE GHOST: {bot.Profile.Nickname} relocated in Ghost: {Vector3.Distance(origin, candidate):F1}m from={origin} to={candidate} nativeTarget={target} nav={_status} end={end} probe={(edgeProbe ? "edge" : "radial")}");
             _rejections.Clear();
             return;
         }

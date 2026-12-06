@@ -31,6 +31,6 @@ internal readonly struct GhostWakePose
         }
         _player.Teleport(landing);
         _player.Transform.rotation = _rotation;
-        Log.Info($"GHOST WAKE POSITION: {_player.Profile.Nickname} stage={stage} before={_position} after={current} restored={_player.Position} displacement={distance:F2}m source=ghost-wake-restore{FloorWriteLog.Fields(_player, current, _player.Position, true)}");
+        Log.Info($"GHOST WAKE POSITION: {_player.Profile.Nickname} stage={stage} before={_position} after={current} restored={_player.Position} displacement={distance:F2}m");
     }
 }
