@@ -14,15 +14,28 @@ using UnityEngine;
 namespace Orbit.Brain;
 
 /// <summary>
-/// Inert no-op BigBrain action. Registered as the layer's "next action" so BSG's brain machinery stays
-/// satisfied — actual movement / look / loot behaviour is driven by our own systems, not by CustomLogic
-/// ticks.
+/// The active patrol layer checks for usable medical supplies. Movement, look and loot are driven by ORBIT's systems.
 /// </summary>
 internal class IdleAction(BotOwner botOwner) : CustomLogic(botOwner)
 {
     public override void Start() { }
     public override void Stop() { }
-    public override void Update(CustomLayer.ActionData data) { }
+    private readonly PatrolMedicalCare _care = new();
+    private float _nextCheck = Time.time + (uint)botOwner.Id * 37u % 100u * .1f;
+
+    public override void Update(CustomLayer.ActionData data)
+    {
+        float now = Time.time;
+        if (now < _nextCheck) return;
+        var agent = Singleton<BotRoster>.Instance?.GetAgent(BotOwner);
+        if (!PatrolMedicalCare.Ready(agent))
+        {
+            _nextCheck = now + 1f;
+            return;
+        }
+        _nextCheck = now + 10f;
+        _care.Check(agent, now);
+    }
 }
 
 /// <summary>
@@ -228,6 +241,7 @@ public class OrbitBrainLayer : CustomLayer
 
         _agent = _orbit.AddAgent(BotOwner);
         if (_agent == null) throw new InvalidOperationException("ORBIT agent attachment was refused");
+        _agent.ManagedBrain = _brain;
         // BigBrain constructs this layer inside AICoreAgent's constructor, before Brain.Agent is
         // assigned. Read the strategy directly: no selected layer yet is normal during spawn.
         // It also avoids the native agent's cached display name during a runtime re-enable.
@@ -363,17 +377,20 @@ public class OrbitBrainLayer : CustomLayer
             }
             return true;
         }
-        bool btrDanger = false;
-        try { btrDanger = BotOwner.BewareBTR?.ShallRunAway() == true; } catch { }
-        if (btrDanger || _nativeDangerLayer) _nativeDangerGrace.Observe(Time.time);
-        if (_nativeDangerGrace.Blocks(Time.time))
+        if (!Plugin.CometLoaded)
         {
-            if (Time.time >= _dangerReportAt)
+            bool btrDanger = false;
+            try { btrDanger = BotOwner.BewareBTR?.ShallRunAway() == true; } catch { }
+            if (btrDanger || _nativeDangerLayer) _nativeDangerGrace.Observe(Time.time);
+            if (_nativeDangerGrace.Blocks(Time.time))
             {
-                _dangerReportAt = Time.time + 5f;
-                Log.Debug($"{_agent} native danger hold: btr={btrDanger} layer={_nativeDangerLayer} quietWindow=3s; ORBIT movement remains released");
+                if (Time.time >= _dangerReportAt)
+                {
+                    _dangerReportAt = Time.time + 5f;
+                    Log.Debug($"{_agent} native danger hold: btr={btrDanger} layer={_nativeDangerLayer} quietWindow=3s; ORBIT movement remains released");
+                }
+                return false;
             }
-            return false;
         }
         // INK bots have no post-combat window: INK's layer is current only while INK holds control and releases it
         // explicitly, so ORBIT is selectable the moment INK lets go. SAIN keeps its sticky enemy memory, hence its grace.
@@ -383,7 +400,7 @@ public class OrbitBrainLayer : CustomLayer
         var medicalHands = BotOwner.GetPlayer?.HandsController is IMedsController;
         var underFire = BotOwner.Memory.IsUnderFire;
         var active = OrbitControlPolicy.CanTakeControl(false, _sainCombatActive, underFire,
-            timeSinceSainCombatEnded, medicineUsing, medicalHands);
+            timeSinceSainCombatEnded, medicineUsing, medicalHands, Plugin.CometLoaded);
 
         if (active != _lastIsActive || !active && Time.time - _lastIsActiveDiagAt > 5f)
         {

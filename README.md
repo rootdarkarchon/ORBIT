@@ -27,7 +27,7 @@ Bots pursue objectives, loot, upgrade their gear and extract. Ghost Mode keeps d
 
 ---
 
-**ORBIT 3.4.0** · [Downloads](https://github.com/Chazut/ORBIT/releases) · [Full changelog](CHANGELOG.md)
+**ORBIT 3.5.0** · [Downloads](https://github.com/Chazut/ORBIT/releases) · [Full changelog](CHANGELOG.md)
 
 ## Features
 
@@ -35,13 +35,15 @@ Bots pursue objectives, loot, upgrade their gear and extract. Ghost Mode keeps d
 
 | Feature | What you can encounter |
 |---|---|
-| **Raid objectives** | Loot runs, hunting and visits to quest locations for PMCs and AI PlayerScavs. |
+| **Raid objectives** | PMCs and AI PlayerScavs loot, hunt and visit quest locations. Vanilla and modded quests enter the same draw when they have a reachable destination on the map. |
 | **Rush objectives** | PMC squads rush spawn sectors, boss areas, marked rooms or custom destinations. |
 | **Sniper positions** | A scoped PMC takes a firing position while squadmates guard nearby. |
 | **Ambushes & extract camps** | Squads hold hotspots or wait near extracts, using cover and sightlines. |
 | **Airdrops** | Squads approach falling crates and cover each other while looting. |
 | **Multi-step operations** | Power, switches and doors: KIBA, ULTRA Medical, Saferoom, D-2 and more. |
-| **Looting** | Bots search loose loot, containers and bodies, based on value, space and personality. |
+| **Looting** | Bots search loose loot and containers, and visit eligible bodies by distance. When making room for valuables, they keep medical supplies, grenades, keys, dogtags and ammunition or magazines for their equipped weapons. |
+| **Medical supplies** | Bots pick up cheap medicine until they can restore 400 HP and cover three uses of each treatment, including heavy and light bleeds, fractures, surgery and pain relief. Multi-purpose kits share their remaining charges across those needs. |
+| **Full area search** | A loot objective has a 20% chance to become a full search. The squad checks every accessible loose item and container in the cell, across floors, with its usual pickup filters. It can pause for combat and resume. Adjust **Full area search chance** under **Main objectives**. |
 | **Equipment upgrades** | Better weapons, armour, rigs, bags and headsets; useful attachments stripped from weapons. |
 | **Squads & personalities** | Shared goals, looting cover and regrouping. SAIN personalities shape travel, risk and priorities. |
 | **Extraction** | PMCs and AI PlayerScavs leave based on objectives, loot, time or injuries. Includes supported conditional exits and backpack drops. |
@@ -126,6 +128,8 @@ With Fums' Customs 1.3 backport, choose **Customs 1.3 (Fums)** in the editor. On
 [See the visual zone editor](https://imgur.com/8zGYnfK.png)
 
 ### How do I attract bots to my quest area?
+
+When a squad rolls a quest objective, it favors quests near its leader's level. Under **Main objectives > Quest selection**, **Include modded quests** and **Favor active player quests** are both on by default. A quest with a reachable step that a human player still needs gets **4 times its usual weight**. You can change the multiplier or turn off the bonus to use the regular level weighting. A quest with several markers still gets one entry in the draw. Bots can visit the location of a spawned quest item and leave the item for you.
 
 By default, nearby regular scav patrols favor areas where you still need kills for tasks like **Rite of Passage**, **Long Road** and **Safe Corridor**. ORBIT checks progress every 30 seconds using the player quest data available to the host. To turn this off or adjust the default 700 m range, open **Zones and convergence → Active quest zones**, save your changes and start a raid.
 
@@ -234,6 +238,8 @@ Reports include available diagnostics and supported Raid Review data. Difficult 
 Future plans: [Roadmap](ROADMAP.md).
 
 ## About ORBIT
+
+Developers porting ORBIT can run the [test harnesses and in-raid checks](TESTING.md).
 
 ### AI usage
 

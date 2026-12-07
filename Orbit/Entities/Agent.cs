@@ -18,6 +18,7 @@ namespace Orbit.Entities;
 public class Agent(int id, BotOwner bot, float[] taskScores) : Entity(id, taskScores)
 {
     public bool IsActive;
+    internal BaseBrain ManagedBrain;
     public bool IsLeader;
     public Squad Squad;
 
@@ -152,6 +153,7 @@ public class Agent(int id, BotOwner bot, float[] taskScores) : Entity(id, taskSc
     public string SoloExtractReason;
     public Orbit.Navigation.Waypoint SoloExtractTarget;
     public bool SoloLootThresholdRolled;
+    internal Queue<Orbit.Systems.UnlockedRoomSearch> UnlockedRooms;
     internal Orbit.Tasks.LootExtractSweep LootExtractSweep;
 
     /// <summary>

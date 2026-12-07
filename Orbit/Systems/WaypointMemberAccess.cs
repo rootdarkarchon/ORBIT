@@ -41,7 +41,7 @@ public partial class WaypointSystem
 
         public bool Step()
         {
-            if (Valid) Reachable = _owner.IsWaypointReachable(Pick, Squad, Origin);
+            if (Valid) Reachable = _owner.IsWaypointReachable(Pick, Squad, Origin, Member);
             Done = true;
             return false;
         }
@@ -124,7 +124,8 @@ public partial class WaypointSystem
             return false;
         }
 
-        if (CategoryAllowsLockedDoorBypass(pick.Category))
+        if (CategoryAllowsLockedDoorBypass(pick.Category)
+            || pick.Category == WaypointCategory.Synthetic && member.Stuck.Recovery.HasFailedDetour(member.Position))
         {
             if (search == null)
             {
@@ -138,8 +139,9 @@ public partial class WaypointSystem
             if (!search.Valid || !search.Reachable)
             {
                 // Invalidated asynchronous work is not evidence that the loot is unreachable.
-                if (search.Valid) RejectMemberAccess(member, pick, "unreachable");
-                RejectMemberAnchor(squad, pick);
+                var personalRefusal = member.AccessRejectedPoiIds.ContainsEdge(pick.Id, member.Position, Time.time);
+                if (search.Valid && !personalRefusal) RejectMemberAccess(member, pick, "unreachable");
+                if (!personalRefusal || !CanSelectMemberDoorTarget(squad, pick)) RejectMemberAnchor(squad, pick);
                 return false;
             }
         }
@@ -161,8 +163,15 @@ public partial class WaypointSystem
             Log.Debug($"{squad} member access rejected squad anchor {pick}; requesting a new waypoint");
         }
     }
+
     private static void RejectMemberAccess(Agent member, Waypoint pick, string reason)
     {
+        if (reason == "unreachable" && pick.Category is WaypointCategory.ContainerLoot or WaypointCategory.LooseLoot)
+        {
+            if (member.AccessRejectedPoiIds.RejectLootRoute(pick.Id, member.Position, pick.Position, Time.time))
+                Log.Info($"{member} loot route rejected: {pick} retry=changed-approach-or-nearby-door approachReset=5m origin={member.Position}");
+            return;
+        }
         if (member.AccessRejectedPoiIds.Reject(pick.Id, member.Position, Time.time, reason!="unreachable"))
             Log.Info($"{member} member access cooldown: {pick} reason={reason} retry=15s minimumRetry=3s approachReset=5m origin={member.Position}");
     }

@@ -7,8 +7,27 @@ using UnityEngine;
 
 public enum EBotLinkResult { complete, extraConnect }
 
+internal sealed class SpatialAudioRoom
+{
+    public string name;
+    public bool IsOutdoor;
+    public Bounds Bounds;
+    public BoxCollider[] Colliders;
+}
+
 namespace UnityEngine
 {
+    public readonly record struct Matrix4x4(Vector3 Translation)
+    {
+        public static Matrix4x4 identity => default;
+        public Vector3 MultiplyPoint3x4(Vector3 p) => p + Translation;
+    }
+    public partial class Transform { public Matrix4x4 worldToLocalMatrix => new(-position); }
+    public partial struct Bounds
+    {
+        public Bounds(Vector3 centre, Vector3 extentSize)
+        { min = centre - extentSize * .5f; max = centre + extentSize * .5f; Spatial = true; }
+    }
     public partial struct Vector3
     {
         public static Vector3 down => -up;
@@ -31,6 +50,8 @@ namespace EFT.Interactive
     {
         public string Id = "test-gate";
         public bool Operatable = true;
+        public bool enabled = true;
+        public Collider Collider = new();
         public object InteractingPlayer;
         public int Unlocks, Opens;
         public void Unlock() { Unlocks++; DoorState = EDoorState.Shut; }
@@ -87,6 +108,10 @@ namespace Orbit.Systems
     }
     public partial class WaypointSystem
     {
+        internal string RecordedMap;
+        internal Door _voronLootDoor;
+        private void DropUnlockedRoom(Agent agent, UnlockedRoomSearch job) { agent.UnlockedRooms.Dequeue(); }
+        internal void RegisterUnlockedRoom(Agent actor, Door door) { }
         internal bool CanUseExfil(Agent agent, Waypoint exit) =>
             !ExfilArrival.IsUnavailable((ExfiltrationPoint)exit.Target)
                 && (!WoodsBunkerAccess.Applies(exit) || WoodsBunkerAccess.Available(exit)
@@ -94,7 +119,7 @@ namespace Orbit.Systems
         internal readonly Dictionary<string, Door> Doors = new();
         internal Door RushDoor(string id) => Doors.GetValueOrDefault(id);
         internal Func<Agent, Door, bool> OpenRushDoor;
-        internal Func<Agent, Door, Vector3, bool> CrossVoronEntrance;
+        internal Func<Agent, Door, Vector3, bool> CrossOpenDoor;
         internal bool ClaimedByOther;
         internal bool IsClaimedByOther(int id, int agent) => ClaimedByOther;
         internal bool IsUnavailableLooseLoot(Waypoint point) => point.Target == null;
@@ -122,12 +147,32 @@ namespace Orbit.Systems
         private readonly Dictionary<int, float> _doorInteractCooldown = new();
         private const float DoorInteractCooldownSeconds = 1.5f;
         private void CancelSpawnWaypointSearch(Agent agent) { }
-        public bool OpenObjectiveDoor(Agent agent, Door door)
+        private Door _ghostPending;
+        internal OldGasRailGate RailGate;
+        internal int AwakeOpens, GhostOpens, DoorWatches;
+        internal bool GateStep(Agent agent, ref float step) => HoldAtRailGate(agent, ref step);
+        private static void StopAwakeInput(Agent agent, string reason) { }
+        private void MoveRetry(Agent agent, Vector3 target) => MoveToByPath(agent, target);
+        private void StartDoorWatch(Agent agent, Door door, string reason) => DoorWatches++;
+        private bool IsGhostDoorPending(Door door) => _ghostPending == door && door.DoorState == EDoorState.Open;
+        private void GhostOpenDoor(Agent agent, Door door, string reason, bool respectCooldown)
         {
+            GhostOpens++;
+            _ghostPending = door;
+            door.Opens++;
+            door.DoorState = EDoorState.Open;
+        }
+        private bool OpenDoor(Agent agent, Door door)
+        {
+            AwakeOpens++;
             door.Opens++;
             door.DoorState = EDoorState.Open;
             return true;
         }
+    }
+    internal static class OperationInteraction
+    {
+        internal static bool IsOwned(Door door) => door.InteractingPlayer != null;
     }
 }
 namespace Orbit.Navigation

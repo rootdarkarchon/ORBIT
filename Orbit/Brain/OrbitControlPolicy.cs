@@ -3,11 +3,13 @@ namespace Orbit.Brain;
 internal static class OrbitControlPolicy
 {
     // A wound / available medical item is a need, not an operation in progress.
-    // Keep the post-combat grace period, but never time out a real treatment.
+    // COMET handles the post-combat transition. An actual treatment always retains the hands.
     internal static bool CanTakeControl(bool dormant, bool sainCombat, bool underFire,
-        float secondsSinceCombat, bool medicineUsing, bool medicalHands)
-        => dormant || !(sainCombat || underFire || secondsSinceCombat < 15f
-            || medicineUsing || medicalHands);
+        float secondsSinceCombat, bool medicineUsing, bool medicalHands, bool cometLoaded = false)
+        // BigBrain has already polled higher-priority combat layers this tick. Last tick's owner
+        // and sticky under-fire memory must not strand the bot after all of them declined.
+        => dormant || (!medicineUsing && !medicalHands
+            && (cometLoaded || (!sainCombat && !underFire && secondsSinceCombat >= 15f)));
 }
 
 // Native danger layers may briefly return false between two avoidance actions.

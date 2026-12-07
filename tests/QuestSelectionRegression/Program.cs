@@ -1,0 +1,232 @@
+using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
+using Comfort.Common;
+using EFT;
+using EFT.Interactive;
+using Orbit.Entities;
+using Orbit.Helpers;
+using Orbit.Navigation;
+using Orbit.Quests;
+using Orbit.Sain;
+using Orbit.Server;
+using Orbit.Systems;
+using SPT.Common.Http;
+using SPTarkov.Server.Core.Models.Common;
+using SPTarkov.Server.Core.Models.Eft.Common.Tables;
+using SPTarkov.Server.Core.Models.Enums;
+using SPTarkov.Server.Core.Utils.Json;
+using UnityEngine;
+
+int checks = 0;
+void Check(bool ok, string description)
+{
+    if (!ok) throw new Exception(description);
+    checks++;
+}
+string Id(int number) => number.ToString("x24");
+QuestCondition Condition(int id, string type) => new() { Id = Id(id), ConditionType = type, DynamicLocale = false };
+Quest Task(int id, string name, List<QuestCondition> start, List<QuestCondition> finish) => new() {
+    Id = Id(id), QuestName = name, Name = Id(id) + " name", Description = "", Location = "any", Side = "Pmc",
+    Type = default, TraderId = Id(1), Image = "", CanShowNotificationsInGame = true, Restartable = false,
+    Conditions = new() { AvailableForStart = start, AvailableForFinish = finish }
+};
+var threshold = Condition(10, "Level") with { CompareMethod = ">=", Value = 35 };
+var prerequisite = Condition(11, "Quest") with { Target = new(null, Id(1)), Status = [QuestStatusEnum.Success] };
+var plant = Condition(12, "PlaceBeacon") with { ZoneId = "custom_zone", Target = new(null, "beacon") };
+var visit = Condition(13, "CounterCreator") with { Counter = new() { Conditions = [
+    new() { ConditionType = "VisitPlace", Target = new(null, "office") },
+    new() { ConditionType = "Location", Target = new(["bigmap"], null) }
+] } };
+var rows = QuestDestinations.Build([
+    Task(1, "Prerequisite", [threshold], []),
+    Task(2, "Modded", [prerequisite], [plant, visit]),
+    Task(3, "Low level", [threshold with { Value = 5 }], [plant with { ZoneId = "warehouse" }]),
+    Task(4, "Turn in", [], [Condition(18,"HandoverItem") with { Target = new(null, "ordinary") }]),
+    Task(5, "Special pickup", [], [Condition(19, "FindItem") with { Target = new(["ordinary", Id(90)], null) }])
+], [Id(90)], new Dictionary<string,string> { [Id(2) + " name"] = "Localized mod quest" }, q => q.Id == Id(3));
+Check(rows.Count == 4 && rows.Where(r => r.QuestId == Id(2)).All(r => r.Level == 35), "prerequisite level and no generic loot objectives");
+Check(rows.Single(r => r.ConditionId == Id(19)).Targets.SequenceEqual([QuestDestination.ItemKey(Id(90))]), "only physical quest-item templates");
+var modPlant = rows.Single(r => r.QuestId == Id(2) && r.ConditionId == Id(12));
+Check(modPlant.Targets.SequenceEqual(["custom_zone"]) && modPlant.Title == "Localized mod quest", "real zone and localized title");
+var rng = new System.Random(42);
+float Draw() => rng.NextSingle();
+RequestHandler.Json = JsonSerializer.Serialize(rows.Append(new QuestDestination {
+    QuestId = Id(7), Title = "Different map", Level = 5, Targets = ["warehouse"], Maps = ["woods"]
+}));
+var world = Singleton<GameWorld>.Instance = new();
+var player = new Player();
+world.AllAlivePlayersList.Add(player);
+var state = new QuestDataClass { Id = Id(2), Status = EFT.Quests.EQuestStatus.Started };
+player.Profile.QuestsData.Add(state);
+var system = new WaypointSystem();
+system.Load();
+var t1 = new TriggerWithId("custom_zone","Unity object with a different name");
+var t2 = new TriggerWithId("office","office");
+var t3 = new TriggerWithId("warehouse","warehouse");
+var inactive = new TriggerWithId("inactive", "inactive") { activeInHierarchy = false };
+system.TrackQuestTrigger(t2);
+system.TrackQuestTrigger(inactive);
+system.TrackQuestTrigger(t1);
+system.TrackQuestTrigger(t3);
+system.TrackQuestTrigger(t2);
+system.WorldStartedQuestTriggers();
+system.Tick();
+Check(system.Points.Count == 2, "post-start work budget");
+system.Tick();
+Check(system.Points.Count == 3, "mod-created point is discovered after start");
+system.WorldStartedQuestTriggers(); system.Tick();
+Check(system.Points.Count == 3, "no duplicate on second scan");
+var squad = new Squad();
+var points = system.Points;
+var reachable = points.Select(p => p.Id).ToHashSet();
+QuestMainPool Pool() => system.BuildQuestDraw(squad, points, reachable);
+int Frequency(QuestMainPool pool, int level)
+{
+    int wins = 0;
+    for (int i = 0; i < 20000; i++)
+    {
+        pool.Pick(level, _ => true, Draw, out var selected);
+        if (selected.Title == "Different map") throw new Exception("Map restriction lost");
+        if (selected.Title == modPlant.Title) wins++;
+    }
+    return wins;
+}
+var settings = ServerConfig.MainObjectives;
+var wireOptions = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower };
+var clientOptions = new Newtonsoft.Json.JsonSerializerSettings
+{
+    ContractResolver = new Newtonsoft.Json.Serialization.DefaultContractResolver
+        { NamingStrategy = new Newtonsoft.Json.Serialization.SnakeCaseNamingStrategy() }
+};
+var old = JsonSerializer.Deserialize<QuestSelectionSettings>("{}", wireOptions);
+Check(old is { IncludeModdedQuests: true, BoostActivePlayerQuests: true, ActivePlayerQuestMultiplier: 4f },
+    "an older preset inherits the new defaults");
+var wire = JsonSerializer.Serialize(new QuestSelectionSettings
+    { IncludeModdedQuests=false, BoostActivePlayerQuests=false, ActivePlayerQuestMultiplier=6.5f }, wireOptions);
+var roundTrip = Newtonsoft.Json.JsonConvert.DeserializeObject<QuestSelectionSettings>(wire,clientOptions);
+Check(roundTrip is { IncludeModdedQuests: false, BoostActivePlayerQuests: false, ActivePlayerQuestMultiplier: 6.5f },
+    "saved server values survive the client wire format");
+var weighted = Pool();
+Check(settings.IncludeModdedQuests && settings.BoostActivePlayerQuests
+    && weighted.Weight(35,35,true) == 4 * weighted.Weight(35,35,false), "default inclusion and exact active multiplier");
+var active = Frequency(Pool(),35);
+state.Status = EFT.Quests.EQuestStatus.Success;
+var same = Frequency(Pool(),35);
+var low = Frequency(Pool(),5);
+Check(active > same + 2800 && same > low + 7500 && low > 0, "level bias, active boost, alternatives still possible");
+state.Status = EFT.Quests.EQuestStatus.Started;
+state.CompletedConditions.Add(Id(12));
+var open = Pool();
+bool onlyUnfinished = true;
+for (int i = 0; i < 60; i++)
+{
+    var chosen = open.Pick(35, _ => true, Draw, out var q);
+    onlyUnfinished &= !q.Active || ReferenceEquals(chosen.Target, t2);
+}
+Check(onlyUnfinished, "completed step cannot inherit bonus");
+var rejected = open.Pick(35, _ => false, Draw, out _);
+Check(rejected == null, "exhausted pool preserves fallback");
+reachable.Remove(points[1].Id);
+Pool().Pick(35, p => ReferenceEquals(p.Target, t1), Draw, out var finished);
+Check(!finished.Active && finished.Title == modPlant.Title, "unreachable remaining step cannot boost finished one");
+var teammate = new Player();
+teammate.Profile.QuestsData.Add(new QuestDataClass { Id = Id(2), Status = EFT.Quests.EQuestStatus.Started });
+world.AllAlivePlayersList.Add(teammate);
+Pool().Pick(35, p => ReferenceEquals(p.Target,t1), Draw, out var shared);
+Check(shared.Active, "a second human still needs the reachable step");
+teammate.IsAI = true;
+Pool().Pick(35, p => ReferenceEquals(p.Target,t1), Draw, out var ai);
+Check(!ai.Active, "AI profiles cannot activate the player multiplier");
+reachable.Clear();
+Check(Pool().Pick(35, _ => true, Draw, out _) == null, "disconnected spawn");
+var many = new QuestMainPool(4);
+for (int i=0;i<25;i++) many.Add(new(i,"point"+i,null,new()), modPlant, false);
+many.Add(new(80,"single",null,new()), new QuestDestination { QuestId=Id(99), Title="single", Level=35 }, false);
+Check(Math.Abs(Frequency(many,35)-10000) < 400, "25 colliders still get one quest ticket");
+var neutral = new QuestMainPool(4);
+neutral.Add(points[0],null,false);
+Check(neutral.Pick(1,_=>true,Draw,out var unmatched)==points[0] && !unmatched.Active, "unmatched scene fallback");
+world.LootList.Add(new LootItem(new EFT.Interactive.Item(Id(90),true)));
+system.WorldStartedQuestTriggers(); system.Tick();
+var itemPoint = system.Points.Single(p => p.Target is LootItem);
+var lootDraw = system.BuildQuestDraw(squad,[itemPoint],null);
+lootDraw.Pick(1,_=>true,Draw,out var itemGoal);
+Check(itemGoal.Title == "Special pickup", "post-start quest item matched by actual template ID");
+var shoreline = new WaypointSystem();
+world.LootList.Clear();
+var expectedItems = File.ReadAllLines(System.IO.Path.Combine(AppContext.BaseDirectory, "Shoreline-start.txt"))
+    .Select(id => new LootItem(new EFT.Interactive.Item(id,true))).ToArray();
+foreach (var entry in expectedItems) world.LootList.Add(entry);
+shoreline.WorldStartedQuestTriggers();
+for (int frame = 0; frame < 60; frame++)
+{
+    int before = shoreline.Points.Count;
+    shoreline.Tick();
+    Check(shoreline.Points.Count - before <= 2, "two registrations at most per frame");
+}
+Check(shoreline.Points.Select(p => p.Target).OfType<LootItem>().SequenceEqual(expectedItems)
+    && expectedItems.Length == 38, "all 38 Shoreline quest items preserved in original order");
+
+settings.ActivePlayerQuestMultiplier = 6.5f;
+var custom = system.BuildQuestDraw(squad, points, null);
+Check(custom.Weight(20,35,true) == 6.5f * custom.Weight(20,35,false), "custom multiplier reaches the actual draw");
+settings.BoostActivePlayerQuests = false;
+var noBonus = system.BuildQuestDraw(squad,points,null);
+noBonus.Pick(35, p => ReferenceEquals(p.Target,t2), Draw, out var unboosted);
+Check(!unboosted.Active && noBonus.Weight(35,35,true) == noBonus.Weight(35,35,false)
+    && settings.ActivePlayerQuestMultiplier == 6.5f, "disabling keeps the saved multiplier and gives no bonus");
+bool seesCompleted = false, seesOpen = false;
+for (int i=0;i<60;i++)
+{
+    var pick = noBonus.Pick(35, p => ReferenceEquals(p.Target,t1) || ReferenceEquals(p.Target,t2), Draw, out _);
+    seesCompleted |= ReferenceEquals(pick.Target,t1);
+    seesOpen |= ReferenceEquals(pick.Target,t2);
+}
+Check(seesCompleted && seesOpen, "bonus off also cancels step preference inside a quest");
+settings.BoostActivePlayerQuests = true;
+settings.ActivePlayerQuestMultiplier = 1;
+system.BuildQuestDraw(squad,points,null).Pick(35,p => ReferenceEquals(p.Target,t2),Draw,out var atOne);
+Check(!atOne.Active, "multiplier of one is neutral");
+settings.ActivePlayerQuestMultiplier = 4;
+settings.IncludeModdedQuests = false;
+player.Profile.QuestsData.Add(new() { Id = Id(3), Status = EFT.Quests.EQuestStatus.Started });
+var unknown = new Waypoint(400, "unregistered", null, new(1));
+var vanilla = system.BuildQuestDraw(squad,[..points,unknown],null);
+Check(vanilla.Pick(5, p => !ReferenceEquals(p.Target,t3), Draw,out _) == null, "exclude mod triggers, items and unidentified scene markers");
+Check(vanilla.Pick(5,_=>true,Draw,out var stock) != null && stock.Title == "Low level" && stock.Active,
+    "vanilla-only selection can still favor active vanilla quests");
+var sharedZone = new QuestDestination { QuestId=Id(88), Targets=["custom_zone"], Title="Stock shared zone", IsVanilla=true };
+RequestHandler.Json = JsonSerializer.Serialize(rows.Append(sharedZone));
+var second = new WaypointSystem();
+second.Load();
+second.BuildQuestDraw(squad,[points[0]],null).Pick(35,_=>true,Draw,out var stockShared);
+Check(stockShared.Title == sharedZone.Title, "shared zones keep only their eligible quest entry");
+settings.IncludeModdedQuests = true;
+Check(second.BuildQuestDraw(squad,[unknown],null).Pick(35,_=>true,Draw,out _) == unknown, "allow scene-only mod locations again");
+
+// Optional integration check against actual installed SPT/mod files without starting the server.
+if (args.Length > 0)
+{
+    var resolver = new DefaultJsonTypeInfoResolver();
+    resolver.Modifiers.Add(type => { foreach (var prop in type.Properties) prop.IsRequired = false; });
+    var options = new JsonSerializerOptions { TypeInfoResolver = resolver, ReadCommentHandling=JsonCommentHandling.Skip,
+        AllowTrailingCommas=true };
+    foreach (var converter in new SptJsonConverterRegistrator().GetJsonConverters()) options.Converters.Add(converter);
+    var templates = new List<Quest>();
+    foreach (var path in args)
+        templates.AddRange(JsonSerializer.Deserialize<Dictionary<string, Quest>>(File.ReadAllText(path), options)!.Values);
+    var data = System.IO.Directory.GetParent(System.IO.Path.GetDirectoryName(args[0])!)!.Parent!.FullName;
+    var catalogue = new VanillaQuestCatalogue(data, message => throw new Exception(message));
+    var actual = QuestDestinations.Build(templates, [], new Dictionary<string,string>(), catalogue.Contains);
+    Check(actual.Any(r => !r.IsVanilla && r.Targets.Contains("lotus_interchange_powerstation_office")), "installed Lotus visit classified as modded");
+    Check(actual.Any(r => !r.IsVanilla && r.Targets.Contains("ARTT_LIGHTHOUSE_MEDBED")), "installed Artem medbed classified as modded");
+    Check(actual.Any(r => r.IsVanilla && r.Targets.Contains("locked_office")), "installed vanilla visit classified by ID");
+    var repeatable = JsonSerializer.Deserialize<RepeatableQuest>("{}", options)!;
+    repeatable.Id = Id(900);
+    repeatable.TemplateId = "616041eb031af660100c9967";
+    Check(catalogue.Contains(repeatable), "generated SPT exploration quest recognized by its base template");
+    repeatable.TemplateId = Id(901);
+    Check(!catalogue.Contains(repeatable), "custom repeatable template excluded in vanilla-only mode");
+    Console.WriteLine($"{templates.Count} installed templates, {actual.Count} spatial finish conditions (excluding item lookups)");
+}
+Console.WriteLine($"{checks} quest selection checks passed.");

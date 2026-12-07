@@ -30,6 +30,7 @@ public partial class MovementSystem
     private readonly List<Player> _humanPlayers;
     private readonly WaypointSystem _waypointSystem;
     private readonly DoorSystem _doorSystem;
+    internal OldGasRailGate RailGate;
     private readonly NavMeshPath _rescuePath = new();
     private readonly List<Waypoint> _wpScratch = new();
 
@@ -42,7 +43,7 @@ public partial class MovementSystem
         _humanPlayers = humanPlayers;
         _waypointSystem = waypointSystem;
         _waypointSystem.OpenRushDoor = OpenObjectiveDoor;
-        _waypointSystem.CrossVoronEntrance = TryCrossVoronEntrance;
+        _waypointSystem.CrossOpenDoor = TryCrossOpenDoor;
         _waypointSystem.TrySniperRelocation = TryEnterSniperPost;
         _waypointSystem.TrySniperTransit = TryRecordedSniperTransit;
         _travelWorld = new TravelRouteWorld(waypointSystem);
@@ -51,6 +52,7 @@ public partial class MovementSystem
 
     public void Update(List<Agent> liveAgents)
     {
+        RailGate?.Update(Time.time);
         _recoveryAgents = liveAgents;
         PruneSpawnWaypointSearches();
         using (MeasureMovement(TransitionPhase.MovementDoorWatch, "door watches"))
@@ -71,6 +73,7 @@ public partial class MovementSystem
 
             if (!agent.IsActive)
             {
+                agent.Movement.Spacing.Cancel();
                 agent.Movement.DoorRecovery.Reset();
                 agent.Stuck.TravelProgress.Reset();
                 ObserveRescueProgress(agent, paused: true);
@@ -150,6 +153,11 @@ public partial class MovementSystem
                 continue;
             }
 
+            if (TryMakeRoom(agent, liveAgents))
+            {
+                ObserveRescueProgress(agent, paused: true);
+                continue;
+            }
             ObserveAwakeRecovery(agent);
             ObserveRescueProgress(agent);
 
@@ -163,6 +171,34 @@ public partial class MovementSystem
             using (MeasureMovement(TransitionPhase.MovementAwake, "awake movement", agent))
                 UpdateMovement(agent);
         }
+    }
+
+    private static bool TryMakeRoom(Agent agent, List<Agent> bodies)
+    {
+        var spacing = agent.Movement.Spacing;
+        var now = Time.time;
+        if (!spacing.Due(now)) return false;
+        if (!BodySpacing.CanYield(agent) || agent.Bot.Memory.IsUnderFire || agent.Bot.Memory.GoalEnemy?.IsVisible == true
+            || agent.GrenadeInterruptions?.Armed(now) == true || now < agent.Movement.DoorInteractHoldUntil
+            || agent.Movement.Travel?.Paused == true || agent.LootHandler?.LootTaskRunning == true
+            || agent.Squad?.Rush?.Sniper?.IsPostShift(agent) == true || GhostBodyTransition.Busy(agent.Player))
+        {
+            spacing.Defer(now);
+            return false;
+        }
+        if (!spacing.TryStep(agent, bodies, now, out var direction)) return false;
+        var player = agent.Player;
+        if (BotGroundPlacement.IsLedgeAhead(player, direction, LedgeLookahead, out _, out _))
+        {
+            spacing.Cancel();
+            return false;
+        }
+        if (player.Physical.Sprinting) player.EnableSprint(false);
+        agent.Bot.Mover.SetTargetMoveSpeed(.65f);
+        player.CharacterController.SetSteerDirection(direction);
+        player.Move(CalcMoveDirection(direction, player.Rotation));
+        agent.Movement.AwakeMotion.Remember(agent, direction);
+        return true;
     }
 
     private static PerformanceJournal.WorkScope MeasureMovement(TransitionPhase phase, string operation, Agent agent = null)
@@ -256,7 +292,7 @@ public partial class MovementSystem
 
     // The baked Shoreline mesh can end on each side of an open power station doorway.
     // Walk this short threshold only when its floor and the entire body passage are clear.
-    private bool TryCrossVoronEntrance(Agent agent, Door door, Vector3 inside)
+    private bool TryCrossOpenDoor(Agent agent, Door door, Vector3 inside)
     {
         var from = agent.Position;
         var delta = inside - from;
@@ -284,6 +320,7 @@ public partial class MovementSystem
         if (corners == null || corners.Length < 2 || (corners[0] - agent.Position).sqrMagnitude > 9f
             || (corners[corners.Length - 1] - destination).sqrMagnitude > 1f
             || agent.GrenadeInterruptions?.Armed(Time.time) == true || agent.Squad?.Rush?.Sniper?.IsPostShift(agent) == true
+            || agent.Stuck.Recovery.Avoid.Active && agent.Stuck.Recovery.Avoid.Touches(corners, out _)
             || NavMesh.Raycast(agent.Position, corners[0], out _, NavMesh.AllAreas))
             return false;
 
@@ -497,6 +534,7 @@ public partial class MovementSystem
         var transform = agent.Player.Transform;
         var pos = transform.position;
         var step = GhostSpeed(agent) * Time.deltaTime;
+        if (HoldAtRailGate(agent, ref step)) return;
 
         var corner = movement.Path[movement.CurrentCorner];
         var toCorner = corner - pos;
@@ -642,6 +680,7 @@ public partial class MovementSystem
         {
             door.Unlock(); // latch coroutine on the door object: DoorState flips to Shut once the lock handle finishes
             Orbit.Api.OrbitDoorEvents.Raise(door, Orbit.Api.OrbitDoorEvents.Operation.Unlock);
+            _waypointSystem?.RegisterUnlockedRoom(agent, door);
         }
         catch (Exception e)
         {
@@ -784,6 +823,9 @@ public partial class MovementSystem
             bot.AIData.SetPosToVoxel(agent.Position);
 
         var moveSpeedMult = 1f;
+
+        float awakeStep = float.PositiveInfinity;
+        if (HoldAtRailGate(agent, ref awakeStep)) return;
 
         // Door handling
         var doorsNearby = HandleDoors(agent);
@@ -1225,6 +1267,7 @@ public partial class MovementSystem
                     agent.Movement.DoorInteractHoldUntil = Time.time + DoorInteractCooldownSeconds + DoorInteractHoldSeconds;
                     Log.Debug($"{agent} unlocked {door.Id} on arrival (was Locked, ORBIT carver-opened) — holding {DoorInteractCooldownSeconds + DoorInteractHoldSeconds:F1}s for unlock+open, no phase-through");
                     Orbit.Api.OrbitDoorEvents.Raise(door, Orbit.Api.OrbitDoorEvents.Operation.Unlock);
+                    _waypointSystem?.RegisterUnlockedRoom(agent, door);
                     StartDoorWatch(agent, door, "Unlock");
                     continue; // next tick: door is Shut → normal Open path runs
                 }
@@ -1239,6 +1282,22 @@ public partial class MovementSystem
         }
 
         return foundDoors;
+    }
+
+    private bool HoldAtRailGate(Agent agent, ref float step)
+    {
+        if (RailGate == null) return false;
+        var action = RailGate.Approach(agent.Position, agent.Movement.Path, agent.Movement.CurrentCorner,
+            Time.time, ref step);
+        if (action == RailGateAction.Walk) return false;
+        StopAwakeInput(agent, "old-gas-rail-gate");
+        if (action == RailGateAction.Detour) MoveRetry(agent, agent.Movement.Target);
+        else
+        {
+            ObserveRescueProgress(agent, paused: true);
+            if (action == RailGateAction.Open && OpenObjectiveDoor(agent, RailGate.Door)) RailGate.OpeningStarted();
+        }
+        return true;
     }
 
     internal bool OpenObjectiveDoor(Agent agent, Door door)
@@ -1258,8 +1317,8 @@ public partial class MovementSystem
 
     /// <summary>
     /// Reset the player's "can use prop" state machine, ask BSG to construct a validated InteractionResult
-    /// via <see cref="Door.Interact"/> (this is the call that checks key inventory, ownership, lock state,
-    /// and produces the proper internal transition struct), then fire ExecuteInteraction with THAT result. The
+    /// via <see cref="Door.Interact"/> (checks the bot's hands, posture and movement state),
+    /// then fire ExecuteInteraction with that result. The
     /// previous implementation built an InteractionResult by hand — BSG silently no-op'd when the missing
     /// internal fields were stale, which manifested as our PHANTOM-WALK signature on Customs dorm doors
     /// (148 interactions initiated, 0 logged successfully opened, 7 phantom-walks).
@@ -1281,6 +1340,7 @@ public partial class MovementSystem
         {
             return false;
         }
+        if (_doorSystem.OpenRecentlyRefused(doorId, agent.Id, agent.Position)) return false;
         try
         {
             // BSG won't play the door open animation unless the bot is in the right movement state at
@@ -1305,7 +1365,8 @@ public partial class MovementSystem
             var gstruct = Door.Interact(player, EInteractionType.Open);
             if (!gstruct.Succeeded)
             {
-                Log.Debug($"{agent} OpenDoor on {door.Id}: Door.Interact returned non-success — interaction rejected by BSG (likely lock / key / state)");
+                _doorSystem.RecordOpenRefusal(doorId, agent.Id, agent.Position);
+                Log.Debug($"{agent} OpenDoor on {door.Id}: Door.Interact returned non-success, movement interaction rejected: {gstruct.Error}");
                 return false;
             }
             player.ExecuteInteraction(door, gstruct.Value);
@@ -1327,6 +1388,7 @@ public partial class MovementSystem
         }
         catch (System.Exception e)
         {
+            _doorSystem.RecordOpenRefusal(doorId, agent.Id, agent.Position);
             Log.Warning($"{agent} OpenDoor on {door.Id} threw: {e}");
             return false;
         }
@@ -1661,6 +1723,8 @@ public partial class MovementSystem
     // part — a player watching a bot blink across the map is the worst-case visual regression.
     private static bool TeleportSafe(Agent agent, List<Player> humanPlayers)
     {
+        var recovery = agent.Stuck.Recovery;
+        if (recovery.TeleportCheckDeferred) return false;
         var agentPos = agent.Position;
         for (var i = 0; i < humanPlayers.Count; i++)
         {
@@ -1669,6 +1733,7 @@ public partial class MovementSystem
 
             if ((player.Position - agentPos).sqrMagnitude <= 100f)
             {
+                recovery.DeferUnsafeTeleport();
                 Log.Debug($"{agent} teleport proximity check failed: {player.Profile.Nickname} too close");
                 return false;
             }
@@ -1680,6 +1745,7 @@ public partial class MovementSystem
                 var bodyPart = agentBodyParts[TeleportVisBodyParts[j]];
                 // Linecast true == view blocked == body part not visible.
                 if (Physics.Linecast(humanHeadPos, bodyPart.transform.position, out _, TeleportVisLayerMask.value)) continue;
+                recovery.DeferUnsafeTeleport();
                 Log.Debug($"{agent} teleport vis check failed: {player.Profile.Nickname} can see {bodyPart.BodyPartColliderType}");
                 return false;
             }

@@ -26,6 +26,9 @@ NativeDepartureTests.Run(Check);
 CampWatchTests.Run(Check);
 VoronLootTests.Run(Check);
 FactoryDrawerTests.Run(Check);
+RaidRetryTests.Run(Check, args);
+ShurikLootTests.Run(Check);
+RecordedRoutesTests.Run(Check);
 
 var solo = new Scenario();
 var departing = solo.Add(true);
@@ -218,6 +221,10 @@ Check(allocated==0,$"countdown tick must allocate zero bytes, got {allocated}");
 
 BunkerTests.Run(Check);
 ExfilLookaheadTests.Run(Check);
+ShorelineEntryTests.Run(Check);
+WoodsLakeTests.Run(Check);
+OldGasTests.Run(Check);
+OldGasRailGateTests.Run(Check);
 FailedExitTests.Run(Check);
 RetainedExitRecoveryTests.Run(Check);
 QuestArrivalTests.Run(Check);

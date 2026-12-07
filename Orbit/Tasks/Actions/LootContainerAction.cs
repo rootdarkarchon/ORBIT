@@ -118,6 +118,15 @@ public class LootContainerAction(AgentData dataset, WaypointSystem waypointSyste
             // The scheduler may retain this action between strategy ticks even after completion.
             // Only a new loot order may start another session; existing sessions still finish below.
             if (objective.Status != ObjectiveStatus.Looting) return;
+            if ((location.VoronLootDoor != null && !VoronEntranceRoute.InLootRoom(agent.Position))
+                || (location == objective.RoomLootTarget && location.Target is LootableContainer safe
+                    && CottageSafeAccess.Matches(agent.UnlockedRooms?.Peek().Door, safe)
+                    && !CottageSafeAccess.AtAssignedSafe(agent, location)))
+            {
+                // A wake or combat handoff can move the actor after the arrival check.
+                objective.Status = ObjectiveStatus.None;
+                return;
+            }
 
             // A running session must observe its result first: our own successful pickup removes the
             // world item before this action gets its next tick. Only reject stale targets for NEW sessions.
@@ -153,6 +162,15 @@ public class LootContainerAction(AgentData dataset, WaypointSystem waypointSyste
         {
             waypointSystem.ReleaseClaim(location.Id, agent.Id);
             _states.Remove(agent.Id);
+            return;
+        }
+
+        // A combat cancellation leaves the unfinished drawer/loose item available after the fight.
+        if (state.InterruptedByCombat && (agent.UnlockedRooms != null || waypointSystem.ReservedForFullLootSweep(agent.Squad, location)))
+        {
+            waypointSystem.ReleaseClaim(location.Id, agent.Id);
+            _states.Remove(agent.Id);
+            objective.Status = ObjectiveStatus.None;
             return;
         }
 
@@ -197,10 +215,14 @@ public class LootContainerAction(AgentData dataset, WaypointSystem waypointSyste
                 case WaypointCategory.Corpse:
                     if (state.ItemsTaken)
                     {
-                        // At least one item taken — squad has consumed what they came for. Squad-wide
-                        // blacklist.
-                        agent.Squad?.CompletedPoiIds.Add(location.Id);
-                        Log.Debug($"{agent} blacklisted {location} for {agent.Squad} (items taken, squad memory size={agent.Squad?.CompletedPoiIds.Count})");
+                        // One member's surplus medicine may cover a different member's shortage.
+                        if (stats?.UncollectedMedicines > 0)
+                            agent.ValueSkippedPoiIds.Add(location.Id);
+                        else
+                        {
+                            agent.Squad?.CompletedPoiIds.Add(location.Id);
+                            Log.Debug($"{agent} blacklisted {location} for {agent.Squad} (items taken, squad memory size={agent.Squad?.CompletedPoiIds.Count})");
+                        }
                         // A fully-looted corpse anchor must not hold the squad for the rest of its wait
                         // window: once no other member is still working the corpse, expire the wait so the
                         // squad re-picks and moves out together.
@@ -426,7 +448,8 @@ public class LootContainerAction(AgentData dataset, WaypointSystem waypointSyste
     {
         var squad = agent.Squad;
         if (squad == null || squad.ExtractRequested) return;
-        if (squad.Rush?.CollectingMarkedRoom == true) return;
+        if (squad.Rush?.CollectingMarkedRoom == true || WaypointSystem.EngagedLootSweep(squad) != null
+            || squad.Members.Exists(member => member.UnlockedRooms?.Peek().ProtectLootDeparture == true)) return;
 
         var totalLooted = SumSquadLootedAlive(squad, out var aliveCount);
 
@@ -480,7 +503,7 @@ public class LootContainerAction(AgentData dataset, WaypointSystem waypointSyste
         Log.Info($"{squad}: {agent} hit extract threshold ({totalLooted:N0}₽ >= {sumThreshold:N0}₽ = {perMemberSummary} from {resolvedCount} resolved + {unresolvedCount} pending members) — squad will bee-line to nearest eligible exfil");
     }
 
-    internal static void ReevaluateAfterMarkedRoom(Squad squad)
+    internal static void ReevaluateLootDeparture(Squad squad)
     {
         ReevaluateExtractForSquad(squad);
         foreach (var member in squad.Members) CheckSoloLootExtract(member);
@@ -495,7 +518,8 @@ public class LootContainerAction(AgentData dataset, WaypointSystem waypointSyste
     {
         if (agent == null || agent.SoloExtractRequested || agent.SoloLootThresholdRolled) return;
         if (agent.Squad == null || agent.Squad.ExtractRequested) return;
-        if (agent.Squad.Rush?.CollectingMarkedRoom == true) return;
+        if (agent.UnlockedRooms?.Peek().ProtectLootDeparture == true || agent.Squad.Rush?.CollectingMarkedRoom == true
+            || WaypointSystem.EngagedLootSweep(agent.Squad) != null) return;
 
         // Respect "Extract allowed for" — None (or a set excluding this bot) blocks the solo loot-threshold
         // extract just like the squad triggers. PlayerScavs route to their own flag (shared WildSpawnType).
@@ -538,6 +562,11 @@ public class LootContainerAction(AgentData dataset, WaypointSystem waypointSyste
     private static void ApplyValueSkipBlacklist(Agent agent, Waypoint location, LootStats stats)
     {
         if (agent?.Squad == null) return;
+        if (stats?.UncollectedMedicines > 0)
+        {
+            agent.ValueSkippedPoiIds.Add(location.Id);
+            return;
+        }
         if (IsBotScavProfile(agent))
         {
             agent.Squad.CompletedPoiIds.Add(location.Id);
@@ -676,6 +705,8 @@ public class LootContainerAction(AgentData dataset, WaypointSystem waypointSyste
 
     private bool TryScavengeSweep(Agent agent, Waypoint justLooted)
     {
+        // Area searches choose their next point across the entire cell in the strategy.
+        if (agent.UnlockedRooms != null || WaypointSystem.EngagedLootSweep(agent.Squad) != null) return false;
         if (agent.Squad?.Rush?.CollectingCustomArea == true) return false;
         // The room planner owns the next pickup; an ordinary sweep may lead through floors or walls.
         if (agent.Squad?.Rush?.CollectingMarkedRoom == true) return false;
@@ -711,7 +742,7 @@ public class LootContainerAction(AgentData dataset, WaypointSystem waypointSyste
                 : Orbit.Sain.PersonalityFallback.ScavengeSweepRadius;
             var candidate = waypointSystem.FindNearbySweepTarget(agent.Position, agent, sweepRadius);
             if (candidate == null) return false;
-            if (coverageDisabled || Random.value < coverage)
+            if (coverageDisabled || Random.value < coverage || waypointSystem.ReservedForFullLootSweep(agent.Squad, candidate))
             {
                 next = candidate;
                 break;
@@ -821,6 +852,7 @@ internal class BotLootState
     public bool IsDone { get; private set; }
     public bool Success { get; private set; }
     public bool WallBlocked { get; private set; }
+    public bool InterruptedByCombat { get; private set; }
 
     /// <summary>
     /// True iff the bot actually took at least one item during this operation. Used by LootContainerAction to
@@ -878,11 +910,8 @@ internal class BotLootState
             return;
         }
 
-        // Locked containers (key/keycard required, e.g. weapon cases inside locked resort rooms) can't be
-        // opened by a bot. The loot handler would sit on the open animation forever. Skip cleanly — POI gets
-        // squad-blacklisted upstream so we don't keep returning to it.
-        if (loot is LootableContainer container
-            && container.DoorState == EDoorState.Locked)
+        var cottageSafe = loot is LootableContainer && AtCottageSafe();
+        if (loot is LootableContainer container && container.DoorState == EDoorState.Locked && !cottageSafe)
         {
             Log.Info($"{_agent} BotLootState.Begin: {container.name} is Locked, skipping (squad will blacklist)");
             IsDone = true;
@@ -926,11 +955,13 @@ internal class BotLootState
             }
         }
 
-        _brain.StartLooting();
+        _brain.StartLooting(cottageSafe ? AtCottageSafe : null);
         _started = true;
         _beganAt = Time.time;
         Log.Debug($"{_agent} BotLootState.Begin: StartLooting() invoked, kind={lootKind}, target={_location.Target.name}, lootedAtStart={_lootedAtStart:N0}₽");
     }
+
+    private bool AtCottageSafe() => CottageSafeAccess.AtAssignedSafe(_agent, _location);
 
     public void Tick()
     {
@@ -940,7 +971,7 @@ internal class BotLootState
         if (_inventoryRetryAt > 0f)
         {
             if (inCombat)
-            { Cancel(); return; }
+            { Cancel(combat: true); return; }
             if (Time.time < _inventoryRetryAt) return;
             _inventoryRetryAt = 0f;
             Begin();
@@ -960,7 +991,7 @@ internal class BotLootState
         if (!_brain.LootTaskRunning)
         {
             // The backpack continuation can notice combat before this tick. Release the container and pose as usual.
-            if (_brain.LastSessionCancelled && inCombat) { Cancel(); return; }
+            if (_brain.LastSessionCancelled && inCombat) { Cancel(combat: true); return; }
             ItemsTaken = ItemsTaken || _brain.Stats?.LastItemsTaken == true || lootedNow > _lootedAtStart;
             if (_brain.LastSessionRetryable && !_brain.LastSessionCancelled && !targetMissing && _inventoryRetries < 3)
             {
@@ -1007,7 +1038,7 @@ internal class BotLootState
         if (inCombat)
         {
             Log.Info($"{_agent} BotLootState: combat interrupt mid-loot (HaveEnemy={mem.HaveEnemy}, IsUnderFire={mem.IsUnderFire}) — cancelling");
-            Cancel();
+            Cancel(combat: true);
             return;
         }
 
@@ -1049,8 +1080,9 @@ internal class BotLootState
         _agent.Movement.Pose = 0f;
     }
 
-    public void Cancel()
+    public void Cancel(bool combat = false)
     {
+        InterruptedByCombat = combat;
         // If combat or any other task is hijacking the bot mid-loot, the container we cracked open stays
         // visually open forever — looks weird and confuses both players and the squad blacklist heuristic (a
         // passing teammate would see "already opened, must be empty"). Close it explicitly before bailing.

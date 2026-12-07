@@ -67,6 +67,13 @@ internal sealed class VoronEntranceRoute(Func<Door, Vector3, bool> checkReach)
             && (corners[corners.Length - 1] - to).sqrMagnitude <= .25f;
     }
 
+    internal Result EnterRoom(Agent actor, WaypointSystem w, Door marked)
+    {
+        if (marked.DoorState != EDoorState.Open) return Result.Waiting;
+        if (Walkable(actor.Position, RoomStand)) return Result.Walk;
+        return w.CrossOpenDoor?.Invoke(actor, marked, RoomStand) == true ? Result.Crossing : Result.Waiting;
+    }
+
     private bool FindVoronHandle(Door marked, out Vector3 stand)
     {
         foreach (var seed in VoronHandleStands)
@@ -141,7 +148,7 @@ internal sealed class VoronEntranceRoute(Func<Door, Vector3, bool> checkReach)
         }
         if (Entrance.DoorState != EDoorState.Open) return Result.Waiting;
         if (Walkable(feet, _hall)) return Order(Stage.Cross, _hall);
-        if (w.CrossVoronEntrance?.Invoke(actor, Entrance, _hall) != true) return Result.Waiting;
+        if (w.CrossOpenDoor?.Invoke(actor, Entrance, _hall) != true) return Result.Waiting;
         Order(Stage.Cross, _hall);
         return Result.Crossing;
     }

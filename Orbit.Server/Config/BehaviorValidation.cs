@@ -38,8 +38,10 @@ public static class BehaviorValidation
             MapBehaviorOverride.Range(pair.Value, 0, 1, $"{pair.Key} sprint propensity");
         }
         MapBehaviorOverride.Range(c.MainObjectives.QuestWeightScale, 0, 5, "Quest weight scale");
+        MapBehaviorOverride.Range(c.MainObjectives.ActivePlayerQuestMultiplier, 1, 10, "Active player quest multiplier");
         MapBehaviorOverride.Range(c.MainObjectives.KillsWeightScale, 0, 5, "Kills weight scale");
         MapBehaviorOverride.Range(c.MainObjectives.LootWeightScale, 0, 5, "Loot weight scale");
+        MapBehaviorOverride.Range(c.MainObjectives.FullLootSweepChance, 0, 1, "Full area search chance");
         foreach (var pair in c.MapOverrides)
         {
             if (!ZoneStoreService.MapIds.Contains(pair.Key) || pair.Value == null)

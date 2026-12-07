@@ -22,6 +22,12 @@ namespace Orbit.Navigation;
 public class WaypointGatherer(float cellSize, BotsController botsController)
 {
     private static int _idCounter;
+    internal readonly List<TriggerWithId> LateTriggerCandidates = new();
+    internal bool GatherVoronRoom { private get; set; }
+    private readonly HashSet<int> _seenQuestTriggers = new();
+    private readonly HashSet<int> _seenQuestItems = new();
+    private readonly HashSet<string> _questNames = new(StringComparer.Ordinal);
+    internal Func<string, bool> HasQuestItemTarget { private get; set; }
 
     public List<Waypoint> CollectBuiltinWaypoints() => CollectBuiltinWaypoints(null);
 
@@ -35,26 +41,15 @@ public class WaypointGatherer(float cellSize, BotsController botsController)
         _idCounter = 0;
 
         var beforeQuest = collection.Count;
-        foreach (var trigger in Object.FindObjectsOfType<TriggerWithId>())
+        foreach (var trigger in Object.FindObjectsOfType<TriggerWithId>(true))
         {
-            if (trigger.transform == null)
-                continue;
-
-            registerQuestTrigger?.Invoke(trigger);
-            if (QuestWaypointPlacement.IsEliminationZone(trigger.Id)
-                || QuestWaypointPlacement.IsEliminationZone(trigger.name))
+            if (!trigger.gameObject.activeInHierarchy)
             {
-                Log.Debug($"QUEST POINT: id={trigger.name} state=excluded reason=elimination zone");
+                LateTriggerCandidates.Add(trigger);
                 continue;
             }
-            var volume = trigger.GetComponent<Collider>();
-            if (!QuestWaypointPlacement.TryFind(trigger.transform.position, volume, out var position))
-            {
-                Log.Debug($"QUEST POINT: id={trigger.name} state=excluded reason=no walkable point inside trigger");
-                continue;
-            }
-            collection.Add(CreateBuiltinWaypoint(WaypointCategory.Quest, trigger.name, position, trigger));
-            Log.Debug($"QUEST POINT: id={trigger.name} state=placed point={position} bounds={volume?.bounds}");
+            var point = CollectQuestTrigger(trigger, registerQuestTrigger);
+            if (point != null) collection.Add(point);
         }
         Log.Debug($"Quest POIs collected: {collection.Count - beforeQuest}");
 
@@ -88,6 +83,8 @@ public class WaypointGatherer(float cellSize, BotsController botsController)
             lootItemsSeen++;
             if (lootItem.Item.QuestItem)
             {
+                var point = CollectQuestItem(lootItem);
+                if (point != null) collection.Add(point);
                 lootItemsSkippedQuest++;
                 continue;
             }
@@ -160,6 +157,40 @@ public class WaypointGatherer(float cellSize, BotsController botsController)
         Shuffle(collection);
 
         return collection;
+    }
+
+    internal bool NewQuestTrigger(TriggerWithId trigger) => trigger != null && !_seenQuestTriggers.Contains(trigger.GetInstanceID());
+
+    internal Waypoint CollectQuestItem(LootItem loot)
+    {
+        if (loot?.Item?.QuestItem != true || !_seenQuestItems.Add(loot.GetInstanceID())) return null;
+        var key = Orbit.Quests.QuestDestination.ItemKey(loot.Item.TemplateId);
+        if (HasQuestItemTarget?.Invoke(key) != true) return null;
+        var origin = loot.transform.position;
+        if (!NavMesh.SamplePosition(origin, out var hit, 2f, NavMesh.AllAreas)
+            || Mathf.Abs(hit.position.y - origin.y) > 1.5f || DangerZones.IsInside(hit.position)) return null;
+        return CreateBuiltinWaypoint(WaypointCategory.Quest, QuestName(key), hit.position, loot);
+    }
+
+    private string QuestName(string name) => _questNames.Add(name) ? name : name + "#" + _idCounter;
+
+    internal Waypoint CollectQuestTrigger(TriggerWithId trigger, Action<TriggerWithId> register)
+    {
+        if (trigger == null || !_seenQuestTriggers.Add(trigger.GetInstanceID())) return null;
+        register?.Invoke(trigger);
+        if (QuestWaypointPlacement.IsEliminationZone(trigger.Id) || QuestWaypointPlacement.IsEliminationZone(trigger.name))
+        {
+            Log.Debug($"QUEST POINT: id={trigger.name} state=excluded reason=elimination zone");
+            return null;
+        }
+        var volume = trigger.GetComponent<Collider>();
+        if (!QuestWaypointPlacement.TryFind(trigger.transform.position, volume, out var position))
+        {
+            Log.Debug($"QUEST POINT: id={trigger.name} state=excluded reason=no walkable point inside trigger");
+            return null;
+        }
+        Log.Debug($"QUEST POINT: id={trigger.name} state=placed point={position} bounds={volume?.bounds}");
+        return CreateBuiltinWaypoint(WaypointCategory.Quest, QuestName(trigger.name), position, trigger);
     }
 
     public Waypoint CreateSyntheticWaypoint(Vector3 position)
@@ -247,6 +278,13 @@ public class WaypointGatherer(float cellSize, BotsController botsController)
         {
             var objective = CreateBuiltinWaypoint(category, name, navTarget.position, target);
             collection.Add(objective);
+        }
+        else if (GatherVoronRoom && category is (WaypointCategory.ContainerLoot or WaypointCategory.LooseLoot)
+            && target is InteractableObject item && Orbit.Systems.VoronEntranceRoute.InLootRoom(LootVisibility.ItemPosition(item)))
+        {
+            // Shelves may have no NavMesh under them. Index the real object at the
+            // interior entry; the looter must still find a reachable stand near it.
+            collection.Add(CreateBuiltinWaypoint(category, name, Orbit.Systems.VoronEntranceRoute.RoomStand, target));
         }
         else
         {

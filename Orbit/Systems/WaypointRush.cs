@@ -38,16 +38,22 @@ public partial class WaypointSystem
         if (string.Equals(RecordedMap, "Shoreline", System.StringComparison.OrdinalIgnoreCase))
             _rushDoors.TryGetValue(VoronEntranceRoute.MarkedDoorId, out _voronLootDoor);
         foreach (var portal in Object.FindObjectsOfType<Audio.SpatialSystem.SpatialAudioPortal>(true))
+        {
+            if (portal.FrontRoom != null && !portal.FrontRoom.IsOutdoor) _mappedLootRooms.Add(portal.FrontRoom);
+            if (portal.BackRoom != null && !portal.BackRoom.IsOutdoor) _mappedLootRooms.Add(portal.BackRoom);
             if (!string.IsNullOrEmpty(portal.DoorID) && _rushDoors.TryGetValue(portal.DoorID, out var door)
                 && (portal.transform.position - door.transform.position).sqrMagnitude < 225f)
                 _rushPortals[portal.DoorID] = portal;
+        }
     }
 
     internal Door RushDoor(string id) => _rushDoors.TryGetValue(id, out var door) ? door : null;
     internal System.Func<Agent, Door, bool> OpenRushDoor;
-    internal System.Func<Agent, Door, Vector3, bool> CrossVoronEntrance;
+    internal System.Func<Agent, Door, Vector3, bool> CrossOpenDoor;
     internal MarkedRoomScope MarkedRoom(RushPoint point)
     {
+        if (_voronLootDoor != null && point.DoorId == _voronLootDoor.Id)
+            return new MarkedRoomScope(VoronEntranceRoute.RoomStand, 9f, VoronEntranceRoute.InLootRoom, "VoronHideout interior");
         SpatialAudioRoom selected = null;
         if (_rushPortals.TryGetValue(point.DoorId, out var portal) && portal != null)
         {
@@ -157,7 +163,7 @@ public partial class WaypointSystem
         {
             var marked = squad.Rush.Kind == "Marked";
             squad.Rush = null;
-            if (marked) Orbit.Tasks.Actions.LootContainerAction.ReevaluateAfterMarkedRoom(squad);
+            if (marked) Orbit.Tasks.Actions.LootContainerAction.ReevaluateLootDeparture(squad);
         }
         return squad.BossLoot.Tick(squad, this, combat) || result;
     }

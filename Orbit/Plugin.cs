@@ -40,9 +40,10 @@ public class Plugin : BaseUnityPlugin
 {
     public const string PluginGuid = "com.chazut.orbit";
     public const string PluginName = "ORBIT";
-    public const string OrbitVersion = "3.4.0";
-    public const string ReleaseVersion = "3.4.0";
+    public const string OrbitVersion = "3.5.0";
+    public const string ReleaseVersion = "3.5.0";
 
+    internal static bool CometLoaded { get; private set; }
     public static ManualLogSource LogSource;
 
     // ╔══════════════════════════════════════════════════════════════╗
@@ -97,6 +98,7 @@ public class Plugin : BaseUnityPlugin
     {
         // Wait until the chainloader has also registered legacy addons depending
         // on ORBIT, so an upgrade cannot initialize two transports.
+        CometLoaded = Chainloader.PluginInfos.ContainsKey("com.chazut.comet");
         _embeddedFika.Start(Chainloader.PluginInfos.ContainsKey("com.fika.core"),
             Chainloader.PluginInfos.ContainsKey("com.chazut.orbit.fika"),
             () => EmbeddedFika.Load(typeof(Plugin).Assembly, "ORBIT.Fika.Integration.dll", "Orbit.Fika.OrbitFikaPlugin"),
@@ -144,6 +146,9 @@ public class Plugin : BaseUnityPlugin
         EnableSafe(new OrbitTickPatch());
         EnableSafe(new OrbitDisposePatch());
 
+        EnableSafe(new QuestTriggerCreatedPatch(typeof(EFT.Interactive.TriggerWithId), "Awake"));
+        EnableSafe(new QuestTriggerCreatedPatch(typeof(EFT.Interactive.ExperienceTrigger), "Awake"));
+        EnableSafe(new QuestTriggerCreatedPatch(typeof(EFT.Interactive.TriggerWithId), nameof(EFT.Interactive.TriggerWithId.SetId)));
         EnableSafe(new DoorCarverShrinkPatch());
         EnableSafe(new DoorUnlockTracePatch());
         EnableSafe(new DoorInteractionCollisionPatch());
@@ -209,6 +214,7 @@ public class Plugin : BaseUnityPlugin
         // BSG layer bypasses
         EnableSafe(new AssaultEnemyFarBypassPatch());  // takes over scavs at long range
         EnableSafe(new ExfilLayerBypassPatch());       // high-priority layer (79) that strands bots near exfils
+        if (CometLoaded) EnableSafe(new ManagedLayerSelectionPatch());
         EnableSafe(new PtrlBirdEyeBypassPatch());      // splits Bird Eye away from the Goons
 
         // Faction behaviour now lives server-side (ORBIT server mod, web UI at /orbit) so it applies
@@ -269,6 +275,7 @@ public class Plugin : BaseUnityPlugin
         brains.Add(nameof(BsgBrain.BossGluhar));
         brains.Add(nameof(BsgBrain.FollowerGluharScout));
         BrainManager.AddCustomLayer(typeof(OrbitBrainLayer), brains, 19);
+        if (CometLoaded) BrainManager.AddCustomLayer(typeof(OrbitTreatmentLayer), brains, 0);
 
         Log.Always($"ORBIT {ReleaseVersion} fully loaded, BrainManager wired");
     }

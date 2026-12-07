@@ -161,6 +161,13 @@ public class GotoObjectiveAction(AgentData dataset, MovementSystem movementSyste
                 continue;
             }
 
+            if (objective.Location == objective.RoomLootTarget
+                && waypointSystem.WaitForUnlockedDoorEntry(agent, movementSystem))
+            {
+                _stuckEnRouteTracker.Remove(agent.Id);
+                continue;
+            }
+
             if (_voronLoot.TryGetValue(agent, out var voron))
             {
                 if (!voron.Owns(objective.Location) || objective.Status != ObjectiveStatus.Moving) CancelVoronLoot(agent);
@@ -178,7 +185,7 @@ public class GotoObjectiveAction(AgentData dataset, MovementSystem movementSyste
                     // The original waypoint may have snapped through a wall. Search reachable
                     // stands around its actual item, keeping the ordinary loot interaction.
                     objective.WallApproach = new WallLootApproachState(objective.Location)
-                    { Stand = agent.Position, AllowedStand = VoronEntranceRoute.InLootRoom };
+                    { AllowedStand = VoronEntranceRoute.InLootRoom };
                     objective.DispatchTime = Time.time;
                 }
             }
@@ -226,8 +233,36 @@ public class GotoObjectiveAction(AgentData dataset, MovementSystem movementSyste
                     objective.CorpseLootReachSqr = 0f;
                     objective.CorpseLastStand = null;
                     objective.CorpseApproachPosition = body != null ? goalPosition : null;
+                    if (objective.Location == objective.RoomLootTarget && objective.RoomLootStand != null)
+                    {
+                        objective.WallApproach = new WallLootApproachState(objective.Location)
+                        { AllowedStand = objective.RoomLootStand, AcrossFloors = true, DispatchSprint = false };
+                        objective.Status = ObjectiveStatus.Moving;
+                        goto case ObjectiveStatus.Moving;
+                    }
+                    if (objective.Location.VoronLootDoor != null && VoronEntranceRoute.InLootRoom(agent.Position))
+                    {
+                        objective.WallApproach = new WallLootApproachState(objective.Location)
+                        { AllowedStand = VoronEntranceRoute.InLootRoom };
+                        objective.Status = ObjectiveStatus.Moving;
+                        goto case ObjectiveStatus.Moving;
+                    }
                     var startDistSqr = (goalPosition - agent.Position).sqrMagnitude;
                     var shouldSprint = ShouldSprintToObjective(agent, startDistSqr);
+                    // A container's projected waypoint can be across a partition. Check the
+                    // destination before ordering travel, including when changing drawers.
+                    if (objective.Location.Category == WaypointCategory.ContainerLoot && !objective.Location.IsAirdrop
+                        && objective.Location.Target is LootableContainer container && container != null
+                        && (objective.Location.VoronLootDoor == null || VoronEntranceRoute.InLootRoom(agent.Position))
+                        && IsLootableForAgent(agent, objective.Location)
+                        && !LootVisibility.Check(goalPosition + Vector3.up, container, out var wall) && wall.collider != null)
+                    {
+                        LogBlockedLootApproach(agent, wall, "dispatch");
+                        BeginWallDetour(agent, wall);
+                        objective.WallApproach.DispatchSprint = shouldSprint;
+                        objective.Status = ObjectiveStatus.Moving;
+                        goto case ObjectiveStatus.Moving;
+                    }
                     var destination = objective.Location.Category == WaypointCategory.Exfil
                         ? objective.Location.ExfilInteriorPosition ?? objective.Location.Position
                         : goalPosition;
@@ -389,7 +424,7 @@ public class GotoObjectiveAction(AgentData dataset, MovementSystem movementSyste
                                         LogAirdropArrival(agent, objective.Location, arrivalHit, false);
                                 }
                                 else if (agent.LoSBlockedPoiId != objective.Location.Id)
-                                    Log.Debug($"LOOT APPROACH BLOCKED: {agent} point={objective.Location.Id} collider={arrivalHit.collider?.name ?? "none"} distance={arrivalHit.distance:F2} nav={objective.Location.Position} target={objective.Location.Target?.transform.position}");
+                                    LogBlockedLootApproach(agent, arrivalHit, "arrival");
                                 arrivalRefusal = "line-of-sight";
                                 if (arrivalHit.collider != null && IsLootableForAgent(agent, objective.Location))
                                 {
@@ -435,7 +470,9 @@ public class GotoObjectiveAction(AgentData dataset, MovementSystem movementSyste
                     {
                         ClearLoSBlockedTracking(agent);
                     }
-                    if (inRadius && !waypointSystem.HasReachedObjectiveFloor(agent, objective.Location, agent.Position))
+                    if (inRadius && objective.Location.VoronLootDoor == null
+                        && !(objective.RoomLootTarget == objective.Location && objective.RoomLootStand?.Invoke(agent.Position) == true)
+                        && !waypointSystem.HasReachedObjectiveFloor(agent, objective.Location, agent.Position))
                     {
                         inRadius = false;
                         arrivalRefusal = "floor";
@@ -562,6 +599,7 @@ public class GotoObjectiveAction(AgentData dataset, MovementSystem movementSyste
                         || objective.CorpseProbing && objective.CorpseProbeIndex >= CorpseApproach.Samples)
                     {
                         if (TryStartVoronLoot(agent)) break;
+                        if (waypointSystem.DeferRefusedLoot(agent, objective.Location)) break;
                         // MovementSystem's HardStuck escalation ran out (recalc → teleport → giving up) and
                         // reset path to Failed. The bot is jammed against geometry.
                         objective.Status = ObjectiveStatus.Failed;
@@ -838,6 +876,12 @@ public class GotoObjectiveAction(AgentData dataset, MovementSystem movementSyste
         objective.WallApproach = new WallLootApproachState(objective.Location);
         ClearLoSBlockedTracking(agent);
         Log.Debug($"LOOT WALL DETOUR: {agent} point={objective.Location.Id} reason=line-of-sight collider={hit.collider.name}");
+    }
+
+    private static void LogBlockedLootApproach(Agent agent, RaycastHit hit, string phase)
+    {
+        var point = agent.Objective.Location;
+        Log.Debug($"LOOT APPROACH BLOCKED: {agent} point={point.Id} collider={hit.collider?.name ?? "none"} distance={hit.distance:F2} nav={point.Position} target={point.Target?.transform.position} phase={phase}");
     }
 
     private static void LogAirdropArrival(Agent agent, Waypoint point, RaycastHit hit, bool clear)

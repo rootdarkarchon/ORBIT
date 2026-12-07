@@ -74,7 +74,8 @@ internal sealed class OperationRouteSearch
         int expansion = 0, IReadOnlyList<Vector3> avoided = null, bool floorAware = false, float finalHeightTolerance = 2.5f,
         Func<Vector3, bool> allowedPoint = null, Func<Vector3, bool> finalPoint = null, bool localAccess = false,
         bool groundedTarget = false, bool requireLocalDestination = false,
-        Func<Vector3, bool> destinationScope = null, float destinationRadius = 0, bool stageDisconnectedTarget = false)
+        Func<Vector3, bool> destinationScope = null, float destinationRadius = 0, bool stageDisconnectedTarget = false,
+        Vector3? onwardDestination = null, Vector3? entranceShortcut = null, bool avoidRetracing = false)
     {
         point = default;
         _target = target;
@@ -94,6 +95,24 @@ internal sealed class OperationRouteSearch
         var totalCandidates = DirectCandidates + (nearbyAccess ? 16 : expansion * expandedCandidates);
         var separation = nearbyAccess ? 2f : 5f;
         var work = 0;
+        // With an outdoor transit point, prefer an already-connected path to the
+        // real destination. Count this query against the same three-probe slice.
+        if (onwardDestination is { } onward)
+        {
+            if (_candidate == 0)
+            {
+                work++;
+                if (TryOnwardDestination(origin, onward, allowedPoint, finalPoint, out point))
+                { final = true; return true; }
+                if (entranceShortcut is { } entrance)
+                {
+                    work++;
+                    if (TryOnwardDestination(origin, entrance, allowedPoint, null, out point)) return true;
+                }
+            }
+            // Gate/trigger interaction checks belong only to the onward destination.
+            finalPoint = null;
+        }
         while (_candidate < totalCandidates && work < 3)
         {
             if (MissingDestination(requireLocalDestination && !stageDisconnectedTarget)) return false;
@@ -208,7 +227,7 @@ internal sealed class OperationRouteSearch
                 if (nearbyAccess && finalPoint != null && !finalPoint(corners[corners.Length - 1]))
                 { _blockedInteraction++; continue; }
                 RouteCorners = corners;
-                point = hit.position; final = true; return true;
+                point = hit.position; final = !onwardDestination.HasValue; return true;
             }
             if (corners == null || corners.Length < 2) { _noCorners++; continue; }
             var end = corners[corners.Length - 1];
@@ -223,6 +242,7 @@ internal sealed class OperationRouteSearch
             if (Vector3.Distance(origin, end) < separation) { _tooClose++; continue; }
             var detour = nearbyAccess ? 6f : floorAware && expansion > 0 ? expansion * 60f : expansion >= 2 ? 20f : -3f;
             if (gap > originGap + detour) { _noProgress++; continue; }
+            if (avoidRetracing && RetracesRecentLeg(origin, end, avoided)) { _visited++; continue; }
             if (Visited(end, avoided, separation)) { _visited++; continue; }
             RememberApproach(end, score, _path.status == NavMeshPathStatus.PathComplete);
         }
@@ -265,6 +285,24 @@ internal sealed class OperationRouteSearch
         return false;
     }
 
+    private bool TryOnwardDestination(Vector3 origin, Vector3 target, Func<Vector3, bool> allowed,
+        Func<Vector3, bool> finalPoint, out Vector3 point)
+    {
+        point = default;
+        if (!NavMesh.SamplePosition(target, out var hit, 1.25f, NavMesh.AllAreas)
+            || allowed != null && !allowed(hit.position) || finalPoint != null && !finalPoint(hit.position)
+            || !NavMesh.CalculatePath(origin, hit.position, NavMesh.AllAreas, _path)
+            || _path.status != NavMeshPathStatus.PathComplete) return false;
+        var corners = _path.corners;
+        if (corners == null || corners.Length < 2 || (corners[0] - origin).sqrMagnitude > 9f
+            || (corners[corners.Length - 1] - hit.position).sqrMagnitude > 1f
+            || finalPoint != null && !finalPoint(corners[corners.Length - 1])
+            || !OperationRoutePolicy.AllowsPath(corners, allowed)) return false;
+        RouteCorners = corners;
+        point = hit.position;
+        return true;
+    }
+
     private bool MissingDestination(bool required)
     {
         if (!required || _candidate < LocalCandidates || LocalDestinations > 0) return false;
@@ -302,6 +340,19 @@ internal sealed class OperationRouteSearch
         if (Visited(point, history, separation)) return;
         if (history.Count >= 64) history.RemoveAt(0);
         history.Add(point);
+    }
+
+    // Staging points either side of the same fence can alternate several metres
+    // apart and escape exact endpoint history. Complete routes are always preferred.
+    internal static bool RetracesRecentLeg(Vector3 from, Vector3 to, IReadOnlyList<Vector3> visited)
+    {
+        if (visited == null || visited.Count < 2) return false;
+        var last = visited[visited.Count - 1];
+        var prev = visited[visited.Count - 2];
+        if ((from - last).sqrMagnitude > 9f || (to - prev).sqrMagnitude > 9f * 9f) return false;
+        var outward = last - prev;
+        var next = to - from;
+        return next.sqrMagnitude > 25f && Vector3.Dot(outward.normalized, next.normalized) < -.8f;
     }
 
     private static bool Visited(Vector3 point, IReadOnlyList<Vector3> avoided, float separation = 5f)

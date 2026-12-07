@@ -23,6 +23,7 @@ tests/
 !/tests/
 /tests/*
 !/tests/BackpackLootHarness/
+!/tests/LootRoutingRegression/
 !/tests/FikaExfilRegression/
 !/tests/GrenadeDetourRegression/
 !/tests/AirdropClaimRegression/
@@ -31,7 +32,12 @@ tests/
 !/tests/CustomsBackportRegression/
 !/tests/WoodsInteractionRegression/
 !/tests/QuestScavAttractionRegression/
+!/tests/QuestSelectionRegression/
 !/tests/LoggingSettingsHarness/
+!/tests/PatrolMedicineHarness/
+!/tests/ManagedHandoffRegression/
+!/tests/SquadTravelHarness/
+/tests/SquadTravelHarness/*.Generated.cs
 !/tests/ExtractionHarness/
 /tests/ExtractionHarness/*.Generated.cs
 /tests/ExtractionHarness/check_dashboard.py
@@ -39,6 +45,14 @@ tests/
 /tests/NavigationHarness/*
 !/tests/NavigationHarness/Doubles.cs
 !/tests/NavigationHarness/ArrivalPorts.cs
+
+# Public harness sources are tracked individually. Keep locally generated
+# fixtures, reference assemblies and raid captures out of new commits.
+!/tests/run-port-checks.py
+!/tests/Directory.Build.props
+!/tests/HarnessPaths.cs
+/tests/LootLifecycleHarness/WaypointMethods.cs
+/tests/LootDispatchHarness/StrategyMethods.cs
 
 # Local working files
 /PR_DESCRIPTION_v1.1.0.md

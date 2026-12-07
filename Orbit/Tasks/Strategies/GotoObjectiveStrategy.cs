@@ -263,6 +263,13 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
                 continue; // Pause anchor completion and guard timers for the entire loot detour.
             }
 
+            // Finish the newly accessible interior before sending the opener on another patrol.
+            if (squad.CombatCallerMemberIdx < 0 && !squad.ExtractRequested && HasReadyUnlockedRoom(squad))
+            {
+                UpdateAgents(squad, out _);
+                continue;
+            }
+
             if (_ambush.TryStart(squad))
             {
                 UpdateAgents(squad, out _);
@@ -772,6 +779,16 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
         return true;
     }
 
+    private bool HasReadyUnlockedRoom(Squad squad)
+    {
+        foreach (var member in squad.Members)
+            if (member.UnlockedRooms != null && member.IsActive && !member.SoloExtractRequested
+                && !squad.Camp.Owns(member) && !squad.BossLoot.Owns(member)
+                && squad.Operation?.Owns(member) != true && squad.Rush?.Owns(member) != true
+                && waypointSystem.ReadyUnlockedRoom(member)) return true;
+        return false;
+    }
+
     private int UpdateAgents(Squad squad, out int locallyExhaustedLootCount)
     {
         using var timing = PerformanceJournal.Measure(TransitionPhase.StrategyDispatch, "strategy-operation", "UpdateAgents", squad.Id);
@@ -787,6 +804,16 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
         // to the exfil delays the whole extract chain indefinitely.
         var activeMain = squad.CombatCallerMemberIdx < 0 && !squad.ExtractRequested ? ActiveIndependentMain(squad) : null;
         var useRoam = activeMain != null;
+        var fullSweep = activeMain?.FullLootSweep == true;
+        if (fullSweep)
+        {
+            // A later member in the list may already be approaching a drawer. Reserve its
+            // destination before choosing for the leader, even before the native loot claim.
+            foreach (var member in squad.Members)
+                if (member.Objective.Location is { } assigned
+                    && member.Objective.Status is ObjectiveStatus.Moving or ObjectiveStatus.Looting)
+                    _splinterScratch.Add(assigned.Id);
+        }
         var activeType = activeMain?.Type;
         // Per-type category mask. Kills roam = wide net (loot + corpse + synthetic) so members "look for
         // action"; LootValue = loot + corpse only.
@@ -821,6 +848,8 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
             // Solo / emergency extract: a wounded member peels off to its own exfil, skipping squad alignment +
             // splinter logic so the rest keep playing. The arrival handler flips it to Extracting from there.
             UpdateEmergencyExtract(agent);
+            if (agent.UnlockedRooms != null && (agent.SoloExtractRequested || squad.ExtractRequested))
+                waypointSystem.CancelUnlockedRooms(agent);
             if (agent.LootExtractSweep?.Maintain(waypointSystem) == true)
             {
                 if (agent.SoloExtractRequested) finishedCount++;
@@ -876,6 +905,9 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
             if (squad.CorpseEscort.UpdateMember(squad, agent, i, waypointSystem)) continue;
             if (squad.BossLoot.Owns(agent)) continue;
             if (squad.Camp.ReservesPendingAirdrop || squad.Camp.RetryMain != null || squad.Camp.Owns(agent)) continue;
+            if (agent.UnlockedRooms != null && squad.Operation?.Owns(agent) != true && squad.Rush?.Owns(agent) != true
+                && squad.CombatCallerMemberIdx < 0 && agent.IsActive && !agent.SoloExtractRequested
+                && waypointSystem.TickUnlockedRoom(agent)) continue;
             if (squad.Operation?.Owns(agent) == true || squad.Rush?.Owns(agent) == true
                 || squad.MainApproach.Owns(agent) || ExtractCampApproach.Owns(squad, agent)) continue;
 
@@ -897,7 +929,7 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
             // splinters (observed during Kills roam). During roam, a leader who has
             // FINISHED the anchor is treated as misaligned so he falls into the splinter branches.
             // Kill roam also releases followers who fell back to that exhausted anchor.
-            var finishedAnchorInRoam = (i == 0 || activeType == MainObjectiveType.Kills) && useRoam
+            var finishedAnchorInRoam = (i == 0 || fullSweep || activeType == MainObjectiveType.Kills) && useRoam
                                              && agentObjective.SplinterParent == null
                                              && agentObjective.Location != null
                                              && agentObjective.Location == squadObjective.Location
@@ -965,7 +997,7 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
             {
                 // Dispatch priority:
                 //   1. Own-kill direct: the specific agent who landed the
-                // corpse kill goes to its oldest eligible pending body, not a random splinter.
+                // corpse kill goes to its nearest eligible pending body, not a random splinter.
                 //   2. Anchor-first for the leader (i=0): exactly one
                 // member works the anchor itself, others get splinters. Solo squads naturally end up here
                 // too, so the bot loots the anchor before its splinters. Falls through to the splinter branch
@@ -1005,10 +1037,15 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
                 else if (i == 0
                          && !anchorReservedForOwnKill
                          && squadObjective.Location != null
+                         && (!fullSweep || waypointSystem.WorldToCell(squadObjective.Location.Position) == activeMain.CellCoords
+                             && waypointSystem.SweepPointOutstanding(squad, squadObjective.Location)
+                             && !_splinterScratch.Contains(squadObjective.Location.Id)
+                             && !waypointSystem.IsClaimed(squadObjective.Location.Id))
                          && !(finishedAnchorInRoam
                               && squadObjective.Location.Category == WaypointCategory.Synthetic)
                          && !squad.CompletedPoiIds.Contains(squadObjective.Location.Id)
                          && !agent.ValueSkippedPoiIds.Contains(squadObjective.Location.Id)
+                         && !agent.AccessRejectedPoiIds.ContainsEdge(squadObjective.Location.Id, agent.Position, Time.time)
                          // A synthetic anchor still under its visit cooldown was just patrolled (by this
                          // leader, typically — the roam-continuation path lands here right after his
                          // Finished). Re-taking it would ping-pong anchor ↔ splinter every other pick;
@@ -1039,9 +1076,10 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
                         searchCenter = activeMain.Position;
                     }
                     var excludeForRoam = UnionWithAgentSkips(_splinterScratch, agent);
-                    var roamSplinter = waypointSystem.FindRoamSplinterForMember(
-                        agent.Position, searchCenter, squad, excludeForRoam, roamRadius,
-                        roamLooseLoot, roamContainerLoot, roamCorpse, roamSynthetic);
+                    var roamSplinter = fullSweep
+                        ? waypointSystem.FindSweepPoint(squad, activeMain.CellCoords, agent, excludeForRoam)
+                        : waypointSystem.FindRoamSplinterForMember(agent.Position, searchCenter, squad, excludeForRoam,
+                            roamRadius, roamLooseLoot, roamContainerLoot, roamCorpse, roamSynthetic);
                     var localKillRoam = roamSplinter == null && waypointSystem.IsLocalKillRoam(agent, activeMain);
                     if (localKillRoam)
                     {
@@ -1054,7 +1092,7 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
                         splinterParent = squadObjective.Location;
                         _splinterScratch.Add(roamSplinter.Id);
                     }
-                    else if (localKillRoam || squadObjective.Location != null
+                    else if (fullSweep || localKillRoam || squadObjective.Location != null
                              && (finishedAnchorInRoam
                                  || (squadObjective.Location.Position - agent.Position).sqrMagnitude <= squadObjective.Location.RadiusSqr
                                  || squadObjective.Location.Category == WaypointCategory.Synthetic
@@ -1162,6 +1200,7 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
                     && agentObjective.SplinterParent == null && agentObjective.Status == ObjectiveStatus.None)
                     continue;
 
+                if (fullSweep && targetLoc != null) _splinterScratch.Add(targetLoc.Id);
                 agentObjective.Location = targetLoc;
                 agentObjective.SplinterParent = splinterParent;
                 agentObjective.DispatchTime = Time.time;
@@ -1436,9 +1475,9 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
                             main.LootValueStartedAt = now;
                             main.LootValueEnteredAt = now;
                             Orbit.Api.OrbitTelemetry.MainObjectivesRevision++;
-                            Log.Info($"{squad} LootValue main at {main.CellCoords} cell entered (member {i}) — {ServerConfig.MainObjectives.LootValueTimeoutSeconds:F0}s timeout armed, cleanup engaged");
+                            Log.Info($"{squad} LootValue main at {main.CellCoords} cell entered (member {i}), fullSweep={main.FullLootSweep}");
                             // Apply the per-POI coverage roll exactly once, on cell entry.
-                            waypointSystem.ApplyLootCoverageRollForCell(squad, main.CellCoords);
+                            if (!main.FullLootSweep) waypointSystem.ApplyLootCoverageRollForCell(squad, main.CellCoords);
                             LootMainEntry.Begin(squad, main, waypointSystem);
                             break;
                         }
@@ -1471,7 +1510,7 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
                         {
                             main.LootValueInterrupted = false;
                             Orbit.Api.OrbitTelemetry.MainObjectivesRevision++;
-                            Log.Info($"{squad} LootValue main at {main.CellCoords} resumed (engaged-time so far {main.LootValueElapsedEngaged:F0}s / {ServerConfig.MainObjectives.LootValueTimeoutSeconds:F0}s)");
+                            Log.Info($"{squad} LootValue main at {main.CellCoords} resumed (engaged-time so far {main.LootValueElapsedEngaged:F0}s)");
                         }
                     }
                     else
@@ -1486,7 +1525,7 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
                         }
                     }
 
-                    if (main.LootValueElapsedEngaged >= ServerConfig.MainObjectives.LootValueTimeoutSeconds)
+                    if (main.LootTimeoutReached(ServerConfig.MainObjectives.LootValueTimeoutSeconds))
                     {
                         main.Completed = true;
                         Log.Info($"{squad} LootValue main at {main.CellCoords} completed by engaged-time timeout ({main.LootValueElapsedEngaged:F0}s of in-cell non-combat looting)");
@@ -1498,10 +1537,11 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
                 // this gate a Main loot can complete "by cell- clean" even when no member ever set foot in
                 // the cell.
                 if (main.LootValueEnteredAt > 0f && main.LootValueLocalValidation
-                    && IsLootCellCleaned(squad, main.CellCoords))
+                    && IsLootCellCleaned(squad, main))
                 {
                     main.Completed = true;
-                    Log.Info($"{squad} LootValue main at {main.CellCoords} completed by cell-clean");
+                    if (main.FullLootSweep) LootContainerAction.ReevaluateLootDeparture(squad);
+                    Log.Info($"{squad} LootValue main at {main.CellCoords} completed by cell-clean (fullSweep={main.FullLootSweep})");
                     return;
                 }
                 break;
@@ -1516,8 +1556,9 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
         }
     }
 
-    private bool IsLootCellCleaned(Squad squad, Vector2Int cellCoords)
+    private bool IsLootCellCleaned(Squad squad, MainObjective main)
     {
+        var cellCoords = main.CellCoords;
         // Deferred path queries must finish before their candidates can be ruled out.
         if (waypointSystem.DispatchPending(squad)) return false;
         foreach (var member in squad.Members)
@@ -1529,6 +1570,11 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
         for (var i = 0; i < cell.Waypoints.Count; i++)
         {
             var loc = cell.Waypoints[i];
+            if (main.FullLootSweep)
+            {
+                if (waypointSystem.SweepPointOutstanding(squad, loc)) return false;
+                continue;
+            }
             if (loc.Category != WaypointCategory.ContainerLoot
                 && loc.Category != WaypointCategory.LooseLoot
                 && loc.Category != WaypointCategory.Corpse) continue;
@@ -1773,7 +1819,8 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
             // breaks the cycle). Squad-complete it and re-pick once; en-route failures keep their own
             // 3-strike blacklist path via completedCurrent=false. Corpses are completed by loot outcomes,
             // never by timer expiry or by selecting the same still-unlooted body again.
-            if (completedCurrent && newLocation != null && objective.Location != null
+            if (completedCurrent && WaypointSystem.EngagedLootSweep(squad) == null
+                && newLocation != null && objective.Location != null
                 && newLocation.Id == objective.Location.Id
                 && newLocation.Category != WaypointCategory.Corpse
                 && IsLootPoi(newLocation.Category))

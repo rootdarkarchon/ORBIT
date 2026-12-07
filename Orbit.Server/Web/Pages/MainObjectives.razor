@@ -22,6 +22,16 @@
         <OrbitSlider T="float" @bind-Value="Cfg.MainObjectives.LootWeightScale" Label="Loot weight" Min="0f" Max="5f" Step="0.1f" Fmt="0.#" />
     </SettingsCard>
 
+    <SettingsCard Title="Quest selection" OnReset="ResetQuestSelection">
+        <OrbitSwitch @bind-Value="Cfg.MainObjectives.IncludeModdedQuests" Label="Include modded quests"
+                     Tooltip="Allow squads to visit quest locations added by mods." />
+        <OrbitSwitch @bind-Value="Cfg.MainObjectives.BoostActivePlayerQuests" Label="Favor active player quests"
+                     Tooltip="Give extra weight to quests with a reachable step a human player in the raid still needs." />
+        <OrbitSlider T="float" @bind-Value="Cfg.MainObjectives.ActivePlayerQuestMultiplier" Label="Active player quest multiplier"
+                     Min="1f" Max="10f" Step="0.5f" Fmt="0.#" Unit="×" Disabled="@(!Cfg.MainObjectives.BoostActivePlayerQuests)"
+                     Tooltip="At 4×, an active quest gets four times its usual draw weight. At 1×, player progress has no effect." />
+    </SettingsCard>
+
     <SettingsCard Title="Pull strengths" OnReset="ResetPulls">
         <OrbitSlider T="float" @bind-Value="Cfg.MainObjectives.AttractionMagnitude" Label="Main pull strength"
                      Min="0f" Max="20f" Step="0.5f" Fmt="0.#"
@@ -32,9 +42,11 @@
     </SettingsCard>
 
     <SettingsCard Title="Timers and cooldowns" OnReset="ResetTimers">
+        <OrbitSlider T="float" @bind-Value="Cfg.MainObjectives.FullLootSweepChance" Label="Full area search chance" Fmt="P0" Min="0f" Max="1f" Step="0.01f"
+                     Tooltip="Chance per loot objective to search every accessible container and loose item in its cell. Item filters still apply. Full searches have no objective timer." />
         <OrbitSlider T="float" @bind-Value="Cfg.MainObjectives.LootValueTimeoutSeconds" Label="LootValue timeout" Unit="s"
                      Min="30f" Max="1800f" Step="30f" Fmt="0"
-                     Tooltip="Safety net: a LootValue objective auto-finishes after this many seconds of engaged time." />
+                     Tooltip="Safety net: a regular loot objective auto-finishes after this many seconds of engaged time." />
         <OrbitSlider T="float" @bind-Value="Cfg.MainObjectives.CombatCallerGraceSeconds" Label="Combat caller grace" Unit="s"
                      Min="0f" Max="60f" Step="1f" Fmt="0"
                      Tooltip="How long the rally-to-combat pull lingers after the last shots." />
@@ -64,7 +76,15 @@
 
 @code {
     // Only the fields shown on this page (ExtractOnAllCompleted and the time windows live on Extraction).
-    private void ResetPage() { ResetGoalSystem(); ResetPulls(); ResetTimers(); ResetMovement(); }
+    private void ResetPage() { ResetGoalSystem(); ResetQuestSelection(); ResetPulls(); ResetTimers(); ResetMovement(); }
+
+    private void ResetQuestSelection()
+    {
+        var d = new MainObjectivesConfig();
+        Cfg.MainObjectives.IncludeModdedQuests = d.IncludeModdedQuests;
+        Cfg.MainObjectives.BoostActivePlayerQuests = d.BoostActivePlayerQuests;
+        Cfg.MainObjectives.ActivePlayerQuestMultiplier = d.ActivePlayerQuestMultiplier;
+    }
 
     private void ResetGoalSystem()
     {
@@ -83,6 +103,7 @@
     private void ResetTimers()
     {
         var d = new MainObjectivesConfig();
+        Cfg.MainObjectives.FullLootSweepChance = d.FullLootSweepChance;
         Cfg.MainObjectives.LootValueTimeoutSeconds = d.LootValueTimeoutSeconds;
         Cfg.MainObjectives.CombatCallerGraceSeconds = d.CombatCallerGraceSeconds;
         Cfg.MainObjectives.PmcLootCellCooldownSeconds = d.PmcLootCellCooldownSeconds;

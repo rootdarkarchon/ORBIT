@@ -90,9 +90,11 @@ namespace Orbit.Entities
         public List<Agent> Members = new();
     }
     public enum MovementStatus { Moving, Stopped, Failed }
-    public class Movement { public bool HasPath => Status == MovementStatus.Moving; public float DoorInteractHoldUntil; public MovementStatus Status; }
+    public class Movement { public Vector3 Target; public Vector3[] Path; public bool HasPath => Status == MovementStatus.Moving; public float DoorInteractHoldUntil; public MovementStatus Status; }
     public partial class Agent
     {
+        public readonly StallPort Stuck = new();
+        public class StallPort { public StallPort Recovery => this; public StallPort Avoid => this; public void Add(Vector3 point) { } }
         public Agent(int id = 1) : base(id, []) { }
         public bool? SoloWoodsBunkerChoice;
         public bool SoloExtractRequested, IsDormant, IsActive = true;
@@ -118,7 +120,8 @@ namespace Orbit.Navigation
         public void Reset() { }
         public bool Find(Vector3 from, Vector3 target, out Vector3 point, out bool final, int retries,
             List<Vector3> history, bool floorAware, Func<Vector3, bool> allowedPoint,
-            Func<Vector3, bool> finalPoint, bool localAccess)
+            Func<Vector3, bool> finalPoint, bool localAccess, Vector3? onwardDestination = null,
+            Vector3? entranceShortcut = null, bool avoidRetracing = false)
         {
             point = target; RouteCorners = [from, target]; final = true;
             return finalPoint?.Invoke(target) ?? true;
@@ -138,7 +141,9 @@ namespace Orbit.Systems
     }
     public partial class WaypointSystem
     {
+        internal void RegisterUnlockedRoom(Agent actor, Door door) { }
         private string _mapId = "woods";
+        internal string RecordedMap => _mapId;
         private readonly FrameSearchQueue _dispatchQueue = new(clock: () => 0);
         public void Add(Waypoint point) => _exfilPoints.Add(point);
         internal bool TryOperationWork(IObjectiveWork work) => true;
@@ -161,13 +166,14 @@ namespace Orbit.Systems
     }
     public partial class MovementSystem
     {
+        private readonly WaypointSystem _waypointSystem = new();
         private readonly Dictionary<int, float> _doorInteractCooldown = new();
         private const float DoorInteractCooldownSeconds = 1.5f;
         public List<Vector3> Orders = new();
         public static void StopExfilApproach(Agent a) => a.Movement.Status = MovementStatus.Stopped;
         public static bool IsTravelPaused(Agent a) => false;
         public void MoveToByPath(Agent a, Vector3 point, bool sprint)
-        { Orders.Add(point); a.Movement.Status = MovementStatus.Moving; }
+        { Orders.Add(point); a.Movement.Target = point; a.Movement.Path = [a.Position, point]; a.Movement.Status = MovementStatus.Moving; }
         public bool TryFollowPreparedPath(Agent agent, Vector3 point, Vector3[] corners, bool sprint)
         {
             if (corners == null || corners.Length < 2) return false;

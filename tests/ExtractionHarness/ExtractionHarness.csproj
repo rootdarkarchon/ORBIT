@@ -7,7 +7,12 @@
     <GotoSource Condition="'$(GotoSource)' == ''">../../Orbit/Tasks/Actions/GotoObjectiveAction.cs</GotoSource>
   </PropertyGroup>
   <ItemGroup>
+    <None Update="VoronImonADDYS.tsv" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="OldGasPaths.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="WoodsLakePaths.txt" CopyToOutputDirectory="PreserveNewest" />
+    <Compile Include="../../Orbit/Navigation/MarkedRoomScope.cs" />
     <Compile Include="../../Shared/ZoneScope.cs;../../Shared/CustomsBackport.cs;../../Shared/FloorCatalog.cs;../../Shared/NativeFloorResolver.cs" />
+    <Compile Include="../../Orbit/Navigation/RecordedRouteLibrary.cs;../../Orbit/Navigation/RecordedRouteData.cs;../../Orbit/Navigation/D2TransitHints.cs" />
     <Compile Include="../../Orbit/Navigation/LootVisibility.cs" />
     <Compile Include="../../Orbit/Navigation/CorpseApproach.cs" />
     <Compile Include="../../Orbit/Navigation/WallLootApproach.cs" />
@@ -19,12 +24,16 @@
     <Compile Include="../../Orbit/Api/OrbitDoorEvents.cs" />
     <Compile Include="../../Orbit/Navigation/HermeticSwitchRecovery.cs" />
     <Compile Include="../../Orbit/Navigation/WoodsBunkerAccess.cs" />
+    <Compile Include="../../Orbit/Navigation/OldGasRailGate.cs" />
+    <Compile Include="../../Orbit/Navigation/WoodsLakeRoute.cs" />
     <Compile Include="../../Orbit/Navigation/OperationProgress.cs" />
     <Compile Include="../../Orbit/Navigation/OperationRoutePolicy.cs" />
     <Compile Include="../../Orbit/Navigation/OperationRouteSearch.cs" />
     <Compile Include="../../Orbit/Systems/VoronEntranceRoute.cs" />
     <Compile Include="../../Orbit/Systems/VoronLootApproach.cs" />
     <Compile Include="../../Orbit/Systems/ExfilApproach.cs" />
+    <Compile Include="../../Orbit/Systems/UnlockedDoorEntry.cs" />
+    <Compile Include="../../Orbit/Systems/WaypointUnlockedEntry.cs" />
     <Compile Include="../../Orbit/Systems/MovementSystem.BunkerGate.cs" />
     <Compile Include="../../Orbit/Systems/MovementFailureHistory.cs" />
     <Compile Include="../../Orbit/Navigation/AirdropVisibility.cs" Link="AirdropVisibility.cs" />
@@ -37,6 +46,9 @@
     <Using Include="Orbit.Entities.Player" Alias="Player" />
     <Using Include="Orbit.Entities.Bot" Alias="BotOwner" />
     <Compile Include="../../Orbit/Systems/AvoidPoints.cs" />
+    <Compile Include="../../Orbit/Systems/WaypointSystem.LootEdge.cs" />
+    <Compile Include="../../Orbit/Systems/DoorOpenRefusals.cs" />
+    <Compile Include="../../Orbit/Navigation/MemberWaypointRejections.cs" />
     <Compile Include="../../Orbit/Systems/OrbitMovementRecovery.cs" Link="OrbitMovementRecovery.cs" />
     <Compile Include="../NavigationHarness/Doubles.cs" Link="Doubles.cs" />
     <Compile Include="../../Orbit/Tasks/Actions/ExtractAction.cs" Link="ExtractAction.cs" />

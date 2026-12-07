@@ -110,7 +110,10 @@ public class OrbitManager
 
         WaypointSystem = new WaypointSystem(MapId, ZoneKey, Waypoints, botsController, humanPlayers);
         DoorSystem = new DoorSystem();
+        DoorSystem.AccessOpened += OnDoorAccessOpened;
         MovementSystem = new MovementSystem(NavJobExecutor, humanPlayers, WaypointSystem, DoorSystem);
+        if (string.Equals(ZoneKey, "bigmap", System.StringComparison.OrdinalIgnoreCase))
+            MovementSystem.RailGate = new OldGasRailGate(DoorSystem.Doors);
         LookSystem = new LookSystem();
         DormancySystem = new DormancySystem(MovementSystem, DoorSystem, botRoster);
 
@@ -132,6 +135,7 @@ public class OrbitManager
 
     public void Dispose()
     {
+        MovementSystem.RailGate?.Remove();
         BotExclusions.Dispose();
         foreach (var agent in _liveAgents) agent.LootHandler?.Retire();
         Orbit.Navigation.OperationSwitchReach.Reset();
@@ -143,6 +147,7 @@ public class OrbitManager
         Orbit.Patches.AirdropReleasedPatch.OnAirdropReleased -= OnAirdropReleased;
         try { _botsController.BotSpawner.OnBotRemoved -= OnBotRemoved; } catch { }
         try { DormancySystem?.Dispose(); } catch { }
+        DoorSystem.AccessOpened -= OnDoorAccessOpened;
         DoorSystem.Dispose();
         foreach (var task in ActionManager.Tasks)
             if (task is System.IDisposable disposable)
@@ -151,6 +156,11 @@ public class OrbitManager
         Orbit.Helpers.PerfMonitor.Finish(_liveAgents.Count, DormancySystem.DormantCount);
         Orbit.Looting.LootWorkBudget.Reset(false);
         Orbit.Helpers.DiagnosticCapture.Finish();
+    }
+
+    private void OnDoorAccessOpened(UnityEngine.Vector3 position)
+    {
+        foreach (var agent in _liveAgents) agent.AccessRejectedPoiIds.AccessOpenedNear(position);
     }
 
     private void OnAirdropReleased(EFT.Interactive.LootableContainer container, UnityEngine.Vector3 ground)

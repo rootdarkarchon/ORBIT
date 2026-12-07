@@ -129,7 +129,13 @@ public partial class WaypointSystem
         _cellSubSize = _cellSize / 2f;
 
         Log.Info("Gathering built in waypoints");
-        _waypointGatherer = new WaypointGatherer(_cellSize, botsController);
+        _waypointGatherer = new WaypointGatherer(_cellSize, botsController)
+        { GatherVoronRoom = string.Equals(RecordedMap, "Shoreline", System.StringComparison.OrdinalIgnoreCase) };
+        if (ServerConfig.MainObjectives.Enabled)
+        {
+            LoadQuestDestinations();
+            _waypointGatherer.HasQuestItemTarget = _questDestinations.ContainsKey;
+        }
         if (ServerConfig.Zones.QuestScavAttraction)
             _questScavs = new QuestScavAttraction(_mapId, ServerConfig.Zones.QuestScavRadius);
         var builtinWaypoints = _waypointGatherer.CollectBuiltinWaypoints(RegisterLandedAirdrop,
@@ -262,6 +268,7 @@ public partial class WaypointSystem
     /// <summary>Pump deferred work each frame and refresh player-dependent attractions every 30s.</summary>
     public void Update()
     {
+        UpdateLateQuestTriggers();
         PumpDispatchSearches();
         if (_objectiveWork.CanPump(Time.frameCount))
         {
@@ -670,7 +677,7 @@ public partial class WaypointSystem
     private readonly Dictionary<int, int> _lastLoggedOwnKillCorpse = new();
 
     /// <summary>
-    /// Returns the first reachable, unclaimed, non-blacklisted runtime Corpse waypoint that this squad is
+    /// Returns the nearest reachable, unclaimed, non-blacklisted runtime Corpse waypoint that this squad is
     /// credited with the kill on, or null if none exist.
     /// </summary>
     internal Waypoint TryPickOwnKillCorpse(Squad squad)
@@ -689,7 +696,10 @@ public partial class WaypointSystem
             if (!leaderIsPmc && !leaderIsPlayerScav && !leaderIsBotScav) return null;
         }
 
-        var leaderCell = WorldToCell(squad.Leader?.Bot?.Position ?? Vector3.zero);
+        var origin = squad.Leader?.Position ?? Vector3.zero;
+        var leaderCell = WorldToCell(origin);
+        Waypoint nearest = null;
+        var bestDistance = float.PositiveInfinity;
         foreach (var kvp in _corpseKillerSquadId)
         {
             if (kvp.Value != squad.Id) continue;
@@ -721,16 +731,18 @@ public partial class WaypointSystem
             }
             if (corpse == null) continue;
             if (corpse.Category != WaypointCategory.Corpse) continue;
-            if (!CanSelectMemberDoorTarget(squad, corpse)) continue;
+            var distance = (corpse.Position - origin).sqrMagnitude;
+            if (distance >= bestDistance || !CanSelectMemberDoorTarget(squad, corpse)) continue;
             if (!IsWaypointReachable(corpse, squad)) continue;
-            if (!_lastLoggedOwnKillCorpse.TryGetValue(squad.Id, out var lastLogged) || lastLogged != corpse.Id)
-            {
-                Log.Info($"RequestNear: {squad} bee-lining to own-kill corpse {corpse} (in cell {coords})");
-                _lastLoggedOwnKillCorpse[squad.Id] = corpse.Id;
-            }
-            return corpse;
+            nearest = corpse;
+            bestDistance = distance;
         }
-        return null;
+        if (nearest != null && (!_lastLoggedOwnKillCorpse.TryGetValue(squad.Id, out var logged) || logged != nearest.Id))
+        {
+            Log.Info($"RequestNear: {squad} heading to nearest eligible own kill {nearest} ({Mathf.Sqrt(bestDistance):F1}m)");
+            _lastLoggedOwnKillCorpse[squad.Id] = nearest.Id;
+        }
+        return nearest;
     }
 
     /// <summary>
@@ -738,7 +750,7 @@ public partial class WaypointSystem
     /// squad leader's, so a follower pulled off its kill is routed back without dragging the whole squad.
     /// Temporary claims and path failures do not consume the pending kill credit.
     /// </summary>
-    internal Waypoint TryGetOwnKillCorpseForAgent(Squad squad, Agent agent, int locId)
+    internal Waypoint TryGetOwnKillCorpseForAgent(Squad squad, Agent agent, int locId, float maxDistanceSquared = float.PositiveInfinity)
     {
         if (squad == null || agent == null || locId == 0) return null;
         if (!WasCorpseKilledBySquad(locId, squad.Id)) return null;
@@ -763,14 +775,16 @@ public partial class WaypointSystem
         {
             if (cell.Waypoints[i].Id == locId) { corpse = cell.Waypoints[i]; break; }
         }
-        if (corpse == null || corpse.Category != WaypointCategory.Corpse) return null;
+        if (corpse == null || corpse.Category != WaypointCategory.Corpse
+            || (corpse.Position - agent.Position).sqrMagnitude >= maxDistanceSquared) return null;
         if (!IsWaypointReachable(corpse, squad)) return null;
         return corpse;
     }
 
     internal Waypoint TryGetNextOwnKillCorpseForAgent(Squad squad, Agent agent)
     {
-        // FIFO preserves a route already being worked when another Ghost kill arrives.
+        Waypoint nearest = null;
+        var bestDistance = float.PositiveInfinity;
         // Only definitive outcomes consume credit; a claim or a temporary path failure can clear later.
         var pending = agent.OwnKillCorpseIds;
         for (var i = 0; i < pending.Count;)
@@ -782,25 +796,61 @@ public partial class WaypointSystem
                 pending.RemoveAt(i);
                 continue;
             }
-            var corpse = TryGetOwnKillCorpseForAgent(squad, agent, id);
-            if (corpse != null) return corpse;
+            var corpse = TryGetOwnKillCorpseForAgent(squad, agent, id, bestDistance);
+            if (corpse != null)
+            {
+                bestDistance = (corpse.Position - agent.Position).sqrMagnitude;
+                nearest = corpse;
+            }
             i++;
         }
-        return null;
+        return nearest;
     }
 
-    /// <summary>
-    /// Raycast from the squad leader's eye position to the corpse, using the same HighPolyWithTerrainMask BSG
-    /// bots use for cover/vision checks. Returns true if nothing blocks the line.
-    /// </summary>
-    private static bool HasLineOfSightToCorpse(Squad squad, Waypoint corpse)
+    private bool CanDiscoverCorpse(Squad squad, Waypoint point)
     {
-        var leader = squad?.Leader?.Bot;
-        if (leader?.LookSensor == null) return false;
-        var start = leader.LookSensor.HeadPoint;
-        var direction = corpse.Position - start;
-        var blocked = Physics.Raycast(start, direction, direction.magnitude, LayersMaskController.HighPolyWithTerrainMask);
-        return !blocked;
+        if (point.Category != WaypointCategory.Corpse || !ServerConfig.Loot.CorpseRequiresSightOrSquadKill)
+            return true;
+        if (squad == null) return false;
+        if (WasCorpseKilledBySquad(point.Id, squad.Id)) return true;
+
+        foreach (var member in squad.Members)
+            if (CanSeeCorpse(member, point)) return true;
+        return false;
+    }
+
+    private static bool CanSeeCorpse(Agent member, Waypoint point)
+    {
+        var bot = member?.Bot;
+        if (bot == null || bot.IsDead || bot.LookSensor == null
+            || point.Target is not Corpse body || body == null) return false;
+
+        var target = LootVisibility.Target(body);
+        var sensor = bot.LookSensor;
+        var eyes = member.IsDormant ? member.Position + Vector3.up : sensor.HeadPoint;
+        var offset = target - eyes;
+        var range = ServerConfig.Loot.DetectDistance;
+        if (offset.sqrMagnitude > range * range) return false;
+
+        // A sleeping body's sensor is not updated while its simulated position advances.
+        var facing = bot.LookDirection;
+        var movement = member.Movement;
+        if (member.IsDormant && movement.HasPath && movement.Status == MovementStatus.Moving
+            && (uint)movement.CurrentCorner < (uint)movement.Path.Length)
+        {
+            var heading = movement.Path[movement.CurrentCorner] - member.Position;
+            if (heading.sqrMagnitude > .01f) facing = heading.normalized;
+        }
+        var cos = bot.NightVision?.UsingNow == true ? sensor.VISIBLE_ANGLE_NIGHTVISION
+            : bot.BotLight?.IsEnable == true ? sensor.VISIBLE_ANGLE_LIGHT : sensor.VISIBLE_ANGLE;
+        if (facing.sqrMagnitude < .0001f || Vector3.Dot(facing, offset.normalized) < cos) return false;
+
+        // The visibility mask excludes bodies, but includes closed doors and both collision meshes.
+        // Test both directions because a partition mesh can have only one collidable face.
+        int mask = LayersMaskController.HighPolyWithTerrainMask | LayersMaskController.LowPolyColliderLayerMask
+            | (1 << LayersMaskController.DoorLayer);
+        return !Physics.Linecast(eyes, target, mask, QueryTriggerInteraction.Ignore)
+            && !Physics.Linecast(target, eyes, mask, QueryTriggerInteraction.Ignore);
     }
 
     /// <summary>
@@ -822,13 +872,9 @@ public partial class WaypointSystem
         return false;
     }
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static bool CorpseRequiresSightOrSquadKillForSquad(Squad squad)
-        => ServerConfig.Loot.CorpseRequiresSightOrSquadKill;
-
     /// <summary>
     /// Looks for an unlooted Corpse waypoint any squad member can see within <see
-    /// cref="ServerConfig.LootSection.DetectDistance"/>. Returns the first match or null if no opportunistic loot target
+    /// cref="ServerConfig.LootSection.DetectDistance"/>. Returns the closest visible match or null if no opportunistic loot target
     /// exists.
     /// </summary>
     public Waypoint TryFindOpportunisticCorpse(Squad squad)
@@ -840,6 +886,8 @@ public partial class WaypointSystem
 
         var maxDist = ServerConfig.Loot.DetectDistance;
         var maxDistSqr = maxDist * maxDist;
+        var bestDistance = float.PositiveInfinity;
+        Waypoint nearest = null;
 
         for (var m = 0; m < squad.Members.Count; m++)
         {
@@ -884,20 +932,18 @@ public partial class WaypointSystem
                         if (_claims.ContainsKey(loc.Id)) continue;
 
                         var delta = loc.Position - memberPos;
-                        if (delta.sqrMagnitude > maxDistSqr) continue;
+                        var distance = delta.sqrMagnitude;
+                        if (distance > maxDistSqr || distance >= bestDistance) continue;
 
-                        // LoS raycast from this member's head to the corpse.
-                        var head = member.Bot.LookSensor.HeadPoint;
-                        var dir = loc.Position - head;
-                        var blocked = Physics.Raycast(head, dir, dir.magnitude, LayersMaskController.HighPolyWithTerrainMask);
-                        if (blocked) continue;
+                        if (!CanSeeCorpse(member, loc)) continue;
 
-                        return loc;
+                        nearest = loc;
+                        bestDistance = distance;
                     }
                 }
             }
         }
-        return null;
+        return nearest;
     }
 
     /// <summary>
@@ -1000,6 +1046,7 @@ public partial class WaypointSystem
                             && squad.RecentlyVisitedPoiCooldowns.TryGetValue(loc.Id, out var visitExpiry)
                             && Time.time < visitExpiry) continue;
                     }
+                    if (!CanDiscoverCorpse(squad, loc)) continue;
                     var weight = ScopedWaypointWeight(squad, loc);
                     candidates += weight;
                     if (Random.value * candidates < weight) best = loc;
@@ -1096,6 +1143,7 @@ public partial class WaypointSystem
                     if (IsSquadKnownUnreachable(squad, loc.Id)) continue;
                     var distSqr = (loc.Position - mainObjective.Position).sqrMagnitude;
                     if (distSqr > radSqr) continue;
+                    if (!CanDiscoverCorpse(squad, loc)) continue;
                     if (loc.Category != mainObjective.Category)
                     {
                         if (distSqr < bestDiffDist)
@@ -1291,6 +1339,7 @@ public partial class WaypointSystem
                     if (IsSquadKnownUnreachable(squad, loc.Id)) continue;
                     var distSqr = (loc.Position - botPos).sqrMagnitude;
                     if (distSqr > radSqr) continue;
+                    if (!CanDiscoverCorpse(squad, loc)) continue;
                     if (distSqr < bestAnyDist)
                     {
                         bestAnyDist = distSqr;
@@ -1866,7 +1915,7 @@ public partial class WaypointSystem
     /// assigns it to the squad. Returns true and outputs the new floor Y when re-rolled, false otherwise.
     /// </summary>
     private bool RerollFloorIfExhausted(Squad squad, Vector2Int coords, List<Waypoint> waypoints,
-        bool? squadIsPmc, bool hasBlacklist, bool lootCooldownActive, bool corpseGate,
+        bool? squadIsPmc, bool hasBlacklist, bool lootCooldownActive,
         float tolerance, HashSet<float> exhaustedFloors, out float newFloorY)
     {
         newFloorY = 0f;
@@ -1889,9 +1938,7 @@ public partial class WaypointSystem
             if (hasBlacklist && squad.CompletedPoiIds.Contains(loc.Id)) continue;
             if (squad.RecentlyVisitedPoiCooldowns.TryGetValue(loc.Id, out var visitExpiry) && nowForVisitCheck < visitExpiry) continue;
             if (lootCooldownActive && IsLootCategory(loc.Category)) continue;
-            if (corpseGate && loc.Category == WaypointCategory.Corpse
-                && !WasCorpseKilledBySquad(loc.Id, squad.Id)
-                && !HasLineOfSightToCorpse(squad, loc)) continue;
+            if (!CanDiscoverCorpse(squad, loc)) continue;
             if (RequiresReachabilityCheck(loc.Category) && !IsWaypointReachable(loc, squad)) continue;
             if (!CanSelectMemberDoorTarget(squad, loc)) continue;
             if (HasFailedDoorOnPath(squad, loc)) continue;
@@ -1970,7 +2017,6 @@ public partial class WaypointSystem
             // become valid again).
             var lootCooldownActive = IsLootCooldownActive(entity, coords)
                                      && !CellHasRuntimeLootPoi(cell);
-            var corpseGate = CorpseRequiresSightOrSquadKillForSquad(squad);
             var waypoints = cell.Waypoints;
             var zoneFloor = ZoneFloorForCell(squad, coords);
 
@@ -1983,7 +2029,9 @@ public partial class WaypointSystem
             var floorFilterActive = floorTolerance > 0f && floorY.HasValue;
 
             // Strong bias toward "the body I dropped" — if this cell contains a runtime corpse this squad is
-            // credited with the kill on, pick it first.
+            // credited with the kill on, pick the nearest eligible one.
+            Waypoint nearestBody = null;
+            var nearestBodyDistance = float.PositiveInfinity;
             for (var i = 0; i < waypoints.Count; i++)
             {
                 var loc = waypoints[i];
@@ -1998,9 +2046,12 @@ public partial class WaypointSystem
                 if (_claims.ContainsKey(loc.Id)) continue;
                 if (HasFailedDoorOnPath(squad, loc)) continue;
                 if (!CanSelectMemberDoorTarget(squad, loc)) continue;
-                Log.Debug($"PickFromCell: {squad} priority-picked own kill {loc}");
-                return loc;
+                var distance = (loc.Position - squad.Leader.Position).sqrMagnitude;
+                if (distance >= nearestBodyDistance || !IsWaypointReachable(loc, squad)) continue;
+                nearestBody = loc;
+                nearestBodyDistance = distance;
             }
+            if (nearestBody != null) return nearestBody;
 
             // Main-anchor priority pick. If a waypoint in this cell is the anchor of one of the squad's
             // pending Main objectives, pick THAT before falling back to the random reservoir sample.
@@ -2009,6 +2060,7 @@ public partial class WaypointSystem
                 var loc = waypoints[i];
                 if (!MatchesDestinationFloor(zoneFloor, loc)) continue;
                 if (!IsWaypointMainAnchorOfSquad(squad, loc)) continue;
+                if (!CanDiscoverCorpse(squad, loc)) continue;
                 // Apply the standard hard filters before priority-picking.
                 if (loc.Category == WaypointCategory.Exfil
                     && (!squad.ExtractRequested || loc != squad.NearestExfilCached)) continue;
@@ -2085,9 +2137,7 @@ public partial class WaypointSystem
                     skippedLootCooldown++;
                     continue;
                 }
-                if (corpseGate && loc.Category == WaypointCategory.Corpse
-                    && !WasCorpseKilledBySquad(loc.Id, squad.Id)
-                    && !HasLineOfSightToCorpse(squad, loc))
+                if (!CanDiscoverCorpse(squad, loc))
                 {
                     skippedCorpseHidden++;
                     continue;
@@ -2147,7 +2197,7 @@ public partial class WaypointSystem
                 var tracker = exhaustedFloors ?? _exhaustedFloorsScratch;
                 if (exhaustedFloors == null) tracker.Clear();
                 tracker.Add(floorY.Value);
-                if (RerollFloorIfExhausted(squad, coords, waypoints, squadIsPmc, hasBlacklist, lootCooldownActive, corpseGate, floorTolerance, tracker, out var newFloorY))
+                if (RerollFloorIfExhausted(squad, coords, waypoints, squadIsPmc, hasBlacklist, lootCooldownActive, floorTolerance, tracker, out var newFloorY))
                 {
                     floorY = newFloorY;
                     return PickFromCell(in cell, entity, coords, tracker);
@@ -2173,9 +2223,7 @@ public partial class WaypointSystem
                 if (squad.RecentlyVisitedPoiCooldowns.TryGetValue(loc.Id, out var fallbackVisitExpiry)
                     && nowForVisitCheck < fallbackVisitExpiry) continue;
                 if (lootCooldownActive && IsLootCategory(loc.Category)) continue;
-                if (corpseGate && loc.Category == WaypointCategory.Corpse
-                    && !WasCorpseKilledBySquad(loc.Id, squad.Id)
-                    && !HasLineOfSightToCorpse(squad, loc)) continue;
+                if (!CanDiscoverCorpse(squad, loc)) continue;
                 if (IsSquadKnownUnreachable(squad, loc.Id)) continue;
                 if (_cachedDispatchPick && RequiresReachabilityCheck(loc.Category) && !_pathReachable.Contains(loc.Id)) continue;
                 if (!SquadCanUseWaypoint(squad, squadIsPmc, loc)) continue;
@@ -2235,11 +2283,14 @@ public partial class WaypointSystem
         return NavMesh.CalculatePath(from, to, NavMesh.AllAreas, path);
     }
 
-    private bool IsWaypointReachable(Waypoint loc, Squad squad, Vector3? memberOrigin = null)
+    private bool IsWaypointReachable(Waypoint loc, Squad squad, Vector3? memberOrigin = null, Agent member = null)
     {
         var squadId = squad?.Id ?? -1;
+        // A member testing a physical pickup can be on a different island or side
+        // of a partition from the leader. Its negative result is stored per member.
+        bool personalLootRoute = member != null && loc.Category is WaypointCategory.LooseLoot or WaypointCategory.ContainerLoot;
         HashSet<int> unreachableForSquad = null;
-        if (squadId >= 0
+        if (!personalLootRoute && squadId >= 0
             && _squadUnreachable.TryGetValue(squadId, out unreachableForSquad)
             && unreachableForSquad.Contains(loc.Id))
         {
@@ -2269,6 +2320,7 @@ public partial class WaypointSystem
         // A partial approach from the power station facade stops too far from the lock
         // for the generic endpoint test. Only actual loot inside Voron's room gets this door.
         loc.VoronLootDoor = VoronLootApproach.RoomDoor(loc, _voronLootDoor);
+        if (member != null && reachable && DeferCrossingLoot(member, loc, origin, corners)) return false;
         if (reachable)
         {
             VoronLootApproach.IncludeLock(ref loc.LockedDoorsOnPath, loc.VoronLootDoor);
@@ -2314,7 +2366,7 @@ public partial class WaypointSystem
         // No global removal: mark for THIS squad only. The old code queued the waypoint for global removal
         // here, which meant a single squad with a bad spawn leader could purge waypoints that were perfectly
         // reachable from every other squad.
-        if (squadId >= 0)
+        if (!personalLootRoute && squadId >= 0)
         {
             if (unreachableForSquad == null)
             {
@@ -2323,7 +2375,7 @@ public partial class WaypointSystem
             }
             unreachableForSquad.Add(loc.Id);
         }
-        Log.Debug($"{loc.Category} {loc} unreachable from {squad?.Leader} pos {origin} (path status={path.status}, member={memberOrigin.HasValue}); per-squad cache, not globally purged");
+        Log.Debug($"{loc.Category} {loc} unreachable from {member ?? squad?.Leader} pos {origin} (path status={path.status}, personalLootRoute={personalLootRoute})");
         return false;
     }
 
