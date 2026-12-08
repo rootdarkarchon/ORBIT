@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
+using EFT;
 using Orbit.Entities;
 using Orbit.Helpers;
 using UnityEngine;
@@ -16,6 +17,7 @@ public class LookSystem
 {
     private const float MoveLookAheadDistSqr = 1.5f;
     private const float MoveTargetProxmityDistSqr = 1f;
+    private const float HoldRotateSpeed = 180f;
 
     public static void Update(List<Agent> liveAgents)
     {
@@ -41,7 +43,10 @@ public class LookSystem
                 continue;
 
             if (!movement.HasPath || (movement.Path[^1] - agent.Position).sqrMagnitude <= MoveTargetProxmityDistSqr)
+            {
+                HoldLevelLook(agent);
                 continue;
+            }
 
             var fwdPoint = PathHelper.CalcForwardPoint(movement.Path, agent.Position, movement.CurrentCorner, MoveLookAheadDistSqr);
             var lookDirection = fwdPoint - agent.Position;
@@ -50,6 +55,25 @@ public class LookSystem
                 bot.Steering.LookToDirection(watchDirection, 145f);
             else bot.Steering.LookToDirection(lookDirection, 540f);
         }
+    }
+
+    /// <summary>
+    /// Keeps an agent that has neither a path nor a look target looking level along its current heading. ORBIT stops the
+    /// builtin mover, so <c>BotOwner.Destination</c> (<c>Mover.TargetPoint</c>) stays empty, and <c>BotOwner.FixedUpdate</c> still runs
+    /// <c>BotSteering.Steering()</c>: in the default <see cref="EBotSteering.ToDestPoint"/> mode it then never assigns
+    /// <c>_lookDirection</c>, which keeps its initial <c>Vector3.one</c>. The bot's pitch would lock at -35 degrees (looking up)
+    /// and its yaw drift to 45 degrees for as long as it has nothing to follow or watch. <c>Direction</c> mode with a horizontal
+    /// direction levels the pitch (<c>SetYAngle(0)</c>) and holds the yaw. The mode switch is the once-only trigger: every later look
+    /// call sets its own mode, so this does nothing again until something puts the steering back on <c>ToDestPoint</c>.
+    /// </summary>
+    private static void HoldLevelLook(Agent agent)
+    {
+        var steering = agent.Bot.Steering;
+        if (steering.SteeringMode != EBotSteering.ToDestPoint)
+            return;
+
+        // Player.Rotation.x is the yaw BotSteering.SetXAngle compares against atan2(dir.x, dir.z), so this direction turns the bot by zero.
+        steering.LookToDirection(Quaternion.Euler(0f, agent.Player.Rotation.x, 0f) * Vector3.forward, HoldRotateSpeed);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

@@ -110,8 +110,9 @@ namespace Orbit.Entities
     {
         public int Calls;
         public Vector3 Direction;
-        public void LookToDirection(Vector3 direction, float speed) { Direction = direction; Calls++; }
-        public void LookToPoint(Vector3 point, float speed) { Direction = point; Calls++; }
+        public EFT.EBotSteering SteeringMode;
+        public void LookToDirection(Vector3 direction, float speed) { Direction = direction; SteeringMode = EFT.EBotSteering.Direction; Calls++; }
+        public void LookToPoint(Vector3 point, float speed) { Direction = point; SteeringMode = EFT.EBotSteering.ToCustomPoint; Calls++; }
     }
     public class Bot
     {
@@ -119,7 +120,7 @@ namespace Orbit.Entities
         public AiData AIData = new(); public Profile Profile = new(); public Steering Steering = new();
     }
     public class Physical { public bool Sprinting; }
-    public class Player { public Physical Physical = new(); }
+    public class Player { public Physical Physical = new(); public Vector2 Rotation; }
     public class Assignment { public object Task = new Orbit.Tasks.Actions.GotoObjectiveAction(); }
     public class Agent
     {
@@ -145,4 +146,8 @@ namespace Orbit.Helpers
 namespace Orbit
 {
     public static class Log { public static bool InfoEnabled; public static int Lines; public static void Info(string line) { Lines++; } }
+}
+namespace EFT
+{
+    public enum EBotSteering { ToDestPoint, ToMovingDirection, ToCustomPoint, Direction }
 }

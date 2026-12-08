@@ -95,6 +95,18 @@ Check(follower.Bot.Steering.Calls == calls, "inactive bot receives no steering c
 follower.IsActive = true; follower.Look.Target = new(8, 2, 8); LookSystem.Update([follower]);
 Check(follower.Bot.Steering.Calls == calls && follower.Look.Target.Value.x == 8, "interaction look is not overwritten");
 
+// An agent with neither path nor look target must never stay on BotSteering's default ToDestPoint mode (its _lookDirection starts at Vector3.one).
+group = Group(); follower = group[1]; follower.Movement.Path = null; follower.Player.Rotation = new(90, -35);
+LookSystem.Update([follower]);
+Check(follower.Bot.Steering.SteeringMode == EFT.EBotSteering.Direction && follower.Bot.Steering.Calls == 1, "idle agent leaves the default steering mode");
+Check(Near(follower.Bot.Steering.Direction, new(1, 0, 0)), "idle agent looks level along its current yaw");
+LookSystem.Update([follower]);
+Check(follower.Bot.Steering.Calls == 1, "a held look is issued once, not every frame");
+follower = Group()[1]; follower.Movement.Path = null; follower.IsDormant = true; LookSystem.Update([follower]);
+Check(follower.Bot.Steering.Calls == 0, "dormant idle agent receives no steering commands");
+follower = Group()[1]; follower.Movement.Path = null; follower.IsActive = false; LookSystem.Update([follower]);
+Check(follower.Bot.Steering.Calls == 0, "agent outside ORBIT's layer is left to the layer that drives it");
+
 group = Group(); follower = group[1]; Prepare(follower, sprint: true);
 Check(!SquadTravel.TryLook(follower, out _), "sprint request keeps forward vision");
 Prepare(follower); follower.Player.Physical.Sprinting = true;
