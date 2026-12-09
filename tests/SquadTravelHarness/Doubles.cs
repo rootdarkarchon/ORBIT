@@ -111,8 +111,12 @@ namespace Orbit.Entities
         public int Calls;
         public Vector3 Direction;
         public EFT.EBotSteering SteeringMode;
+        public Vector3 LookDirection = new(1, 1, 1);
+        /// <summary>Stands in for BotOwner.FixedUpdate: Direction mode applies the commanded direction to the live look vector.</summary>
+        public void Tick() { if (SteeringMode == EFT.EBotSteering.Direction) LookDirection = Direction; }
         public void LookToDirection(Vector3 direction, float speed) { Direction = direction; SteeringMode = EFT.EBotSteering.Direction; Calls++; }
         public void LookToPoint(Vector3 point, float speed) { Direction = point; SteeringMode = EFT.EBotSteering.ToCustomPoint; Calls++; }
+        public void LookToMovingDirection() { SteeringMode = EFT.EBotSteering.ToMovingDirection; Calls++; }
     }
     public class Bot
     {

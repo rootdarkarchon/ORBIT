@@ -18,6 +18,8 @@ public class LookSystem
     private const float MoveLookAheadDistSqr = 1.5f;
     private const float MoveTargetProxmityDistSqr = 1f;
     private const float HoldRotateSpeed = 180f;
+    private const float MinDirectionSqr = 1e-6f;
+    private const float LevelSlopeSqr = 1e-6f;
 
     public static void Update(List<Agent> liveAgents)
     {
@@ -50,6 +52,13 @@ public class LookSystem
 
             var fwdPoint = PathHelper.CalcForwardPoint(movement.Path, agent.Position, movement.CurrentCorner, MoveLookAheadDistSqr);
             var lookDirection = fwdPoint - agent.Position;
+            if (lookDirection.sqrMagnitude <= MinDirectionSqr)
+            {
+                // LookToDirection ignores a zero direction but still switches to Direction mode, which would then replay the stale (default) custom direction.
+                LookLevel(agent);
+                continue;
+            }
+
             lookDirection.Normalize();
             if (SquadTravel.TryLook(agent, out var watchDirection))
                 bot.Steering.LookToDirection(watchDirection, 145f);
@@ -60,20 +69,36 @@ public class LookSystem
     /// <summary>
     /// Keeps an agent that has neither a path nor a look target looking level along its current heading. ORBIT stops the
     /// builtin mover, so <c>BotOwner.Destination</c> (<c>Mover.TargetPoint</c>) stays empty, and <c>BotOwner.FixedUpdate</c> still runs
-    /// <c>BotSteering.Steering()</c>: in the default <see cref="EBotSteering.ToDestPoint"/> mode it then never assigns
-    /// <c>_lookDirection</c>, which keeps its initial <c>Vector3.one</c>. The bot's pitch would lock at -35 degrees (looking up)
-    /// and its yaw drift to 45 degrees for as long as it has nothing to follow or watch. <c>Direction</c> mode with a horizontal
-    /// direction levels the pitch (<c>SetYAngle(0)</c>) and holds the yaw. The mode switch is the once-only trigger: every later look
-    /// call sets its own mode, so this does nothing again until something puts the steering back on <c>ToDestPoint</c>.
+    /// <c>BotSteering.Steering()</c>. Its live look vector <c>_lookDirection</c> starts at <c>Vector3.one</c> and only gets replaced
+    /// when a mode computes it: <c>ToDestPoint</c> needs a destination, <c>ToMovingDirection</c> copies the mover's stale
+    /// <c>DirCurPoint</c> (also <c>Vector3.one</c>), <c>Direction</c> copies a custom direction that may never have been set. In every
+    /// such case the pitch locks at -35 degrees (looking up) and the yaw at 45 degrees for as long as nothing else looks. So the look is
+    /// re-asserted level whenever the live vector is not level, whichever mode holds it. <c>ToCustomPoint</c> is exempt: it recomputes the
+    /// vector from its point every tick (loot inspection calls it without a <c>Look.Target</c>). A level vector is never touched, so a settled
+    /// agent costs one property read; the call repeats only until the next <c>FixedUpdate</c> has applied it.
     /// </summary>
     private static void HoldLevelLook(Agent agent)
     {
         var steering = agent.Bot.Steering;
-        if (steering.SteeringMode != EBotSteering.ToDestPoint)
+        if (steering.SteeringMode == EBotSteering.ToCustomPoint || IsLevel(steering.LookDirection))
             return;
 
+        LookLevel(agent);
+    }
+
+    /// <summary>
+    /// True when <paramref name="direction"/> has a horizontal part and its pitch is under about 0.06 degrees.
+    /// </summary>
+    private static bool IsLevel(Vector3 direction)
+    {
+        var flatSqr = direction.x * direction.x + direction.z * direction.z;
+        return flatSqr > MinDirectionSqr && direction.y * direction.y <= LevelSlopeSqr * flatSqr;
+    }
+
+    private static void LookLevel(Agent agent)
+    {
         // Player.Rotation.x is the yaw BotSteering.SetXAngle compares against atan2(dir.x, dir.z), so this direction turns the bot by zero.
-        steering.LookToDirection(Quaternion.Euler(0f, agent.Player.Rotation.x, 0f) * Vector3.forward, HoldRotateSpeed);
+        agent.Bot.Steering.LookToDirection(Quaternion.Euler(0f, agent.Player.Rotation.x, 0f) * Vector3.forward, HoldRotateSpeed);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

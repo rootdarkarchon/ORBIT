@@ -41,7 +41,7 @@ Big thanks to **darkarchon** for the door and ledge fixes, smarter magazine hand
 - **Control after a fight.** With COMET installed, ORBIT can resume as soon as combat control is released. ORBIT-managed bots no longer switch to Tarkov's extraction action in the gap after a kill.
 - **Doors and ledges.** Bots can open a shut door that stalls their route and try a way around an unsafe ledge. A bot that loses ground support can recover to a verified patch of floor.
 - **Weapon swaps.** Reloading uses the weapon now in the slot after a swap. ORBIT also yields an ongoing swap when combat takes priority.
-- **Idle gaze.** A bot with no route and no look target keeps looking level along its heading. Before, it could stare 35 degrees upwards and slowly turn away for minutes.
+- **Idle gaze.** A bot with no route and no look target keeps looking level along its heading. Before, it could stare 35 degrees upwards and slowly turn away for minutes. The look is repaired again whenever it is left pointing up, including right after another mod hands the bot back.
 
 ## Performance
 

@@ -100,8 +100,27 @@ group = Group(); follower = group[1]; follower.Movement.Path = null; follower.Pl
 LookSystem.Update([follower]);
 Check(follower.Bot.Steering.SteeringMode == EFT.EBotSteering.Direction && follower.Bot.Steering.Calls == 1, "idle agent leaves the default steering mode");
 Check(Near(follower.Bot.Steering.Direction, new(1, 0, 0)), "idle agent looks level along its current yaw");
+follower.Bot.Steering.Tick(); LookSystem.Update([follower]);
+Check(follower.Bot.Steering.Calls == 1, "a level look is issued once, not every frame");
+// A default (1,1,1) live look is repaired whatever mode holds it, but a legitimately level look in any mode is left alone.
+foreach (var mode in new[] { EFT.EBotSteering.Direction, EFT.EBotSteering.ToMovingDirection, EFT.EBotSteering.ToDestPoint })
+{
+    follower = Group()[1]; follower.Movement.Path = null; follower.Player.Rotation = new(90, -35);
+    follower.Bot.Steering.SteeringMode = mode;
+    LookSystem.Update([follower]);
+    Check(follower.Bot.Steering.Calls == 1 && follower.Bot.Steering.SteeringMode == EFT.EBotSteering.Direction && Near(follower.Bot.Steering.Direction, new(1, 0, 0)),
+        $"stale default look held by {mode} is repaired level");
+    follower.Bot.Steering.SteeringMode = mode; follower.Bot.Steering.LookDirection = new(0, 0, 1); follower.Bot.Steering.Calls = 0;
+    LookSystem.Update([follower]);
+    Check(follower.Bot.Steering.Calls == 0, $"a level look held by {mode} is not touched");
+}
+follower = Group()[1]; follower.Movement.Path = null; follower.Bot.Steering.SteeringMode = EFT.EBotSteering.ToCustomPoint;
 LookSystem.Update([follower]);
-Check(follower.Bot.Steering.Calls == 1, "a held look is issued once, not every frame");
+Check(follower.Bot.Steering.Calls == 0, "a point look recomputes its own vector and is left alone");
+follower = Group()[1]; follower.Movement.Path = [new(0, 0, 20), new(5, 0, 20)]; follower.Position = new(0, 0, 20);
+follower.Movement.CurrentCorner = 0; follower.Bot.Steering.SteeringMode = EFT.EBotSteering.ToMovingDirection; follower.Player.Rotation = new(90, 0);
+LookSystem.Update([follower]);
+Check(follower.Bot.Steering.SteeringMode == EFT.EBotSteering.Direction && Near(follower.Bot.Steering.Direction, new(1, 0, 0)), "a zero look-ahead is never normalised into Direction mode");
 follower = Group()[1]; follower.Movement.Path = null; follower.IsDormant = true; LookSystem.Update([follower]);
 Check(follower.Bot.Steering.Calls == 0, "dormant idle agent receives no steering commands");
 follower = Group()[1]; follower.Movement.Path = null; follower.IsActive = false; LookSystem.Update([follower]);
