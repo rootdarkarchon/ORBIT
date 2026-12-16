@@ -15,6 +15,13 @@ namespace Orbit
 namespace Orbit.Interop
 {
     internal enum HandoffCapabilities { Recovery = 1 }
+    internal static class InkBridge
+    {
+        internal static readonly HashSet<string> InkBots = new();
+        internal static readonly HashSet<string> Controlled = new();
+        internal static bool IsInkBot(string profileId) => profileId != null && InkBots.Contains(profileId);
+        internal static bool IsControlled(string profileId) => profileId != null && Controlled.Contains(profileId);
+    }
 }
 namespace Orbit.Sain
 {

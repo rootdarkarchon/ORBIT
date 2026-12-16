@@ -55,8 +55,9 @@ public class OrbitBrainLayer : CustomLayer
     private readonly System.Action _restoreControl;
     private readonly BaseBrain _brain;
 
-    // Tracks SAIN combat layer state from OnLayerChanged. Replaces BotOwner.Memory.LastEnemyTimeSeen which
-    // SAIN keeps fresh long past actual combat (sticky enemy memory), trapping ORBIT off.
+    // Tracks SAIN/INK combat state from OnLayerChanged and from every IsActive poll (INK can release a bot without
+    // a layer change). Replaces BotOwner.Memory.LastEnemyTimeSeen which SAIN keeps fresh long past actual combat
+    // (sticky enemy memory), trapping ORBIT off.
     private const string SainCombatLayerName = "SAIN : Combat Layer";
     private bool _sainCombatActive;
     private float _sainCombatEndedAt = float.NegativeInfinity;
@@ -372,6 +373,7 @@ public class OrbitBrainLayer : CustomLayer
         if (_excluded || _agent == null || Orbit.Api.OrbitBotControl.IsBotExcluded(BotOwner)
             || !_orbit.BotExclusions.IsCurrentLayer(BotOwner, _restoreControl)
             || !ReferenceEquals(_brain, BotOwner.Brain.BaseBrain)) return false;
+        ReadCombatLive();
         // A sleeper never hands its inactive body to BSG. Healing and combat cannot happen on it, and
         // when the meds gate below let PatrolAssault take a dormant bot, BSG started a first aid on a
         // body whose animator was off: Medecine.Using stayed stuck and the bot could not walk a single
@@ -427,6 +429,21 @@ public class OrbitBrainLayer : CustomLayer
             _lastIsActive = active;
         }
         return active;
+    }
+
+    /// <summary>
+    /// Re-reads combat from the live state instead of trusting the value latched at the last layer change: INK releases
+    /// control without a layer change, so a bot it let go while the brain sat on a vanilla layer would otherwise stay
+    /// "in combat" for ORBIT until some unrelated layer change.
+    /// </summary>
+    private void ReadCombatLive()
+    {
+        var layerName = _brain.CurLayerInfo?.Name();
+        var combatNow = IsCombatLayer(layerName, BotOwner.ProfileId);
+        if (combatNow == _sainCombatActive) return;
+        if (!combatNow) _sainCombatEndedAt = Time.time;
+        _sainCombatActive = combatNow;
+        Log.Debug($"{_agent} combat re-read live: sainCombatActive={combatNow} layer={layerName} inkControlled={InkBridge.IsControlled(BotOwner.ProfileId)}");
     }
 
     public override bool IsCurrentActionEnding() => false;

@@ -1783,6 +1783,8 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
         }
 
         Waypoint newLocation;
+        var requestPos = squad.Leader.Bot.Position;
+        var leashedToMain = false;
         // Loot-value extract: a squad that's hit its threshold ignores normal cell dispatch and bee-lines to
         // the nearest eligible exfil. ALWAYS re-route to the exfil while ExtractRequested is set. Re-picking
         // the same exfil is a no-op alignment-wise (UpdateAgents sees the same reference and skips
@@ -1801,7 +1803,7 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
                 // No eligible exfil left on the map. Fall back to normal dispatch so the squad doesn't stall
                 // forever.
                 Log.Warning($"{squad} ExtractRequested but no eligible exfil found, falling back to normal dispatch");
-                newLocation = waypointSystem.RequestNear(squad, squad.Leader.Bot.Position, objective.LocationPrevious);
+                newLocation = waypointSystem.RequestNear(squad, requestPos, objective.LocationPrevious);
             }
         }
         else
@@ -1810,9 +1812,7 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
             // roam radius. Inside the leash the leader's current position drives RequestNear so the squad
             // keeps drifting freely on splinter loot / nearby POIs. Outside the leash, bias the next dispatch
             // toward the main's anchor so the squad doesn't permanently wander off.
-            var leaderPos = squad.Leader.Bot.Position;
             var pinAnchor = GetInProgressMainAnchor(squad);
-            Vector3 requestPos;
             if (pinAnchor.HasValue)
             {
                 var leash = ServerConfig.MainObjectives.RoamSplinterRadius;
@@ -1820,12 +1820,9 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
                 // wrongly snap the leader back the moment a height mismatch crosses the leash threshold (a
                 // bot looting in a Resort basement is "50m away" from the cell anchor at Y=0 in 3D, but 0m
                 // horizontally).
-                var distSqr = WaypointSystem.XzDistanceSqr(leaderPos, pinAnchor.Value);
-                requestPos = distSqr > leash * leash ? pinAnchor.Value : leaderPos;
-            }
-            else
-            {
-                requestPos = leaderPos;
+                var distSqr = WaypointSystem.XzDistanceSqr(requestPos, pinAnchor.Value);
+                leashedToMain = distSqr > leash * leash;
+                if (leashedToMain) requestPos = pinAnchor.Value;
             }
             newLocation = waypointSystem.RequestNear(squad, requestPos, objective.LocationPrevious);
 
@@ -1864,6 +1861,8 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
             squad.FailedDispatchPosition = squad.Leader.Bot.Position;
             Log.Debug($"{squad} dispatch backoff: no eligible objective, retry in {delay:F1}s");
             Log.Debug($"{squad} received null objective location (consecutive failures: {squad.ConsecutiveDispatchFailures})");
+            if (Log.DebugEnabled)
+                Log.Debug($"{squad} dispatch starvation: extract={squad.ExtractRequested} leashedToMain={leashedToMain} {waypointSystem.DescribeDispatchStarvation(squad, requestPos)}");
             return;
         }
 

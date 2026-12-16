@@ -93,6 +93,7 @@ namespace Orbit
     public static class Log
     {
         public static List<string> Messages=new();
+        public static bool DebugEnabled=true;
         public static void Debug(string s)=>Messages.Add(s);
         public static void Info(string s)=>Messages.Add(s);
         public static void Warning(string s)=>Messages.Add(s);
@@ -173,6 +174,7 @@ namespace Orbit.Systems
 {
     public partial class WaypointSystem
     {
+        internal string DescribeDispatchStarvation(Squad squad, Vector3 requestPos) => "starvation-double";
         public bool ReadyUnlockedRoom(Agent agent) => agent.UnlockedRooms != null;
         public bool TickUnlockedRoom(Agent agent) => ReadyUnlockedRoom(agent);
         public void CancelUnlockedRooms(Agent agent) => agent.UnlockedRooms = null;

@@ -13,7 +13,11 @@ def method(marker):
 
 # Execute production lifecycle + gates with engine doubles, without the unrelated role catalogue/debug UI.
 fields = source[source.index('    private const string LayerName'):source.index('    // Substrings')]
-code = '''using System; using Comfort.Common; using EFT; using UnityEngine; using Orbit.Core;
+def expression(marker):
+    a = source.index(marker)
+    return source[a:source.index(';', a) + 1]
+
+code = '''using System; using Comfort.Common; using EFT; using UnityEngine; using Orbit.Core; using Orbit.Interop;
 using Orbit.Entities; using DrakiaXYZ.BigBrain.Brains;
 namespace Orbit.Brain;
 public class IdleAction { }
@@ -22,8 +26,10 @@ public class OrbitBrainLayer : CustomLayer {
 private const bool _vanillaScavs = false;
 private static bool IsExcludedRole(BotOwner bot) => bot.ExcludedRole;
 '''
+code += expression('    private static bool IsCombatLayer(') + '\n'
 for marker in ('    public OrbitBrainLayer(', '    private void AttachAgent(', '    private void OnDead(',
-               '    private void OnLayerChanged(', '    public override bool IsActive()'):
+               '    private void OnLayerChanged(', '    public override bool IsActive()',
+               '    private void ReadCombatLive()'):
     code += method(marker) + '\n'
 code += '}\n'
 (Path(__file__).parent / 'Brain.Generated.cs').write_text(code, encoding='utf-8')

@@ -16,7 +16,7 @@ static class FailedExitTests
             var bot=s.Add(solo,new(226,0,0),ObjectiveStatus.Moving);
             if(solo){bot.SoloExtractReason="loot";s.Squad.ExtractRequested=false;}
             s.Squad.Objective.Location=s.Exit;
-            for(int i=0;i<6;i++)fail.Invoke(s.Goto,new object[]{bot,s.Exit});
+            for(int i=0;i<6;i++)fail.Invoke(s.Goto,new object[]{bot,s.Exit,"test"});
             check(Log.Messages.Count(x => x.Contains("awaiting local unsticking")) == 1, "repeated arrival failures emit a single recovery notice");
             check(!solo || bot.SoloExtractTarget==s.Exit,"blocked solo bot retains the same available foot exit");
             check(s.Squad.NearestExfilCached==s.Exit,"local blockage does not invalidate the selected exit cache");
@@ -27,13 +27,13 @@ static class FailedExitTests
         }
         var progress=new Scenario();progress.Car.Settings.ExfiltrationType=EExfiltrationType.Individual;
         var p=progress.Add(true,new(500,0,0),ObjectiveStatus.Moving);
-        foreach(var distance in new[]{500,400,250}){p.Position=new(distance,0,0);fail.Invoke(progress.Goto,new object[]{p,progress.Exit});}
+        foreach(var distance in new[]{500,400,250}){p.Position=new(distance,0,0);fail.Invoke(progress.Goto,new object[]{p,progress.Exit,"test"});}
         check(!progress.Squad.CompletedPoiIds.Contains(progress.Exit.Id) && p.SoloExtractTarget==progress.Exit,"successive partial paths with progress retain exit");
         foreach(var unavailable in new[]{EExfiltrationStatus.NotPresent,EExfiltrationStatus.Hidden})
         {
             var s=new Scenario();s.Car.Settings.ExfiltrationType=EExfiltrationType.Individual;s.Car.Status=unavailable;
             var bot=s.Add(true,new(226,0,0),ObjectiveStatus.Moving);
-            for(int i=0;i<3;i++)fail.Invoke(s.Goto,new object[]{bot,s.Exit});
+            for(int i=0;i<3;i++)fail.Invoke(s.Goto,new object[]{bot,s.Exit,"test"});
             check(bot.SoloExtractTarget==null && s.Squad.NearestExfilCached==null && s.Squad.CompletedPoiIds.Contains(s.Exit.Id),"genuinely unavailable exit still clears stale pins and cache");
         }
     }

@@ -26,7 +26,11 @@ namespace Orbit.Systems
         public static bool ExitActive(EFT.Interactive.ExfiltrationPoint e, Agent a) => true;
     }
     public partial class MovementSystem { public static bool IsTravelPaused(Agent a) => false; }
-    public partial class WaypointSystem { public bool HasReachedObjectiveFloor(Agent a, Waypoint p, Vector3 feet) => FloorReached; }
+    public partial class WaypointSystem
+    {
+        public bool HasReachedObjectiveFloor(Agent a, Waypoint p, Vector3 feet) => FloorReached;
+        public string ExplainObjectiveFloor(Agent a, Waypoint p, Vector3 feet) => "floor-double";
+    }
 #if !EXTRACTION_HARNESS
     // Refused-edge loot recovery is exercised by ExtractionHarness with the real implementation.
     public partial class WaypointSystem { internal bool WaitForUnlockedDoorEntry(Agent a, MovementSystem m) => false; internal bool DeferRefusedLoot(Agent agent, Waypoint point) => false; }

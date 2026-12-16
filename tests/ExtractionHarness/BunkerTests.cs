@@ -51,7 +51,7 @@ static class BunkerTests
             var s=Bunker();var bot=s.Add(false,new(0,7,0),ObjectiveStatus.None);
             s.Exit.ExfilInteriorPosition=new(0,-10,0);
             var fail=typeof(Orbit.Tasks.Actions.GotoObjectiveAction).GetMethod("TrackArrivalFailure",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance);
-            for(int i=0;i<3;i++)fail.Invoke(s.Goto,new object[]{bot,s.Exit});
+            for(int i=0;i<3;i++)fail.Invoke(s.Goto,new object[]{bot,s.Exit,"test"});
             check(bot.Objective.Status==ObjectiveStatus.Extracting && bot.Objective.Location==s.Exit,"three failed foot-exit arrivals keep local extraction fallback");
         }
         {

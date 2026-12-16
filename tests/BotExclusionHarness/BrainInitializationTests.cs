@@ -98,6 +98,21 @@ static class BrainInitializationTests
         Time.time += 4;
         check(dangerLayer.IsActive(), "normal eligibility resumes after danger grace");
 
+        // INK lets go of a bot while BigBrain sits on a vanilla layer: no layer change follows the release.
+        var ink = new BotOwner { ProfileId = "ink-bot" };
+        ink.Brain.Agent = new();
+        var inkLayer = new OrbitBrainLayer(ink, 19);
+        Orbit.Interop.InkBridge.InkBots.Add(ink.ProfileId);
+        Orbit.Interop.InkBridge.Controlled.Add(ink.ProfileId);
+        ink.Brain.BaseBrain.Select("PatrolAssault");
+        check(!inkLayer.IsActive(), "INK control holds ORBIT off on a vanilla layer");
+        Orbit.Interop.InkBridge.Controlled.Remove(ink.ProfileId);
+        check(inkLayer.IsActive(), "INK release without a layer change hands the bot back to ORBIT");
+        Orbit.Interop.InkBridge.Controlled.Add(ink.ProfileId);
+        check(!inkLayer.IsActive(), "INK retaking the bot without a layer change holds ORBIT off again");
+        Orbit.Interop.InkBridge.Controlled.Clear();
+        Orbit.Interop.InkBridge.InkBots.Clear();
+
         // A replaced brain is also constructed before its new native Agent is assigned.
         var oldBrain = bot.Brain.BaseBrain;
         bot.Brain.BaseBrain = new();

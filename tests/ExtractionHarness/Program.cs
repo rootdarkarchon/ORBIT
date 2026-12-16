@@ -192,7 +192,7 @@ Check(unreachable.Squad.CompletedPoiIds.Contains(unreachable.Exit.Id), "unreacha
 
 var failedPath = new Scenario(); var fp=failedPath.Add(true,new(20,0,0),ObjectiveStatus.None);
 var arrivalFailure = typeof(GotoObjectiveAction).GetMethod("TrackArrivalFailure",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance);
-for(int i=0;i<3;i++) arrivalFailure.Invoke(failedPath.Goto,new object[]{fp,failedPath.Exit});
+for(int i=0;i<3;i++) arrivalFailure.Invoke(failedPath.Goto,new object[]{fp,failedPath.Exit,"test"});
 Check(fp.Objective.Location == null && fp.SoloExtractTarget == null && fp.Bot.LeaveData.Removals == 0, "3-strike fallback cannot force car extraction outside trigger");
 
 var noCollider = new Scenario(false); var n = noCollider.Add(true,new(73,0,0)); noCollider.Tick(0);

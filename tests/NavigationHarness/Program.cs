@@ -216,7 +216,7 @@ var repeated=new Scenario(true);
 var fail=typeof(GotoObjectiveAction).GetMethod("TrackArrivalFailure",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic);
 var prokill=new Waypoint(2369,WaypointCategory.LooseLoot,"Prokill",new(1,0,0),1,new(),new(),null);
 var glock=new Waypoint(2414,WaypointCategory.LooseLoot,"Glock",new(1.3f,0,0),1,new(),new(),null);
-for(int i=0;i<3;i++) {Time.time=i*2;fail.Invoke(repeated.Goto,new object[]{repeated.Bot,prokill});Time.time++;fail.Invoke(repeated.Goto,new object[]{repeated.Bot,glock});}
+for(int i=0;i<3;i++) {Time.time=i*2;fail.Invoke(repeated.Goto,new object[]{repeated.Bot,prokill,"test"});Time.time++;fail.Invoke(repeated.Goto,new object[]{repeated.Bot,glock,"test"});}
 Check(repeated.Bot.Squad.CompletedPoiIds.Contains(2369) && repeated.Bot.Squad.CompletedPoiIds.Contains(2414),"actual action blacklists both alternating unreachable POIs");
 foreach(var reason in new[]{"floor","line-of-sight","distance"})
 {

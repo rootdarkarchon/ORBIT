@@ -111,7 +111,7 @@ internal class StalledWatchdogPort
     internal int ExfilStrikes;
     private static class MovementSystem { internal static bool IsTravelPaused(Agent a)=>Paused; }
     private static class NoBackpackExfil { internal static bool RetainAfterDrop(Agent a,Waypoint w)=>RetainBackpack; }
-    private void TrackArrivalFailure(Agent a,Waypoint w){ExfilStrikes++;}
+    private void TrackArrivalFailure(Agent a,Waypoint w,string reason){ExfilStrikes++;}
     internal void Tick(Agent agent)
     {
         var objective=agent.Objective;

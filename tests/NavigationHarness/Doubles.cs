@@ -185,6 +185,7 @@ namespace Orbit
     public static class Log
     {
         public static readonly List<string> Messages = new();
+        public static bool DebugEnabled = true;
         public static void Debug(string s) => Messages.Add(s);
         public static void Info(string s) => Messages.Add(s);
         public static void Warning(string s) => Messages.Add(s);

@@ -179,7 +179,7 @@ public class GotoObjectiveAction(AgentData dataset, MovementSystem movementSyste
                     if (result is VoronLootApproach.Result.Failed or VoronLootApproach.Result.Unavailable)
                     {
                         objective.Status = ObjectiveStatus.Failed;
-                        if (result == VoronLootApproach.Result.Failed) TrackArrivalFailure(agent, objective.Location);
+                        if (result == VoronLootApproach.Result.Failed) TrackArrivalFailure(agent, objective.Location, "voron-loot");
                         continue;
                     }
                     // The original waypoint may have snapped through a wall. Search reachable
@@ -324,7 +324,7 @@ public class GotoObjectiveAction(AgentData dataset, MovementSystem movementSyste
                             // the existing proximity fallback still handles a blocked final entrance.
                             objective.Status = ObjectiveStatus.Failed;
                             Log.Info($"{agent} stalled en-route to exfil {objective.Location} for {StuckEnRouteThresholdSeconds:F0}s — registering arrival strike");
-                            TrackArrivalFailure(agent, objective.Location);
+                            TrackArrivalFailure(agent, objective.Location, "stalled-en-route");
                             break;
                         }
                         if (body == null || distanceSqr > CorpseApproach.SearchRadiusSqr)
@@ -373,7 +373,7 @@ public class GotoObjectiveAction(AgentData dataset, MovementSystem movementSyste
                             if (TryStartVoronLoot(agent)) break;
                             Log.Debug($"LOOT WALL DETOUR: {agent} point={objective.Location.Id} exhausted accessible stands");
                             objective.Status = ObjectiveStatus.Failed;
-                            TrackArrivalFailure(agent, objective.Location);
+                            TrackArrivalFailure(agent, objective.Location, "wall-detour");
                             break;
                         }
                         if (result == WallLootApproach.Result.Moving) break;
@@ -614,8 +614,9 @@ public class GotoObjectiveAction(AgentData dataset, MovementSystem movementSyste
                         if (waypointSystem.DeferRefusedLoot(agent, objective.Location)) break;
                         // A refused ledge, a partial route and exhausted corpse probes can all end here.
                         objective.Status = ObjectiveStatus.Failed;
-                        Log.Debug($"{agent} movement Failed en-route to {objective.Location} reason={(agent.Movement.Status == MovementStatus.Failed ? "route" : "corpse-probes")}");
-                        TrackArrivalFailure(agent, objective.Location);
+                        var failure = agent.Movement.Status == MovementStatus.Failed ? "route" : "corpse-probes";
+                        Log.Debug($"{agent} movement Failed en-route to {objective.Location} reason={failure}");
+                        TrackArrivalFailure(agent, objective.Location, failure);
                     }
                     // Stuck-at-destination guard: BSG's BotMover reports Reached but our euclidean radius
                     // check above failed (bot stopped just outside the arrival radius). If the bot stays in
@@ -635,7 +636,11 @@ public class GotoObjectiveAction(AgentData dataset, MovementSystem movementSyste
                             && agent.LoSBlockedPoiId != objective.Location.Id)
                             LogAirdropArrival(agent, objective.Location, arrivalHit, false);
                         Log.Debug($"{agent} stopped outside {objective.Location} arrival radius ({Mathf.Sqrt(distanceSqr):F1}m / {Mathf.Sqrt(objective.Location.RadiusSqr):F1}m), reason={arrivalRefusal} botY={agent.Position.y:F2} targetY={objective.Location.Position.y:F2}: failing objective to unblock re-dispatch");
-                        TrackArrivalFailure(agent, objective.Location);
+                        // Name the floor sub-check that refused (debug only; re-runs the check with a description).
+                        if (arrivalRefusal == "floor" && Log.DebugEnabled
+                            && !(objective.RoomLootTarget == objective.Location && objective.RoomLootStand != null))
+                            Log.Debug($"{agent} FLOOR REFUSAL at {objective.Location}: {waypointSystem.ExplainObjectiveFloor(agent, objective.Location, agent.Position)}");
+                        TrackArrivalFailure(agent, objective.Location, arrivalRefusal);
                     }
 
                     break;
@@ -753,7 +758,7 @@ public class GotoObjectiveAction(AgentData dataset, MovementSystem movementSyste
     // ConsecutiveFailedDispatches only fires when ALL members fail at once; a single member stuck on an
     // unreachable splinter while squadmates loot fine never triggers it. Two failure modes feed in: "stopped
     // outside arrival radius" (navmesh sample lands 4m+ off) AND HardStuck "giving up" (bot jammed en-route).
-    private void TrackArrivalFailure(Agent agent, Waypoint location)
+    private void TrackArrivalFailure(Agent agent, Waypoint location, string reason)
     {
         if (location == null || agent?.Squad == null) return;
         var locId = location.Id;
@@ -825,7 +830,7 @@ public class GotoObjectiveAction(AgentData dataset, MovementSystem movementSyste
             agent.Objective.Status = ObjectiveStatus.None;
             // Keep the existing door remediation informed when multiple destinations fail locally.
             movementSystem.RegisterPoiBlacklistAndMaybeCloseDoors(agent);
-            Log.Info($"{agent} blacklisting {location} for {agent.Squad} after 3 arrival failures (cleared agent + squad target to force re-dispatch)");
+            Log.Info($"{agent} blacklisting {location} for {agent.Squad} after 3 arrival failures, last reason={reason} (cleared agent + squad target to force re-dispatch)");
             agent.ArrivalFailures.Forget(locId);
         }
     }

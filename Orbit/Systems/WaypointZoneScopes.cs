@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Text;
 using Orbit.Entities;
 using Orbit.Helpers;
 using Orbit.Navigation;
@@ -30,21 +31,44 @@ public partial class WaypointSystem
 
     private readonly ZoneFloorArrival _floorArrival = new();
 
-    public bool MatchesZoneFloorAtTarget(string floorId, Vector3 target, Vector3 position)
-        => _floorArrival.Matches(_zoneKey, floorId, target, position);
+    public bool MatchesZoneFloorAtTarget(string floorId, Vector3 target, Vector3 position, StringBuilder why = null)
+        => _floorArrival.Matches(_zoneKey, floorId, target, position, why);
 
-    public bool HasReachedZoneFloor(Squad squad, Waypoint target, Vector3 position)
+    public bool HasReachedZoneFloor(Squad squad, Waypoint target, Vector3 position, StringBuilder why = null)
     {
         if (target == null || target.Category == WaypointCategory.Quest || target.Category == WaypointCategory.Exfil) return true;
         var selection = ZoneFloorForCell(squad, WorldToCell(target.Position));
         if (string.IsNullOrEmpty(selection)) return true;
         var targetFloor = FloorCatalog.For(_zoneKey)?.Resolve(target.Position.x, target.Position.y, target.Position.z);
+        why?.Append($" check=zone selection={selection} targetFloor={targetFloor ?? "unresolved"}");
         // Several native floors are allowed for routing, but arrival must reach this target's floor.
-        return targetFloor != null && FloorSelection.Contains(selection, targetFloor)
-            && MatchesZoneFloorAtTarget(targetFloor, target.Position, position);
+        if (targetFloor == null)
+        {
+            why?.Append(" refused=FloorCatalog(target floor unresolved)");
+            return false;
+        }
+        if (!FloorSelection.Contains(selection, targetFloor))
+        {
+            why?.Append(" refused=zone-selection(target floor not selected)");
+            return false;
+        }
+        return MatchesZoneFloorAtTarget(targetFloor, target.Position, position, why);
     }
 
-    public bool HasReachedObjectiveFloor(Agent agent, Waypoint target, Vector3 position)
+    /// <summary>
+    /// Debug only (allocates): re-runs <see cref="HasReachedObjectiveFloor"/> and names the sub-check that refused,
+    /// with the bot and target floors from the catalog and the values the refusing check compared.
+    /// </summary>
+    public string ExplainObjectiveFloor(Agent agent, Waypoint target, Vector3 position)
+    {
+        var catalog = FloorCatalog.For(_zoneKey);
+        var why = new StringBuilder();
+        why.Append($"map={_zoneKey} catalog={(catalog != null ? "yes" : "none")} botFloor={catalog?.Resolve(position.x, position.y, position.z) ?? "unresolved"} botPos={position:F2} targetPos={target.Position:F2}");
+        if (HasReachedObjectiveFloor(agent, target, position, why)) why.Append(" result=accepted-on-recheck");
+        return why.ToString();
+    }
+
+    public bool HasReachedObjectiveFloor(Agent agent, Waypoint target, Vector3 position, StringBuilder why = null)
     {
         var squad = agent?.Squad;
         // Managed destinations own their floor, even where unrelated global zones overlap.
@@ -58,9 +82,10 @@ public partial class WaypointSystem
             var anchor = target.Category == WaypointCategory.Corpse && target.Target is EFT.Interactive.Corpse body && body != null
                 ? LootVisibility.BodyPosition(body) : target.Position;
             var floor = FloorCatalog.For(_zoneKey)?.Resolve(anchor.x, anchor.y, anchor.z);
-            return floor == null || MatchesZoneFloorAtTarget(floor, anchor, position);
+            why?.Append($" check=managed targetFloor={floor ?? "unresolved"} anchor={anchor:F2}");
+            return floor == null || MatchesZoneFloorAtTarget(floor, anchor, position, why);
         }
-        return HasReachedZoneFloor(squad, target, position);
+        return HasReachedZoneFloor(squad, target, position, why);
     }
 
     private float ZoneStrength(Zone zone, Vector2 coords)
