@@ -1,6 +1,6 @@
-# ORBIT 3.5.0 for INK (branch `ink`)
+# ORBIT 3.6.0 for INK (branch `ink`)
 
-Changes on top of ORBIT 3.5.0 so it runs next to INK without SAIN. Behaviour with SAIN installed is unchanged. See "Running with INK" in the README.
+Changes on top of ORBIT 3.6.0 so it runs next to INK without SAIN. Behaviour with SAIN installed is unchanged. See "Running with INK" in the README.
 
 ## Running with INK
 
@@ -12,6 +12,45 @@ Changes on top of ORBIT 3.5.0 so it runs next to INK without SAIN. Behaviour wit
 - Ghost Mode stays available without SAIN: the SAIN cleanup bridge counts as satisfied instead of refusing every sleep with `sain-bridge`.
 - The SAIN-only patches (cleanup guard, Ghost-spawn contact guard, sniper decision and alert patches) are not registered without SAIN, so `LogOutput.log` has no failed-patch lines for them.
 - Unavailable without SAIN: SAIN personalities, sniper alert hold, SAIN-mediated awake Ghost sniper contact, SAIN weather vision coefficients, SAIN death-code preparation roots.
+
+# ORBIT 3.6.0 | Ghost Mode limits, squad looting and first aid on the move
+
+## Choose how many bots stay awake
+
+If crowded raids are hard on your CPU, try **Ghost Mode > Limiter > Maximum awake bots** in the web editor. Leave it at **0** (the default) for unlimited bots. Changes take effect next raid.
+
+The limit counts individual bots, including eligible vanilla bots. Nearby squads get priority and stay together. Visible bots, close encounters and ongoing fights can temporarily take you over the limit. If you also set a minimum, the maximum takes priority.
+
+## Looting as a squad
+
+- While one bot searches a body, a teammate can check a nearby item or container on the same floor. Bots favor the closest reachable option within 50 m and can still cover the looter.
+- Squadmates check the leftovers against their own loot preferences and inventory space before taking a turn at the same body.
+- Bots walk up to loot behind doors they unlock, just as they would during a regular search. They check what they can reach in the room and move on sooner when a pickup keeps failing.
+- Bots are less likely to stop one floor short of their loot or turn back at the last step of a staircase. Narrow seams on landings are less likely to register as drops.
+
+## First aid on the move
+
+- Bots can keep walking while using first aid on patrol. For surgery, they find cover and stop first.
+- Bots save destroyed limbs for surgery, check what each treatment actually restored and follow up on remaining injuries. They avoid cycling through kits that made no difference.
+- Bots waking up for a fight give themselves time to notice threats before starting surgery.
+- With SAIN 4.6.0, ORBIT checks when it can take over patrol and treatment after combat. You can still use ORBIT with SAIN 4.5.1.
+
+## Routes and extractions
+
+- On Factory, PMCs can now choose **Cellars** or **Med Tent Gate** behind a locked door. Each squad or solo PMC gets one roll, capped at **20%** and subject to their personality.
+- Bots setting up an extract ambush look for a view of the exit and hold their position more steadily. On Woods, they can route around the lake to reach it.
+- Custom rushes prepare the next leg while the squad is moving. Fixed long pauses when a moved destination kept its old height.
+- A parked BTR no longer keeps nearby bots waiting just because it is close. Bots still react when the vehicle moves or another threat appears.
+- Bots stop retrying a quest step once a squadmate completes it.
+
+## Performance and logging
+
+- Spread expensive route and floor checks across updates to reduce spikes in busy areas.
+- Sprint diagnostics now respect Quiet mode.
+
+## Installation
+
+Extract the ZIP into your SPT folder and update both the client and server files. Your existing ORBIT settings are preserved.
 
 # ORBIT 3.5.0 | Full loot sweeps and smarter squad routes
 
