@@ -285,6 +285,13 @@ public class Squad(int id, float[] taskScores, int targetMembersCount) : Entity(
     public Waypoint CombatCallerWaypoint;
 
     /// <summary>
+    /// True once a member held for an INK-held squadmate (<see cref="Agent.InkHoldWaypoint"/>). Cleared on the first
+    /// dispatch with no living INK-held member, when every active member drops its stored per-member objective and
+    /// re-aligns to the squad objective.
+    /// </summary>
+    internal bool InkHoldActive;
+
+    /// <summary>
     /// ProfileId of a squad member who just died WITH meaningful loot — the surviving members should
     /// bee-line to their corpse to recover the goods (their kit dropped with them). Set in
     /// LootContainerAction.ReevaluateExtractOnDeath when a loot-threshold extract gets cancelled by the

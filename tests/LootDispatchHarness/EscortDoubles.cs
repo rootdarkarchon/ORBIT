@@ -51,6 +51,8 @@ namespace Orbit.Systems
         internal EFT.BotsController _botsController=new();
         private int _next=10000000;
         private int NewRuntimeWaypointId()=>++_next;
+        public Orbit.Navigation.Waypoint CreateVirtualWaypoint(Vector3 worldPos,string nameTag)
+            =>new(NewRuntimeWaypointId(),Orbit.Navigation.WaypointCategory.Synthetic,nameTag,worldPos,16f,new(),new(),null);
         internal bool IsReachableFromPosition(Vector3 a,Vector3 b)=>UnityEngine.AI.NavMesh.Reachable(a,b);
     }
 }

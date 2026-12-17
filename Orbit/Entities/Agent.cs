@@ -25,6 +25,16 @@ public class Agent(int id, BotOwner bot, float[] taskScores) : Entity(id, taskSc
     internal readonly Orbit.Navigation.EscortProgress EscortProgress = new();
 
     /// <summary>
+    /// Virtual hold or rejoin waypoint this member was given while a living squadmate is INK-held, or null. Owned by
+    /// GotoObjectiveStrategy; <see cref="InkHoldRejoin"/> tells which of the two it is.
+    /// </summary>
+    internal Waypoint InkHoldWaypoint;
+
+    /// <summary>True when <see cref="InkHoldWaypoint"/> is at the INK-held squadmate (rejoin), false when it is at the
+    /// member's own position (hold).</summary>
+    internal bool InkHoldRejoin;
+
+    /// <summary>
     /// AI-limiter dormancy: the bot's GameObject is disabled (no BSG/SAIN cost) while ORBIT keeps thinking
     /// for it. Set exclusively by DormancySystem, squad-atomically. Dormant agents keep IsActive=true —
     /// dispatch and strategies continue; only the body-level systems (mover, look, doors, loot animations)

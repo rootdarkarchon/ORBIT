@@ -50,6 +50,11 @@ if not baseline:
     parts.append(method('    private bool TryContinueLootExtractSweep('))
     parts.append(method('    private void TickMainObjectives('))
     parts.append('public void CheckMains(Squad s) => TickMainObjectives(s); private void CheckMainCompletion(Squad s,MainObjective m,float now) { }')
+if 'private static bool IsInkHeld(' in source:
+    # Constants and the expression-bodied IsInkHeld up to the first block-bodied INK hold helper.
+    parts.append(source[source.index('    private const float InkRejoinStartDistance'):source.index('    private static bool AnyInkHeldMember(')])
+    parts += [method(s) for s in ['    private static bool AnyInkHeldMember(', '    private void HoldForInkSquadmate(',
+                                  '    private static void ResumeAfterInkHold(']]
 header = '''using System;
 using System.Collections.Generic;
 using Orbit.Entities;
@@ -57,6 +62,7 @@ using Orbit.Navigation;
 using Orbit.Systems;
 using Orbit.Tasks.Actions;
 using Orbit.Helpers;
+using Orbit.Interop;
 using UnityEngine;
 using Random = UnityEngine.Random;
 using Range = Orbit.Config.Range;

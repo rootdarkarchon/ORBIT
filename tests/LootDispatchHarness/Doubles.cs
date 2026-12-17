@@ -27,6 +27,7 @@ namespace UnityEngine
         public static float Max(float a,float b)=>Math.Max(a,b);
         public static float Clamp(float v,float lo,float hi)=>Math.Clamp(v,lo,hi);
         public static float Cos(float n)=>(float)Math.Cos(n); public static float Sin(float n)=>(float)Math.Sin(n);
+        public static float Sqrt(float n)=>(float)Math.Sqrt(n);
     }
     public static class Random {
         public static float value=.999f;
@@ -38,7 +39,7 @@ namespace UnityEngine
 namespace EFT
 {
     public enum WildSpawnType { Pmc,Scav }
-    public class BotOwner { public bool IsDead; public Memory Memory=new();public Profile Profile=new();public Vector3 Position; }
+    public class BotOwner { public bool IsDead; public Memory Memory=new();public Profile Profile=new();public Vector3 Position;public string ProfileId; }
     public class Memory { public bool HaveEnemy,IsUnderFire; }
     public class Profile { public Info Info=new();public bool PlayerScav; }
     public class Info { public Settings Settings=new(); }
@@ -107,6 +108,7 @@ namespace Orbit
     }
 }
 namespace Orbit.Looting { public class OrbitLootHandler { public bool LootTaskRunning;public void Cancel()=>LootTaskRunning=false; } }
+namespace Orbit.Interop { public static class InkBridge { public static HashSet<string> Controlled=new();public static bool IsControlled(string profileId)=>profileId!=null && Controlled.Contains(profileId); } }
 namespace Orbit.Entities
 {
     public class CampPort { public object PendingAirdrop,RetryMain; public bool AirdropPaused; public bool ReservesPendingAirdrop => PendingAirdrop != null && !AirdropPaused; public bool Owns(Agent agent) => false; }
@@ -129,6 +131,7 @@ namespace Orbit.Entities
         internal readonly Orbit.Navigation.EscortProgress EscortProgress=new();
         public readonly Orbit.Navigation.MemberWaypointRejections AccessRejectedPoiIds=new();
         public Orbit.Looting.OrbitLootHandler LootHandler;
+        internal Waypoint InkHoldWaypoint;internal bool InkHoldRejoin;
         public Vector3 Position { get=>Bot.Position;set=>Bot.Position=value; }
         public override string ToString()=>$"Agent(Id: {Id}, BsgId: {Id}, Name: test{Id})";
     }
@@ -156,6 +159,7 @@ namespace Orbit.Entities
         public string ExtractRequestedReason;
         internal Orbit.Tasks.LootExtractSweep LootExtractSweep;
         public float GhostFightUntil=-999;
+        internal bool InkHoldActive;
         public HashSet<int> CompletedPoiIds=new();
         public Dictionary<int,float> RecentlyVisitedPoiCooldowns=new();
         public Sain.Personality Personality=new();
