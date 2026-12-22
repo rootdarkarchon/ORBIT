@@ -192,8 +192,7 @@ public class GotoObjectiveAction(AgentData dataset, MovementSystem movementSyste
 
             if (objective.Location.Target is ExfiltrationPoint backpackExit && NoBackpackExfil.RequiresDrop(backpackExit))
             {
-                if (!agent.IsActive || MovementSystem.IsTravelPaused(agent) || Orbit.Interop.InkBridge.IsInkHeld(agent))
-                    NoBackpackExfil.PauseRecovery(agent);
+                if (!agent.IsActive || MovementSystem.IsTravelPaused(agent)) NoBackpackExfil.PauseRecovery(agent);
                 else
                 {
                     var preparation = NoBackpackExfil.Prepare(agent, objective.Location);
@@ -535,8 +534,6 @@ public class GotoObjectiveAction(AgentData dataset, MovementSystem movementSyste
                         else if (objective.Location.Category == WaypointCategory.Exfil
                                  && objective.Location.Target is ExfiltrationPoint exfil)
                         {
-                            // INK holds him and its layer isn't current yet: ExtractAction lets him leave.
-                            if (Orbit.Interop.InkBridge.IsInkHeld(agent)) break;
                             var entry = ExtractAction.MayStartLeaving(agent, objective.Location, exfil, held: false);
                             if (entry == ExtractAction.ExitEntry.Flare)
                             { ExtractAction.RejectFlareExit(agent); break; }

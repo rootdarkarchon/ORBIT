@@ -29,6 +29,7 @@ static class HeldExitTests
         SameFrame(check);
         Backpack(check);
         SharedCar(check);
+        Mates(check);
         NotEnding(check);
         Reset();
     }
@@ -47,7 +48,7 @@ static class HeldExitTests
     {
         InkBridge.Held.Clear();
         Errands.Pushes.Clear();
-        NoBackpackExfil.Drops = NoBackpackExfil.Bag = false;
+        NoBackpackExfil.Drops = NoBackpackExfil.Bag = NoBackpackExfil.Recover = false;
         NoBackpackExfil.Prepares = 0;
         MultiStepAccess.Conditional = false;
         MultiStepAccess.Active = true;
@@ -73,18 +74,21 @@ static class HeldExitTests
         NoBackpackExfil.Drops = kind == Kind.NoBackpack;
         var bot = s.Add(kind == Kind.CarAlone, default, ObjectiveStatus.None);
         if (kind == Kind.CarShared) s.Add(false, default, ObjectiveStatus.None);
-        if (held) Hold(bot);
+        if (held) Take(s, bot, 0);
         // The walk through the gate is BunkerTests'; here ORBIT has brought him in.
         else if (kind == Kind.Gate) bot.Objective.Status = ObjectiveStatus.Extracting;
         return (s, bot);
     }
 
-    static void Hold(Agent bot)
+    // In the game's order: INK's layer switches, ORBIT ticks, and only then INK takes the bot.
+    static void Take(Scenario s, Agent bot, float time)
     {
-        InkBridge.Held.Add(bot);
         bot.IsActive = false;
+        s.Tick(time);
+        InkBridge.Held.Add(bot);
     }
 
+    // The hand-back: INK lets go, then the layer switches, before ORBIT ticks.
     static void Free(Agent bot)
     {
         InkBridge.Held.Remove(bot);
@@ -163,7 +167,7 @@ static class HeldExitTests
         s.Tick(Duration(kind) / 2);
         var given = Given(bot);
         if (held) Free(bot);
-        else Hold(bot);
+        else Take(s, bot, Duration(kind) / 2);
         s.Tick(Duration(kind) * .75f);
         check(bot.LeavingAt == s.Exit && LastPush(bot, true), $"{cell}: the timer runs on");
         s.Tick(Duration(kind) - .1f);
@@ -177,16 +181,13 @@ static class HeldExitTests
     static void OtherCombatMod(Action<bool, string> check, Kind kind, bool held)
     {
         var (s, bot) = Setup(kind, held);
-        var cell = $"{kind}, another mod takes a bot {(held ? "INK held" : "ORBIT steered")}";
+        var cell = $"{kind}, another mod takes a bot {(held ? "INK lets go of" : "ORBIT steered")}";
         Enter(s);
-        if (held)
-        {
-            // Out of INK's hands over ORBIT's.
-            Free(bot);
-            s.Tick(1);
-        }
+        // INK lets go and another layer has him: neither steered nor held.
+        InkBridge.Held.Remove(bot);
         bot.IsActive = false;
         s.Tick(Duration(kind) / 2);
+        s.Tick(Duration(kind) / 2 + .02f);
         check(bot.LeavingAt == null && bot.ExitTimerStart < 0f && LastPush(bot, false), $"{cell}: nothing runs for him");
         s.Tick(Duration(kind));
         check(!Left(bot), $"{cell}: he doesn't leave meanwhile");
@@ -194,35 +195,39 @@ static class HeldExitTests
 
     static void ThreeTimes(Action<bool, string> check)
     {
-        var (s, bot) = Setup(Kind.Foot, held: false);
-        Enter(s);
-        for (var i = 0; i < 3; i++)
+        foreach (var kind in new[] { Kind.Foot, Kind.Gate })
         {
-            Hold(bot);
-            s.Tick(1 + i);
-            Free(bot);
-            s.Tick(1.5f + i);
+            var (s, bot) = Setup(kind, held: false);
+            Enter(s);
+            for (var i = 0; i < 3; i++)
+            {
+                Take(s, bot, 1 + i);
+                s.Tick(1.2f + i);
+                Free(bot);
+                s.Tick(1.5f + i);
+            }
+            s.Tick(Duration(kind) - .1f);
+            check(!Left(bot) && Errands.Pushes.Where(p => p.Bot == bot).All(p => p.Leaving),
+                $"{kind}, taken and handed back three times: not yet, and never told as stopped");
+            s.Tick(Duration(kind));
+            check(Left(bot), $"{kind}, taken and handed back three times: after its time in all");
         }
-        s.Tick(4.9f);
-        check(!Left(bot), "taken and handed back three times: not before 5 s");
-        s.Tick(5);
-        check(Left(bot), "taken and handed back three times: after 5 s in all");
     }
 
     static void SameFrame(Action<bool, string> check)
     {
+        // Taken in the frame he would arrive, and in the one between arriving and the timer's start.
         foreach (var kind in new[] { Kind.Foot, Kind.CarAlone })
+        foreach (var ticks in new[] { 1, 2 })
         {
             var (s, bot) = Setup(kind, held: false);
-            // INK has him, its layer isn't current yet.
-            InkBridge.Held.Add(bot);
-            s.Tick(0);
-            check(bot.Objective.Status != ObjectiveStatus.Extracting && Given(bot).Poses == 0, $"{kind}: the arrival is left alone");
-            bot.IsActive = false;
+            for (var i = 0; i < ticks; i++) s.Tick(0);
+            check(bot.LeavingAt == null, $"{kind}: not yet leaving after {ticks} ticks");
+            Take(s, bot, 0);
             s.Tick(.1f);
-            check(bot.LeavingAt == s.Exit, $"{kind}, taken as he enters: the timer starts");
+            check(bot.LeavingAt == s.Exit, $"{kind}, taken as he enters ({ticks}): the timer starts");
             s.Tick(.1f + Duration(kind));
-            check(Left(bot) && bot.Bot.Poses == 0, $"{kind}, taken as he enters: leaves");
+            check(Left(bot) && bot.Bot.Poses == 0, $"{kind}, taken as he enters ({ticks}): leaves");
         }
         {
             var (s, bot) = Setup(Kind.Foot, held: true);
@@ -260,7 +265,7 @@ static class HeldExitTests
             var (s, inside) = Setup(Kind.CarShared, held: true);
             var steered = s.Squad.Members[1];
             var outside = s.Add(false, Outside, ObjectiveStatus.None);
-            Hold(outside);
+            Take(s, outside, 0);
             Enter(s);
             check(inside.LeavingAt == s.Exit && steered.LeavingAt == s.Exit && outside.LeavingAt == null,
                 "shared car: waiting inside counts as leaving, outside doesn't");
@@ -288,12 +293,84 @@ static class HeldExitTests
         {
             var (s, first) = Setup(Kind.CarShared, held: true);
             var second = s.Squad.Members[1];
-            Hold(second);
+            Take(s, second, 0);
+            var given = Given(second);
             Enter(s);
             s.Tick(59.9f);
             check(!Left(first), "INK holds everybody: the countdown runs");
             s.Tick(60);
-            check(Left(first) && Left(second) && Given(first) == (null, 0) && Given(second) == (null, 0), "INK holds everybody: the car takes them");
+            check(Left(first) && Left(second) && Given(first) == (null, 0) && Given(second) == given, "INK holds everybody: the car takes them");
+        }
+    }
+
+    // A healthy bot stays in its exit while INK holds a mate near it; the car doesn't wait for a fight.
+    static void Mates(Action<bool, string> check)
+    {
+        foreach (var kind in new[] { Kind.Foot, Kind.Gate, Kind.Conditional, Kind.NoBackpack, Kind.CarAlone, Kind.CarShared })
+        foreach (var held in new[] { false, true })
+        foreach (var own in new[] { false, true })
+        {
+            if (own && Car(kind)) continue;
+            var (s, bot) = Setup(kind, held);
+            if (own)
+            {
+                bot.SoloExtractRequested = true;
+                s.Squad.ExtractRequested = false;
+            }
+            var cell = $"{kind}, {(held ? "INK holds" : "ORBIT steers")}, {(own ? "own exit" : "squad's")}, mate fighting";
+            var mate = Car(kind) && kind == Kind.CarShared ? s.Squad.Members[1] : s.Add(false, new(10, 0, 0), ObjectiveStatus.None);
+            var fighter = s.Add(false, new(10, 0, 0), ObjectiveStatus.None);
+            Take(s, fighter, 0);
+            Enter(s);
+            if (kind == Kind.CarShared)
+            {
+                // The others are all there but the fighter: 90 s for him, then the countdown.
+                s.Tick(90);
+                s.Tick(150);
+                check(Left(bot) && Left(mate), $"{cell}: the car leaves with whoever is in");
+                continue;
+            }
+            s.Tick(Duration(kind));
+            if (Car(kind))
+            {
+                check(Left(bot), $"{cell}: a car doesn't wait");
+                continue;
+            }
+            s.Tick(Duration(kind) + 30);
+            check(!Left(bot) && bot.LeavingAt == s.Exit && Errands.Pushes.Where(p => p.Bot == bot).All(p => p.Leaving),
+                $"{cell}: he stays, and INK keeps being told he is leaving");
+            InkBridge.Held.Remove(fighter);
+            fighter.IsActive = true;
+            s.Tick(Duration(kind) + 31);
+            check(Left(bot), $"{cell}: the fight over, he goes");
+        }
+        foreach (var why in new[] { "badly hurt", "mate far away", "mate gone" })
+        foreach (var held in new[] { false, true })
+        {
+            var (s, bot) = Setup(Kind.Foot, held);
+            var fighter = s.Add(false, new(why == "mate far away" ? 50 : 10, 0, 0), ObjectiveStatus.None);
+            Take(s, fighter, 0);
+            if (why == "badly hurt") bot.SoloExtractRequested = bot.SoloExtractIsEmergency = true;
+            Enter(s);
+            if (why == "mate gone")
+            {
+                s.Tick(5);
+                check(!Left(bot), "he waits while the mate fights");
+                s.Remove(fighter);
+                s.Tick(5.1f);
+            }
+            else s.Tick(5);
+            check(Left(bot), $"{why}, {(held ? "INK holds" : "ORBIT steers")}: nobody holds him back");
+        }
+        {
+            // The recovery of a dropped bag is no way round the waiting.
+            var (s, bot) = Setup(Kind.NoBackpack, held: false);
+            var fighter = s.Add(false, new(10, 0, 0), ObjectiveStatus.None);
+            Take(s, fighter, 0);
+            Enter(s);
+            NoBackpackExfil.Recover = true;
+            s.Tick(20);
+            check(!Left(bot), "a bot waiting for its mate is not recovered off the map");
         }
     }
 
@@ -317,6 +394,18 @@ static class HeldExitTests
             check(bot.LeavingAt == null && bot.ExitTimerStart < 0f && Errands.Pushes.Count > pushes, "another goal: dropped and told");
             s.Tick(10);
             check(!Left(bot), "another goal: he stays");
+        }
+        foreach (var kind in new[] { Kind.Foot, Kind.CarShared })
+        {
+            var (s, bot) = Setup(kind, held: true);
+            Enter(s);
+            s.Squad.ExtractRequested = false;
+            s.Tick(1);
+            check(bot.LeavingAt == null && LastPush(bot, false) && bot.Objective.Status == ObjectiveStatus.None,
+                $"{kind}, called off while INK holds him in the exit: told and stopped");
+            Free(bot);
+            s.Tick(1.1f);
+            check(!Left(bot) && bot.LeavingAt == null, $"{kind}: nor does he leave once handed back");
         }
         {
             var (s, bot) = Setup(Kind.Foot, held: true);

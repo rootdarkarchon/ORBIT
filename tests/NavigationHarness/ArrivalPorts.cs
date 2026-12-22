@@ -10,8 +10,9 @@ namespace Orbit.Navigation
     {
         public enum Preparation { Ready, Rejected, Waiting }
         public static void PauseRecovery(Agent a) { }
-        public static bool CanRecover(Agent a, Waypoint p) => false;
-        public static bool RecoveryDue(Agent a, Waypoint p) => false;
+        public static bool Recover;
+        public static bool CanRecover(Agent a, Waypoint p) => Recover;
+        public static bool RecoveryDue(Agent a, Waypoint p) => Recover;
         // An exit that wants the backpack dropped: off by default. Preparing throws it, the next look finds it gone.
         public static bool Drops, Bag;
         public static int Prepares;

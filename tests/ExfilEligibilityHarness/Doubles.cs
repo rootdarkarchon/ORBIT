@@ -83,7 +83,12 @@ namespace Orbit.Entities
 namespace Orbit.Navigation
 {
     public enum WaypointCategory { Exfil, Loot, Quest }
-    public sealed class Waypoint { public WaypointCategory Category; public object Target; }
+    public sealed class Waypoint { public WaypointCategory Category; public object Target; public bool FactoryKeyedExit; }
+    // No exit here has a keyed door.
+    public static class KeyedExfilAccess
+    {
+        public static bool Choose(Squad squad, Agent solo, Waypoint point, bool? pmc) => true;
+    }
     public static class NoBackpackExfil
     {
         public static bool RequiresDrop(ExfiltrationPoint exfil)

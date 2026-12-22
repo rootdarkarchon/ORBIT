@@ -1331,8 +1331,9 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
                 || squad.MainApproach.Owns(agent) || ExtractCampApproach.Owns(squad, agent)) continue;
             if (holdForInk && !CorpseEscort.InFlight(agent))
             {
-                // One already leaving in the squad's exit stays in it, or its car would go without him.
-                if (agentObjective.Status != ObjectiveStatus.Extracting) HoldForInkSquadmate(squad, agent);
+                // One already leaving by the squad's exit stays in it, unless the squad called that off.
+                if (!squad.ExtractRequested || agentObjective.Status != ObjectiveStatus.Extracting
+                    || agentObjective.Location != squadObjective.Location) HoldForInkSquadmate(squad, agent);
                 continue;
             }
             if (avoidWait)

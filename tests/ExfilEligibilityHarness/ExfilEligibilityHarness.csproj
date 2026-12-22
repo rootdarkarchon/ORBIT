@@ -7,5 +7,10 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../Orbit/Navigation/FlareExfil.cs" Link="FlareExfil.cs" />
+    <Compile Remove="Eligibility.Generated.cs" />
+    <Compile Include="Eligibility.Generated.cs" />
   </ItemGroup>
+  <Target Name="PrepareHarness" BeforeTargets="CoreCompile">
+    <Exec Command="python &quot;$(MSBuildProjectDirectory)/prepare.py&quot;" />
+  </Target>
 </Project>

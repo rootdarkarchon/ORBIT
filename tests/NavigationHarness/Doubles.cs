@@ -246,7 +246,7 @@ namespace Orbit.Entities
         public QuestPort QuestArrival=new();
 #endif
         public Agent() : base(1,new float[4]) { }
-        public bool IsActive=true,IsDormant,SoloExtractRequested,ExitTimerStrict;
+        public bool IsActive=true,IsDormant,SoloExtractRequested,SoloExtractIsEmergency,ExitTimerStrict,ExitTimerLoose;
         public float ExitTimerStart=-1;public Waypoint ExitTimerGoal,LeavingAt;
         public string SoloExtractReason;public Waypoint SoloExtractTarget;
         public Objective Objective = new(); public Movement Movement = new(); public Squad Squad = new();

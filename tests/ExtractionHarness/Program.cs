@@ -271,7 +271,7 @@ var f=foot.Add(false);foot.Tick(0);foot.Tick(4.9f);Check(f.Bot.LeaveData.Removal
 foot.Tick(5);Check(f.Bot.LeaveData.Removals==1,"foot extraction still 5s");
 
 var footInterrupted = new Scenario();footInterrupted.Car.Settings.ExfiltrationType=EExfiltrationType.Individual;
-var fi=footInterrupted.Add(false);footInterrupted.Tick(0);fi.IsActive=false;footInterrupted.Tick(4);fi.IsActive=true;footInterrupted.Tick(10);footInterrupted.Tick(14.9f);
+var fi=footInterrupted.Add(false);footInterrupted.Tick(0);fi.IsActive=false;footInterrupted.Tick(4);footInterrupted.Tick(4.1f);fi.IsActive=true;footInterrupted.Tick(10);footInterrupted.Tick(14.9f);
 Check(fi.Bot.LeaveData.Removals==0,"foot interruption restarts personal hold");footInterrupted.Tick(15);Check(fi.Bot.LeaveData.Removals==1,"foot hold after combat unchanged");
 
 // BSG disables the trigger before ExtractAction's final update (jklei18).
@@ -322,7 +322,9 @@ foreach(var soloParty in new[]{true,false})
 
 var cache = new Scenario();var c=cache.Add(true);cache.Tick(0);
 long before=GC.GetAllocatedBytesForCurrentThread();
-for(int i=0;i<10000;i++) cache.Extract.Update();
+// In its own method: recompiling Main's loop while it runs allocates Main's strings inside the measurement.
+Steady(cache);
+static void Steady(Scenario s) { for(int i=0;i<10000;i++) s.Extract.Update(); }
 long allocated=GC.GetAllocatedBytesForCurrentThread()-before;
 Check(cache.Car.gameObject.ComponentLookups==1,"trigger collider lookup cached across 10000 ticks");
 Check(allocated==0,$"countdown tick must allocate zero bytes, got {allocated}");

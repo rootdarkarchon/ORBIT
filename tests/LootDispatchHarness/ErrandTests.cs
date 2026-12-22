@@ -279,6 +279,10 @@ static class ErrandTests
             check(waiting.Objective.Location == exit && waiting.Objective.Status == ObjectiveStatus.Extracting,
                 "in the exit: he stays though a mate is held");
             check(s.Members[2].Objective.Location?.Name is "InkHold" or "InkRejoin", "on the way: he holds by the held mate");
+            s.ExtractRequested = false;
+            Tick(st, s);
+            check(waiting.Objective.Location?.Name is "InkHold" or "InkRejoin" && waiting.Objective.Status != ObjectiveStatus.Extracting,
+                "the squad calls the exit off: he leaves it for his mate");
         }
         {
             // Leaving is told at once; the stop goes before whatever comes next, or INK would keep him in the exit.

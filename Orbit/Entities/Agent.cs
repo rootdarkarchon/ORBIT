@@ -37,6 +37,8 @@ public class Agent(int id, BotOwner bot, float[] taskScores) : Entity(id, taskSc
     internal float ExitTimerStart = -1f;
     /// <summary>INK held him while the timer ran: from then on he has to stand inside, wherever he was let in.</summary>
     internal bool ExitTimerStrict;
+    /// <summary>The last pass found neither ORBIT steering him nor INK holding him.</summary>
+    internal bool ExitTimerLoose;
     /// <summary>The exit he stands in while its timer or countdown runs, as INK is told.</summary>
     internal Waypoint LeavingAt;
     /// <summary>The goal the bot was handed back with while a mate stayed held, and its splinter parent: given back when
