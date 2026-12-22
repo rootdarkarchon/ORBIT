@@ -1037,6 +1037,7 @@ public partial class WaypointSystem
                     if (!CanSelectMemberDoorTarget(squad, loc)) continue;
                     if (_claims.ContainsKey(loc.Id)) continue;
                     if (IsSquadKnownUnreachable(squad, loc.Id)) continue;
+                    if (squad != null && AvoidAreas.Refuses(squad, loc)) continue;
                     // XZ-only distance: the main anchor is Y=0 (CellToWorld / custom zones) while waypoints
                     // sit at their real ground Y, so a 3D check would systematically over- filter when the
                     // search centre is the anchor. Self- exclusion still uses memberPos in 3D since both ends
@@ -1156,6 +1157,7 @@ public partial class WaypointSystem
                     if (_claims.ContainsKey(loc.Id)) continue;
                     if (IsSquadKnownUnreachable(squad, loc.Id)) continue;
                     if (!CanDiscoverCorpse(squad, loc)) continue;
+                    if (squad != null && AvoidAreas.Refuses(squad, loc)) continue;
                     if (loc.Category != mainObjective.Category)
                     {
                         if (distSqr < bestDiffDist)
@@ -1363,6 +1365,7 @@ public partial class WaypointSystem
                     if (_claims.ContainsKey(loc.Id)) continue;
                     if (IsSquadKnownUnreachable(squad, loc.Id)) continue;
                     if (!CanDiscoverCorpse(squad, loc)) continue;
+                    if (squad != null && AvoidAreas.Refuses(squad, loc)) continue;
                     if (distSqr < bestAnyDist)
                     {
                         bestAnyDist = distSqr;

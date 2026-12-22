@@ -253,10 +253,18 @@ internal static class AvoidAreas
         return goal.Category != WaypointCategory.Exfil && !(state.WalkGoalId == goal.Id && state.WalkRevision == state.Revision);
     }
 
-    /// <summary>True when the squad must not be sent to this goal.</summary>
+    /// <summary>True while the position is inside an area the squad walks through: it is not to leave it.</summary>
+    internal static bool Crossing(Squad squad, Vector3 position) => Holds(squad, position) && !MustLeave(squad, position);
+
+    /// <summary>
+    /// True when the squad and its members must not have this goal now. Whatever offers, keeps or drops a goal asks this,
+    /// so that nothing is handed out and then taken back. A goal of its own is refused inside an area unless the squad
+    /// walks through to it; a place to stand by something else is refused only where nobody should stand.
+    /// </summary>
     internal static bool Refuses(Squad squad, Waypoint goal)
     {
         if (!Any(squad) || goal.Category == WaypointCategory.Exfil) return false;
+        if (goal.IsStandSpot) return MustLeave(squad, goal.Position);
         var state = squad.Avoid;
         if (state.WalkGoalId == goal.Id && state.WalkRevision == state.Revision) return false;
         return Holds(squad, goal.Position)

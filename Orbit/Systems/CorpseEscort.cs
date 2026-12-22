@@ -233,8 +233,10 @@ internal sealed class CorpseEscort
         if (!_slots.TryGetValue(agent, out var slot))
             _slots[agent] = slot = new Slot { Layout = memberIndex + Random.Range(0, 16) };
         if (!slot.CheckedLoot && TryNearbyLoot(squad, agent, slot, waypoints)) return true;
-        // An avoided area took the spot he had: pick again at once.
-        var dropped = slot.Assigned != null && agent.Objective.Location == null;
+        // Pick again at once when an avoided area took his spot, and when he has walked out of one.
+        var dropped = slot.LeftToWalkOut
+            ? !AvoidAreas.MustLeave(squad, agent.Position)
+            : slot.Assigned != null && agent.Objective.Location == null;
         if (Time.time < slot.NextUpdate && !dropped) return !slot.LeftToWalkOut;
 
         var holding = Mode == SquadLootWaitMode.HoldCover;
@@ -519,8 +521,12 @@ internal sealed class CorpseEscort
     private static void Resume(Squad squad, Agent agent, WaypointSystem waypoints)
     {
         var index = squad.Members.IndexOf(agent);
-        CoverPoint? cover = squad.Objective.Location != null && squad.Objective.CoverPoints.Count > 0
+        var goal = squad.Objective.Location;
+        // A refused mission is not handed back; the ordinary dispatch decides what he does instead.
+        if (goal != null && AvoidAreas.Refuses(squad, goal)) goal = null;
+        CoverPoint? cover = goal != null && squad.Objective.CoverPoints.Count > 0
             ? squad.Objective.CoverPoints[index % squad.Objective.CoverPoints.Count] : null;
-        Assign(agent, squad.Objective.Location, cover, waypoints);
+        if (cover is { } spot && AvoidAreas.MustLeave(squad, spot.Position)) cover = null;
+        Assign(agent, goal, cover, waypoints);
     }
 }

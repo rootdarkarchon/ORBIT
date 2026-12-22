@@ -273,9 +273,14 @@ static class InkSquadHoldTests
     // Named bounds of the main test, in strategy ticks (one per frame).
     // One pick interval: the tick that drops a goal and the tick that picks the next.
     const int PickTicks=2;
-    // Two members, ten ways each and one path query per frame for all: the longest a bot may stand inside without
-    // walking out while ways are still being tried.
-    const int WayOutSearchTicks=22;
+    // Ten ways per bot and one path query per frame for all: with a tick per bot and way, the longest a bot may stand
+    // inside without walking out while ways are still being tried.
+    const int WaysPerBot=10;
+
+    // In a phase of 60 ticks (30 s of test time): how often a bot may be given another goal, and how many path
+    // queries the squad may make for each of its bots.
+    const int GoalChangesPerPhase=20;
+    const int PathQueriesPerBot=40;
 
     // Whatever areas come and go: no bot is without a goal or a wait for longer than one pick interval, and none
     // stands inside an area without walking out unless it has tried every way.
@@ -284,33 +289,55 @@ static class InkSquadHoldTests
         var rng=new System.Random(6);
         var seen=new System.Collections.Generic.Dictionary<string,int>
             {["waited"]=0,["walked out"]=0,["stood inside when an area appeared"]=0,["overlapping areas"]=0,
-             ["first way blocked"]=0,["two inside at once"]=0,["no way out"]=0,["roaming without a goal of its own"]=0};
-        for(var run=0;run<400;run++)
+             ["first way blocked"]=0,["two inside at once"]=0,["no way out"]=0,["roaming without a goal of its own"]=0,
+             ["escort in a walk-through"]=0,["kill patrol in a walk-through"]=0,["roaming in a walk-through"]=0};
+        var mostChanges=0;var mostQueries=0;
+        for(var run=0;run<600;run++)
         {
-            var(s,wp,st,_)=Patrol();if(run%4==0)s.Members.RemoveAt(1);
+            var(s,wp,st,_)=Patrol();
+            // Every third run a third member and a body of the squad's own to escort.
+            var escorts=run%3==0;
+            if(escorts)s.Members.Add(new Agent{Id=2,Squad=s,IsDormant=false,IsActive=true,Bot=new(){ProfileId="p2"},Position=new(0,0,2)});
+            else if(run%4==0)s.Members.RemoveAt(1);
+            foreach(var m in s.Members)m.Player.HealthController.IsAlive=true;
             Vector3 Somewhere(int reach)=>new(rng.Next(-reach,reach+1),0,rng.Next(-reach,reach+1));
             // Few goals close together, so that often all of them are avoided.
             var goals=Enumerable.Range(0,3).Select(i=>new Waypoint(1000+i,WaypointCategory.Quest,"goal"+i,Somewhere(60),16,new(),new(),null)).ToList();
-            var bold=run%5==0;
+            var bold=run%5==0 || run%5==1;
+            if(escorts)
+            {
+                goals[0]=new Waypoint(1000+run*10,WaypointCategory.Corpse,"body",goals[0].Position,1,new(),new(),new MonoBehaviour());
+                wp.AddCorpse(goals[0]);s.Members[0].OwnKillCorpseIds.Add(goals[0].Id);
+            }
             var roams=run%2==0;
             var patrol=Point(1100,WaypointCategory.Synthetic,0);
             if(roams)
             {
                 wp.KillRoam=true;
                 s.MainObjectives.Add(new MainObjective{Type=MainObjectiveType.Kills,CellCoords=new(8,3),KillsRoamStartedAt=300,Position=new(0,0,0)});
-                // As the real patrol: nothing for a bot deep inside, otherwise a free point.
-                wp.Patrol=a=>AvoidAreas.Holds(s,a.Position)?null:goals.FirstOrDefault(g=>!AvoidAreas.Refuses(s,g));
+                // As the real patrol: points around the bot that no area holds, none for one deep inside.
+                var point=0;
+                wp.Patrol=a=>
+                {
+                    for(var tries=0;tries<8;tries++)
+                    {
+                        var turn=(point++)*Math.PI/4;
+                        var at=a.Position+new Vector3((float)Math.Cos(turn)*30,0,(float)Math.Sin(turn)*30);
+                        if(!AvoidAreas.Holds(s,at))return new Waypoint(2000000+point,WaypointCategory.Synthetic,"Patrol",at,1,new(),new(),null);
+                    }
+                    return null;
+                };
             }
             s.Objective.Location=goals[0];foreach(var m in s.Members){m.Position=Somewhere(90);m.Objective.Location=goals[0];}
             wp.OnRequest=squad=>
             {
                 var free=goals.Where(g=>!AvoidAreas.Refuses(squad,g) && g!=squad.Objective.Location).OrderBy(g=>(g.Position-squad.Leader.Position).sqrMagnitude).FirstOrDefault();
                 if(free!=null)return free;
-                if(bold){AvoidAreas.WalkThrough(squad,goals[1]);return goals[1];}
+                if(bold){var through=goals[escorts?0:1];AvoidAreas.WalkThrough(squad,through);return through;}
                 AvoidAreas.Wait(squad);return null;
             };
             var trace="";
-            var noGoal=new int[2];var stalled=new int[2];
+            var noGoal=new int[3];var stalled=new int[3];var changes=new int[3];var last=new Waypoint[3];
             for(var phase=0;phase<4;phase++)
             {
                 InkBridge.Areas.Clear();
@@ -337,6 +364,9 @@ static class InkSquadHoldTests
                     if(!open)blocked++;
                     return open;
                 };
+                Array.Clear(changes);
+                var queries=UnityEngine.AI.NavMesh.PathCalls;
+                foreach(var m in s.Members)if(m.Objective.Status==ObjectiveStatus.Looting)m.Objective.Status=ObjectiveStatus.Finished;
                 for(var t=0;t<60;t++)
                 {
                     wp.Claims.Clear();Tick(st,s);s.CompletedPoiIds.Clear();
@@ -346,27 +376,43 @@ static class InkSquadHoldTests
                         var m=s.Members[i];var goal=m.Objective.Location;
                         var where=$"run {run} phase {phase} tick {t}: {m} ";
                         noGoal[i]=goal==null?noGoal[i]+1:0;
-                        check(noGoal[i]<=PickTicks,where+$"has no goal and no wait; at {m.Position.x},{m.Position.z} holds={AvoidAreas.Holds(s,m.Position)} must={AvoidAreas.MustLeave(s,m.Position)} squad={s.Objective.Location}@{s.Objective.Location?.Position.x},{s.Objective.Location?.Position.z} refused={s.Objective.Location!=null&&AvoidAreas.Refuses(s,s.Objective.Location)} walk={s.Avoid.WalkGoalId} patrol={wp.Patrol?.Invoke(m)} status={s.Objective.Status}"+trace+" LOG "+string.Join(" / ",Log.Messages.TakeLast(8)));
-                        check(goal==null || m.InkHoldWaypoint==goal || !AvoidAreas.Refuses(s,goal),where+$"is sent into an area, {goal}"+trace);
+                        check(noGoal[i]<=PickTicks,where+$"has no goal and no wait; at {m.Position.x},{m.Position.z} holds={AvoidAreas.Holds(s,m.Position)} must={AvoidAreas.MustLeave(s,m.Position)} squad={s.Objective.Location}@{s.Objective.Location?.Position.x},{s.Objective.Location?.Position.z} refused={s.Objective.Location!=null&&AvoidAreas.Refuses(s,s.Objective.Location)} walk={s.Avoid.WalkGoalId} patrol={wp.Patrol?.Invoke(m)} status={s.Objective.Status}"+trace+" LOG "+string.Join("\n  ",Log.Messages.TakeLast(12))+$"\nescort={s.CorpseEscort.Active} looter={s.CorpseEscort.Looter} {s.CorpseEscort.Looter?.Objective.Status} mode={s.CorpseEscort.Mode}");
+                        check(goal==null || m.InkHoldWaypoint==goal || !AvoidAreas.Refuses(s,goal),where+$"is sent into an area, {goal} {m.Objective.Status} at {m.Position.x},{m.Position.z} squad={s.Objective.Location}@{s.Objective.Location?.Position.x},{s.Objective.Location?.Position.z} walk={s.Avoid.WalkGoalId} goalAt={goal?.Position.x},{goal?.Position.z} parent={m.Objective.SplinterParent}"+trace+" LOG "+string.Join("\n  ",Log.Messages.TakeLast(14))+$"\nescort={s.CorpseEscort.Active} looter={s.CorpseEscort.Looter} {s.CorpseEscort.Looter?.Objective.Status}");
                         var walks=goal!=null && m.Objective.Status!=ObjectiveStatus.Finished && !AvoidAreas.Holds(s,goal.Position);
                         var tried=goal!=null && goal==m.Avoid.WaitHold && m.Avoid.ExitCandidate<0;
-                        var must=AvoidAreas.MustLeave(s,m.Position);
+                        // A loot session finishes where it is.
+                        var must=m.Objective.Status!=ObjectiveStatus.Looting && AvoidAreas.MustLeave(s,m.Position);
+                        if(goal!=last[i]){if(t>0)changes[i]++;last[i]=goal;}
+                        check(changes[i]<=GoalChangesPerPhase,where+$"is given goal after goal, now {goal} {goal?.Name}"+trace);
+                        if(AvoidAreas.Crossing(s,m.Position))
+                        {
+                            if(s.CorpseEscort.Active && s.CorpseEscort.IsEscortWaypoint(goal))seen["escort in a walk-through"]++;
+                            if(roams && m.Id>0)seen[goal?.Name=="Patrol"?"kill patrol in a walk-through":"roaming in a walk-through"]++;
+                        }
+                        mostChanges=Math.Max(mostChanges,changes[i]);
                         stalled[i]=must && !walks && !tried?stalled[i]+1:0;
-                        check(stalled[i]<=WayOutSearchTicks,where+$"stands inside an area without walking out, at {goal?.Name}, next way {m.Avoid.ExitCandidate}"+trace);
+                        check(stalled[i]<=s.Members.Count*WaysPerBot+PickTicks,where+$"stands inside an area without walking out, at {goal?.Name}, next way {m.Avoid.ExitCandidate}"+trace);
                         if(must){inside++;if(tried && !walks)seen["no way out"]++;}
                         if(AvoidAreas.Waiting(s))seen["waited"]++;
                         if(goal?.Name=="AvoidExit" && walks)seen["walked out"]++;
                         if(roams && !AvoidAreas.Waiting(s) && goal!=null && goal==m.Avoid.WaitHold)seen["roaming without a goal of its own"]++;
                     }
-                    if(inside==2)seen["two inside at once"]++;
+                    if(inside>=2)seen["two inside at once"]++;
                     Arrive(s,5);
+                    // A body reached is being looted.
+                    foreach(var m in s.Members)
+                        if(m.Objective.Status==ObjectiveStatus.Finished && m.Objective.Location?.Category==WaypointCategory.Corpse)
+                            m.Objective.Status=ObjectiveStatus.Looting;
                 }
                 if(blocked>0)seen["first way blocked"]++;
+                queries=(UnityEngine.AI.NavMesh.PathCalls-queries)/s.Members.Count;
+                mostQueries=Math.Max(mostQueries,queries);
+                check(queries<=PathQueriesPerBot,$"run {run} phase {phase}: {queries} path queries per bot"+trace);
             }
             UnityEngine.AI.NavMesh.Reset();
         }
         var counts=string.Join(", ",seen.Select(x=>x.Value+" "+x.Key));
-        Console.WriteLine("Avoided areas, random runs: "+counts);
+        Console.WriteLine($"Avoided areas, random runs: {counts}; most per phase: {mostChanges} goal changes, {mostQueries} path queries per bot");
         check(seen.Values.All(x=>x>0),"the random runs reach every case: "+counts);
     }
 

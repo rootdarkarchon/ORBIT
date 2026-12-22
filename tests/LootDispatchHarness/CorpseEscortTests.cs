@@ -52,6 +52,53 @@ static class CorpseEscortTests
             check(idle<=1 && agent.Objective.Location==anchor, $"a follower without a spot leaves the area with the ordinary dispatch ({idle} idle ticks, {agent.Objective.Location})");
             Orbit.Interop.InkBridge.Areas.Clear(); NavMesh.Reset();
         }
+        {
+            // A walk-through to a body: the escort's spots inside the area are offered and kept.
+            var (s,wp,st,anchor,corpse)=Setup(false);
+            foreach (var m in s.Members) m.Bot.ProfileId="w"+m.Id;
+            s.Objective.Location=corpse; s.Objective.Status=SquadObjectiveState.Active; s.Objective.StartTime=Time.time;
+            foreach (var m in s.Members) { m.Position=corpse.Position+new Vector3(-10,0,m.Id); m.Objective.Location=corpse; m.Objective.Status=ObjectiveStatus.Moving; }
+            Orbit.Interop.InkBridge.Areas["w0"]=[corpse.Position.x,corpse.Position.y,corpse.Position.z,40,3];
+            Time.frameCount++; Orbit.Interop.AvoidAreas.WalkThrough(s,corpse);
+            st.Tick(s);
+            var owner=s.CorpseEscort.Looter; owner.Position=corpse.Position; owner.Objective.Status=ObjectiveStatus.Looting;
+            for (var i=0;i<20;i++) { Time.time+=.5f; Time.frameCount++; st.Tick(s); }
+            var followers=s.Members.Where(m=>m!=owner).ToList();
+            check(s.CorpseEscort.Active && followers.All(m=>s.CorpseEscort.IsEscortWaypoint(m.Objective.Location)), "every follower has an escort spot by the body: "+s.CorpseEscort.Active+" "+string.Join(";",followers.Select(m=>m.Objective.Location+" "+m.Objective.Location?.Name+" "+m.Objective.Status))+" owner="+owner.Objective.Location+" "+string.Join(" / ",Orbit.Log.Messages.TakeLast(8)));
+            var spots=followers.Select(m=>m.Objective.Location).ToList();
+            var paths=NavMesh.PathCalls; var changes=0;
+            for (var i=0;i<100;i++)
+            {
+                Time.time+=.05f; Time.frameCount++; st.Tick(s);
+                for (var f=0;f<followers.Count;f++)
+                    if (followers[f].Objective.Location!=spots[f]) { changes++; spots[f]=followers[f].Objective.Location; }
+            }
+            check(changes==0 && NavMesh.PathCalls==paths, $"a spot inside the walked-through area is not taken back ({changes} changes, {NavMesh.PathCalls-paths} path queries)");
+            Orbit.Interop.InkBridge.Areas.Clear(); NavMesh.Reset();
+        }
+        {
+            // A follower the escort releases while the saved mission is refused waits; he is not left without a goal.
+            var (s,wp,st,anchor,corpse)=Setup(false);
+            foreach (var m in s.Members) m.Bot.ProfileId="r"+m.Id;
+            var agent=s.Members[0];
+            foreach (var m in s.Members) m.Position=corpse.Position+new Vector3(100,0,m.Id*5);
+            Orbit.Interop.InkBridge.Areas["r0"]=[anchor.Position.x,anchor.Position.y,anchor.Position.z,20,3];
+            NavMesh.Reachable=(a,b)=>(b-corpse.Position).magnitude>16;
+            st.Tick(s);
+            var owner=s.CorpseEscort.Looter; owner.Position=corpse.Position; owner.Objective.Status=ObjectiveStatus.Looting;
+            var idle=0; var changes=0; Waypoint last=null;
+            for (var i=0;i<30;i++)
+            {
+                Time.time+=1f; Time.frameCount++; st.Tick(s);
+                var goal=agent.Objective.Location;
+                if (goal==null) idle++;
+                if (goal!=last) changes++;
+                last=goal;
+            }
+            check(s.CorpseEscort.Active && idle<=1 && changes<=5 && agent.Objective.Location!=anchor && agent.Objective.Location!=null,
+                $"released with a refused mission: {idle} idle ticks, {changes} goals, now {agent.Objective.Location} {agent.Objective.Location?.Name}");
+            Orbit.Interop.InkBridge.Areas.Clear(); NavMesh.Reset();
+        }
         foreach (var distance in new[] { 50f, 50.1f })
         {
             var (s,wp,st,anchor,corpse)=Setup(false);

@@ -194,7 +194,7 @@ namespace Orbit.Navigation
     public class Waypoint
     {
         public int Id; public string Name = "goal"; public WaypointCategory Category; public Vector3 Position;
-        public bool IsAirdrop;
+        public bool IsAirdrop, IsStandSpot;
         public List<EFT.Interactive.Door> LockedDoorsOnPath;
         public override string ToString() => "Waypoint(" + Id + ")";
         public Waypoint() { }

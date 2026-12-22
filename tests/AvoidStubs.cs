@@ -9,6 +9,7 @@ namespace Orbit.Interop
         internal static bool IsWaitGoal(Orbit.Entities.Agent agent) => false;
         internal static bool Any(Orbit.Entities.Squad squad) => false;
         internal static bool Waiting(Orbit.Entities.Squad squad) => StubWaiting;
+        internal static bool Crossing(Orbit.Entities.Squad squad, UnityEngine.Vector3 position) => false;
         internal static bool MustLeave(Orbit.Entities.Squad squad, UnityEngine.Vector3 position) => false;
     }
 }

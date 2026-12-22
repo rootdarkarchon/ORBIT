@@ -14,7 +14,7 @@ namespace EFT.Interactive {
 }
 namespace Orbit.Navigation {
  public enum WaypointCategory{ContainerLoot,LooseLoot,Corpse,Synthetic,Quest,Exfil}
- public class Waypoint{public EFT.Interactive.Door VoronLootDoor; public string Name="loot";public int Id;public Vector3 Position;public float RadiusSqr=1;public WaypointCategory Category=WaypointCategory.LooseLoot;public List<EFT.Interactive.Door> LockedDoorsOnPath=new();public object Target;public override string ToString()=>"Waypoint("+Id+")";}
+ public class Waypoint{public EFT.Interactive.Door VoronLootDoor; public string Name="loot";public int Id;public Vector3 Position;public float RadiusSqr=1;public WaypointCategory Category=WaypointCategory.LooseLoot;public List<EFT.Interactive.Door> LockedDoorsOnPath=new();public object Target;public bool IsStandSpot;public override string ToString()=>"Waypoint("+Id+")";}
 }
 namespace Orbit.Entities {
  public class Entity{}

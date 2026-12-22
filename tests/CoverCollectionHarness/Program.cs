@@ -69,7 +69,7 @@ namespace Orbit.Interop {public static class AvoidAreas {public static bool Must
 namespace Orbit.Helpers {public static class PathHelper {public static float TotalLength(Vector3[] a)=>0;}}
 namespace Orbit.Navigation {
  public enum WaypointCategory { Synthetic }
- public class Waypoint(int id,WaypointCategory category,string name,Vector3 position,float radius,List<EFT.Interactive.Door> doors,List<CoverPoint> covers,object target) {}
+ public class Waypoint(int id,WaypointCategory category,string name,Vector3 position,float radius,List<EFT.Interactive.Door> doors,List<CoverPoint> covers,object target) { public bool IsStandSpot; }
 }
 namespace Orbit.Systems {
  public partial class WaypointSystem {

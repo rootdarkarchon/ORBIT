@@ -16,7 +16,7 @@ public partial class WaypointSystem
 
     internal Waypoint CreateCorpseEscortWaypoint(Vector3 position)
         => new(NewRuntimeWaypointId(), WaypointCategory.Synthetic, "CorpseEscort", position,
-            1f, new List<Door>(), new List<CoverPoint>(), null);
+            1f, new List<Door>(), new List<CoverPoint>(), null) { IsStandSpot = true };
 
     internal bool TryGetLootRegroupPosition(Vector3 from, Vector3 anchor, out Vector3 position)
     {

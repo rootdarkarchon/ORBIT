@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using EFT.Interactive;
 using Orbit.Entities;
 using Orbit.Navigation;
+using Orbit.Interop;
 using Orbit.Tasks.Actions;
 using UnityEngine;
 
@@ -67,7 +68,8 @@ public partial class WaypointSystem
             var distance = (point.Position - origin).sqrMagnitude;
             if (distance >= best || exclude?.Contains(point.Id) == true || _claims.ContainsKey(point.Id)
                 || !SweepPointOutstanding(squad, point) || !CanSelectMemberDoorTarget(squad, point)) continue;
-            if (member != null && !GotoObjectiveAction.IsLootableForAgent(member, point)) continue;
+            // A member's pick asks here; the squad's dispatcher asks for itself and keeps what it refused.
+            if (member != null && (!GotoObjectiveAction.IsLootableForAgent(member, point) || AvoidAreas.Refuses(squad, point))) continue;
             // Shared dispatch has already prepared paths in frame-budgeted slices.
             // Member splinters go through TryPrepareMemberWaypoint before movement.
             if (member == null && !IsWaypointReachable(point, squad)) continue;

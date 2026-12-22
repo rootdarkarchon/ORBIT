@@ -867,6 +867,7 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
             var goal = objective.Location;
             if (!agent.IsActive || squad.CombatCallerMemberIdx == i || CorpseEscort.InFlight(agent)
                 || squad.CorpseEscort.Owns(agent) || squad.BossLoot.Owns(agent) || squad.Camp.Owns(agent)
+                || squad.Camp.Approach?.Owns(agent) == true
                 || squad.Operation?.Owns(agent) == true || squad.Rush?.Owns(agent) == true
                 || squad.MainApproach.Owns(agent) || ExtractCampApproach.Owns(squad, agent)) continue;
             if (agent.Guard.CoverPoint is { } cover && AvoidAreas.MustLeave(squad, cover.Position))
@@ -906,6 +907,15 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
             return true;
         AvoidAreas.EndWait(squad);
         return false;
+    }
+
+    // Whether a bot with nothing else to walk to is held: it stands where nobody should, or the squad's goal is refused
+    // and not yet replaced.
+    private static bool MustHold(Squad squad, Agent agent)
+    {
+        if (AvoidAreas.MustLeave(squad, agent.Position)) return true;
+        var goal = squad.Objective.Location;
+        return goal != null && AvoidAreas.Refuses(squad, goal);
     }
 
     // True while the bot's goal is a place chosen for this wait, this set of areas and this squad goal.
@@ -1173,9 +1183,9 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
                 if (agent.IsActive && !IsInkHeld(agent) && !CorpseEscort.InFlight(agent)) HoldOutsideAvoidedArea(squad, agent);
                 continue;
             }
-            // A bot walking out of an avoided area keeps its way until it is out or something changes, and one still
-            // without a way out tries the next.
-            if (!inkHeld && !inkResume && HoldIsCurrent(squad, agent) && AvoidAreas.MustLeave(squad, agent.Position))
+            // A bot walking out of an avoided area, or waiting for a refused squad goal to be replaced, keeps its hold
+            // until something changes; one still without a way out tries the next.
+            if (!inkHeld && !inkResume && HoldIsCurrent(squad, agent) && MustHold(squad, agent))
             {
                 if (agent.IsActive) HoldOutsideAvoidedArea(squad, agent);
                 continue;
@@ -1204,6 +1214,8 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
             var finishedAnchorInRoam = (i == 0 || fullSweep || activeType == MainObjectiveType.Kills) && useRoam
                                              && agentObjective.SplinterParent == null
                                              && agentObjective.Location != null
+                                             // Inside an area walked through he stays with the squad (see below).
+                                             && !AvoidAreas.Crossing(squad, agent.Position)
                                              && agentObjective.Location == squadObjective.Location
                                              && agentObjective.Status == ObjectiveStatus.Finished;
             // Cross-anchor sticky: when the squad anchor flips (current main completed, leader switched
@@ -1473,7 +1485,7 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
 
                 // Nothing of his own inside an area the squad walks through: he walks with the squad, not standing in it.
                 if (targetLoc == null && !anchorTaken && squadObjective.Location != null
-                    && AvoidAreas.Holds(squad, agent.Position) && !AvoidAreas.MustLeave(squad, agent.Position))
+                    && AvoidAreas.Crossing(squad, agent.Position))
                 {
                     targetLoc = squadObjective.Location;
                     splinterParent = null;
@@ -1492,8 +1504,8 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
                     splinterParent = null;
                 }
 
-                // Nothing to walk to: a bot inside an avoided area leaves it first.
-                if (targetLoc == null && agent.IsActive && !CorpseEscort.InFlight(agent) && AvoidAreas.MustLeave(squad, agent.Position))
+                // Nothing to walk to: a bot inside an avoided area leaves it, one whose squad goal is refused waits.
+                if (targetLoc == null && agent.IsActive && !CorpseEscort.InFlight(agent) && MustHold(squad, agent))
                 {
                     HoldOutsideAvoidedArea(squad, agent);
                     continue;

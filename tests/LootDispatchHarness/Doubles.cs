@@ -129,7 +129,7 @@ namespace Orbit.Interop
 }
 namespace Orbit.Entities
 {
-    public class CampPort { public object PendingAirdrop,RetryMain; public bool AirdropPaused; public bool ReservesPendingAirdrop => PendingAirdrop != null && !AirdropPaused; public bool Owns(Agent agent) => false; }
+    public class CampPort { public object PendingAirdrop,RetryMain; public bool AirdropPaused; public bool ReservesPendingAirdrop => PendingAirdrop != null && !AirdropPaused; public bool Owns(Agent agent) => false; public CampPort Approach; }
     public class Agent
     {
         public object UnlockedRooms;
