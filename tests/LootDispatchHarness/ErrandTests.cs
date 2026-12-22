@@ -237,6 +237,66 @@ static class ErrandTests
 
     static void Freeze(Action<bool, string> check)
     {
+        // The bot on its way to a crate, taken while a mate waits by it, or handed back while another mate stays held.
+        foreach (var ended in new[] { false, true })
+        {
+            var (s, _, st, anchor) = Setup(3);
+            var crate = Point(94, WaypointCategory.LooseLoot, 40);
+            var bot = s.Members[1];
+            bot.Objective.Location = crate;
+            bot.Objective.SplinterParent = anchor;
+            Hold(bot);
+            Tick(st, s);
+            check(s.Members[0].Objective.Location?.Name is "InkHold" or "InkRejoin", "a mate waits by the held bot");
+            Release(bot);
+            Tick(st, s);
+            check(bot.Objective.Location == crate, "handed back, he keeps the crate he was walking to");
+
+            Hold(bot);
+            Hold(s.Members[2]);
+            Tick(st, s);
+            Release(bot);
+            Tick(st, s);
+            check(bot.Objective.Location?.Name is "InkHold" or "InkRejoin", "another mate still held: he holds by him");
+            if (ended) s.CompletedPoiIds.Add(crate.Id);
+            Release(s.Members[2]);
+            Tick(st, s);
+            check(ended ? bot.Objective.Location != crate : bot.Objective.Location == crate && bot.Objective.SplinterParent == anchor,
+                ended ? "a crate taken meanwhile is not given back" : "the hold over, he goes back to his crate");
+        }
+        {
+            // The camp ends because INK took one out of it: his errand stays the post.
+            var (s, _, st, _) = Setup();
+            var bot = s.Members[1];
+            var slot = Point(95, WaypointCategory.Synthetic, 60);
+            bot.Objective.Location = slot;
+            bot.Objective.Status = ObjectiveStatus.Finished;
+            s.Camp.Slot = slot;
+            Errands.Push(bot);
+            Hold(bot);
+            Tick(st, s);
+            s.Camp.Slot = null;
+            Tick(st, s);
+            check(Short(Errands.For(bot)) == (ErrandKind.Guard, 8, .8f), $"held, a post stays a post: {Errands.For(bot)}");
+            Release(bot);
+            Errands.Push(bot);
+            check(InkBridge.Errands.Last(e => e.Bot == "p1") is { Kind: 2, Radius: 8 }, "also at the hand-back");
+        }
+        {
+            // The squad goal's time stands still only while INK holds everybody.
+            var (s, _, st, _) = Setup();
+            Hold(s.Members[0]);
+            Tick(st, s);
+            var start = s.Objective.StartTime;
+            Tick(st, s);
+            check(s.Objective.StartTime == start, "one free member: the squad goal's time runs");
+            Hold(s.Members[1]);
+            Tick(st, s);
+            start = s.Objective.StartTime;
+            Tick(st, s);
+            Tick(st, s);
+            check(s.Objective.StartTime == start + 1f, "everybody held: it stands still");
+        }
         {
             var (s, wp, st, anchor) = Setup();
             var held = s.Members[1];

@@ -849,7 +849,9 @@ internal sealed partial class RushPlan : IObjectiveWork
     {
         foreach (var member in squad.Members)
         {
-            if (member == _actor || !member.IsActive || member.SoloExtractRequested || CorpseEscort.InFlight(member)) continue;
+            // One walking out of an avoided area gets his order again once he is out.
+            if (member == _actor || !member.IsActive || member.SoloExtractRequested || CorpseEscort.InFlight(member)
+                || AvoidAreas.LeavingFirst(squad, member)) continue;
             if (!_orders.TryGetValue(member, out var order) || member.Objective.Location != order)
                 SetOrder(member, Point(waypoints, _room.Center, "Hold marked room"), waypoints);
         }

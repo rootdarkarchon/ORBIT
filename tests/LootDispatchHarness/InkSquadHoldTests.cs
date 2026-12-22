@@ -63,13 +63,14 @@ static class InkSquadHoldTests
             check(released.Objective.Location==hold,"a held mate moving inside 40 m does not restart the rejoin");
             check(s.Objective.Location==anchor && wp.Requests==0,"the shared squad objective is untouched while holding");
 
-            // Hand-back of the last INK-held member: everyone re-aligns to the squad objective.
-            s.Members[0].Objective.Location=Point(77,WaypointCategory.LooseLoot,200);s.Members[0].Objective.SplinterParent=Point(5,WaypointCategory.Synthetic,600);
+            // Hand-back of the last INK-held member: the made-up goals go, a goal of one's own stays.
+            var own=Point(77,WaypointCategory.LooseLoot,200);s.Members[0].Objective.Location=own;s.Members[0].Objective.SplinterParent=Point(5,WaypointCategory.Synthetic,600);
             s.Members[0].IsActive=true;InkBridge.Controlled.Clear();Time.time+=.5f;st.Tick(s);
             check(Log.Messages.Count(x=>x.Contains("INK squad hold ended"))==1 && !s.InkHoldActive,"hold end logged once and cleared");
             check(released.InkHoldWaypoint==null && released.Objective.Location!=hold && released.Objective.Location!=splinter,"released member leaves its hold for the squad objective");
-            check(s.Members.All(m=>m.Objective.Location==anchor || m.Objective.SplinterParent==anchor),"both members are dispatched from the current squad objective");
-            check(Log.Messages.Count(x=>x.Contains("INK squad hold resume: dropped"))==2,"each member's dropped stored objective is logged");
+            check(released.Objective.Location==anchor || released.Objective.SplinterParent==anchor,"the holder is dispatched from the current squad objective");
+            check(s.Members[0].Objective.Location==own,"the member handed back keeps its own goal");
+            check(Log.Messages.Count(x=>x.Contains("INK squad hold resume: dropped"))==1,"the dropped hold is logged");
         }
         {
             // No INK-held member: a stored splinter across an anchor flip stays sticky (ORBIT's own rule).

@@ -77,6 +77,8 @@ internal static class Errands
             return Exit(own, agent.SoloExtractIsEmergency ? EmergencyWeight : LeaveWeight, OthersLive(squad, agent));
         var goal = agent.Objective.Location;
         if (goal == null) return default;
+        // A held bot keeps what was read of its goal: the plan behind it may end while he fights.
+        if (agent.InkHeld && goal == agent.Errand.Goal) return agent.Errand.OfGoal;
         if (!IsMadeUp(goal)) return Of(agent, goal, agent.Objective.Status, own: true);
         var state = agent.Errand;
         if (state.Goal is { } last && !Ended(squad, last)) return state.OfGoal;
@@ -90,7 +92,7 @@ internal static class Errands
         || goal.Category == WaypointCategory.LooseLoot && goal.Target == null;
 
     // A rally on a mate, a hold by him or a wait outside an avoided area: never a goal of the bot.
-    private static bool IsMadeUp(Waypoint goal) => goal.Category == WaypointCategory.Synthetic
+    internal static bool IsMadeUp(Waypoint goal) => goal.Category == WaypointCategory.Synthetic
         && goal.Name is "CombatCaller" or "InkHold" or "InkRejoin" or "AvoidWait" or "AvoidExit";
 
     // The exit is derived from the wish to leave, so it is never kept as the last goal; a goal that is gone or failed

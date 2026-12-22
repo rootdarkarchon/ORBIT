@@ -31,6 +31,9 @@ public class Agent(int id, BotOwner bot, float[] taskScores) : Entity(id, taskSc
     internal Waypoint InkHoldWaypoint;
     /// <summary>INK held the bot at this strategy tick: nothing gives it a new goal or takes its goal away.</summary>
     internal bool InkHeld;
+    /// <summary>The goal the bot was handed back with while a mate stayed held, and its splinter parent: given back when
+    /// the hold that took its place ends.</summary>
+    internal Waypoint KeptGoal, KeptSplinterParent;
     internal readonly Orbit.Interop.AgentErrandState Errand = new();
     internal readonly Orbit.Interop.AgentAvoidState Avoid = new();
 

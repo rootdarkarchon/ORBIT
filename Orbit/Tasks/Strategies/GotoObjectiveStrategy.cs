@@ -804,22 +804,29 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
 
     /// <summary>
     /// First dispatch of an active member after its squad has no INK-held member left (or after it was itself held
-    /// by INK while holding): drops the hold waypoint and any stored per-member objective (splinter, own kill,
-    /// combat-caller rally, roam pick) so the alignment check below re-dispatches it from the squad objective.
-    /// A loot session in progress is left to finish.
+    /// by INK while holding): drops the made-up goal of the member (hold, rejoin, wait, rally) and gives back the goal
+    /// it was handed back with, unless that ended meanwhile. Every other goal stays; the alignment check below replaces
+    /// what no longer belongs to the squad.
     /// </summary>
     private static void ResumeAfterInkHold(Squad squad, Agent agent)
     {
         agent.InkHoldWaypoint = null;
+        var kept = agent.KeptGoal;
+        agent.KeptGoal = null;
         if (CorpseEscort.InFlight(agent)) return;
         var objective = agent.Objective;
         var stored = objective.Location;
-        if (stored == null || (stored == squad.Objective.Location && objective.SplinterParent == null)) return;
-        objective.Location = null;
-        objective.SplinterParent = null;
+        if (stored == null || !Errands.IsMadeUp(stored)
+            || stored == squad.Objective.Location && objective.SplinterParent == null) return;
+        if (kept != null && Errands.Ended(squad, kept)) kept = null;
+        objective.Location = kept;
+        objective.SplinterParent = kept != null ? agent.KeptSplinterParent : null;
         objective.Status = ObjectiveStatus.None;
+        objective.DispatchTime = Time.time;
+        agent.Guard.CoverPoint = null;
         var from = stored == agent.Avoid.WaitHold ? "avoided-area wait over" : "INK squad hold resume";
-        Log.Debug($"{agent} {from}: dropped {stored}, re-aligning to squad objective {squad.Objective.Location}");
+        var next = kept != null ? $"back to {kept}" : $"re-aligning to squad objective {squad.Objective.Location}";
+        Log.Debug($"{agent} {from}: dropped {stored}, {next}");
     }
 
     // A running squad goal in an avoided area is picked anew like any repick request: the saved goal after a body, the
@@ -959,13 +966,29 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
     // meanwhile (somebody else took the loot) is dropped at the hand-back.
     private void NoteInkHolds(Squad squad)
     {
+        var mateHeld = AnyInkHeldMember(squad);
+        var all = squad.Members.Count > 0;
         for (var i = 0; i < squad.Members.Count; i++)
         {
             var agent = squad.Members[i];
             var held = InkBridge.IsInkHeld(agent);
-            if (agent.InkHeld && !held) DropEndedGoal(squad, agent);
+            if (agent.InkHeld && !held)
+            {
+                DropEndedGoal(squad, agent);
+                // A mate is still held: the hold takes this goal's place, and its end gives it back.
+                var goal = agent.Objective.Location;
+                if (goal != null && !Errands.IsMadeUp(goal))
+                {
+                    agent.KeptGoal = mateHeld ? goal : null;
+                    agent.KeptSplinterParent = agent.Objective.SplinterParent;
+                }
+            }
             agent.InkHeld = held;
+            all &= held;
         }
+        // While INK holds the whole squad, its goal's time stands still.
+        if (all && squad.InkNotedAt > 0f) squad.Objective.StartTime += Time.time - squad.InkNotedAt;
+        squad.InkNotedAt = Time.time;
     }
 
     private static void DropEndedGoal(Squad squad, Agent agent)

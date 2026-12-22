@@ -175,6 +175,7 @@ namespace Orbit.Entities
         public Orbit.Looting.OrbitLootHandler LootHandler;
         internal Waypoint InkHoldWaypoint;internal bool InkHoldRejoin;
         internal bool InkHeld;public bool IsLeader;
+        internal Waypoint KeptGoal,KeptSplinterParent;
         internal readonly Orbit.Interop.AgentErrandState Errand=new();
         internal readonly Orbit.Interop.AgentAvoidState Avoid=new();
         public Vector3 Position { get=>Bot.Position;set=>Bot.Position=value; }
@@ -206,6 +207,7 @@ namespace Orbit.Entities
         internal Orbit.Tasks.LootExtractSweep LootExtractSweep;
         public float GhostFightUntil=-999;
         internal bool InkHoldActive;
+        internal float InkNotedAt;
         public HashSet<int> CompletedPoiIds=new();
         public Dictionary<int,float> RecentlyVisitedPoiCooldowns=new();
         public Sain.Personality Personality=new();
