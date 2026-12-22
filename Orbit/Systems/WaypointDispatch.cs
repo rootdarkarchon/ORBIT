@@ -239,8 +239,8 @@ public partial class WaypointSystem
             var point = points[i];
             if ((i & 31) == 0) yield return null;
             if (search.Sweep != null && !SweepPointOutstanding(squad, point)) continue;
-            // A walk that found no way round speaks for its side: the goals behind it aren't offered one after another.
-            if (squad != null && AvoidAreas.WayOnceRefused(squad) && !AvoidAreas.Refuses(squad, point)
+            // A side no try got past is closed: the goals behind it aren't offered one after another.
+            if (squad != null && AvoidAreas.SideClosed(squad) && !AvoidAreas.Refuses(squad, point)
                 && EligibleButForAreas(squad, point))
             {
                 yield return null;

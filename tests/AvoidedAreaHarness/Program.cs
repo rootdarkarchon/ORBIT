@@ -329,17 +329,19 @@ foreach (var name in new[] { "Average", "Chad" })
     Check(!WaypointSystem.PlanPausesForAreas(squad, outside), $"{name}: a bot on its way off the map is not held back");
 }
 
-// ---- A way once refused speaks for its side.
-foreach (var refused in new[] { false, true })
+// ---- A side no try got past is closed: its goals are judged by their way before the offer.
+foreach (var (noted, closed, leaderInside) in new[] { (false, false, false), (true, false, false), (true, true, false), (true, true, true) })
 {
     var (wp, squad, _) = Search("Average");
     var shadow = wp.Add(4, 290, 150);
     Time.frameCount++;
     Check(AvoidAreas.Any(squad) && !AvoidAreas.Refuses(squad, shadow), "a goal past the area lies outside it");
-    if (refused) AvoidAreas.NoteNoWayRound(squad, 999);
+    if (noted) AvoidAreas.NoteNoWayRound(squad, 999, closed);
+    if (leaderInside) squad.Leader.Bot.Position = new(240, 0, 150);
     var picked = Run(wp, squad);
-    Check(refused ? picked == null && AvoidAreas.Refuses(squad, shadow) : picked == shadow,
-        refused ? "after one refused way the goals behind the area are judged before the offer" : "without one the way is not asked beforehand");
+    var judged = closed && !leaderInside;
+    Check(judged ? picked == null && AvoidAreas.Refuses(squad, shadow) : picked == shadow && !AvoidAreas.Refuses(squad, shadow),
+        $"refused={noted} closed={closed} leader inside={leaderInside}: the way is judged beforehand only for a closed side, from outside");
 }
 
 // ---- Camps and ambushes ask one question, and the answer holds while the set of areas stays.

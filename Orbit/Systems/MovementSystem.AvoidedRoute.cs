@@ -76,10 +76,11 @@ public partial class MovementSystem
             if (!plan.Exhausted) return Held(agent, revision);
         }
         return NoWayRound(agent, revision, exit != null, key, shifting,
-            exit is { } end && (job.Target - end).sqrMagnitude <= ExitReachSqr);
+            exit is { } end && (job.Target - end).sqrMagnitude <= ExitReachSqr, plan.NeverGotPast);
     }
 
-    private static AvoidedRoute NoWayRound(Agent agent, int revision, bool toExit, int exitKey, bool shifting, bool wholeWay)
+    private static AvoidedRoute NoWayRound(Agent agent, int revision, bool toExit, int exitKey, bool shifting, bool wholeWay,
+        bool sideClosed)
     {
         var squad = agent.Squad;
         var state = squad.Avoid;
@@ -106,7 +107,7 @@ public partial class MovementSystem
             agent.Avoid.NoRejoin = state.Revision;
             return Held(agent, revision);
         }
-        AvoidAreas.NoteNoWayRound(squad, goal.Id);
+        AvoidAreas.NoteNoWayRound(squad, goal.Id, sideClosed);
         Log.Debug($"{agent} avoided area: no way round to {goal}");
         // These keep a goal without asking again; the others give it up on the next update.
         return squad.Camp.Owns(agent) || squad.Camp.Approach?.Owns(agent) == true

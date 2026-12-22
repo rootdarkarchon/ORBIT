@@ -70,7 +70,7 @@ internal sealed class SquadAvoidState
     /// <summary>The squad's plan walks through to its step.</summary>
     // Counted by the strategy. What a running plan wrote lasts while it goes on writing it: nothing outlives its plan.
     internal int Tick;
-    internal int PlanWalk = -1, PlanWalkTick, PlanPausedTick, WayRefused = -1;
+    internal int PlanWalk = -1, PlanWalkTick, PlanPausedTick, ClosedSide = -1;
     internal System.Func<Vector3, Vector3, bool> LegLeftOut;
     internal bool PlanWalks => PlanWalk == Revision && Tick - PlanWalkTick <= 1;
     internal bool PlanIsPaused => PlanPaused == Revision && Tick - PlanPausedTick <= 1;
@@ -257,8 +257,8 @@ internal static class AvoidAreas
             || state.PlanWalks;
     }
 
-    /// <summary>True once a walk of this squad found no way round under these areas: goals are then asked for their way.</summary>
-    internal static bool WayOnceRefused(Squad squad) => Any(squad) && squad.Avoid.WayRefused == squad.Avoid.Revision;
+    /// <summary>True once a walk of this squad found a side closed under these areas: goals are then asked for their way.</summary>
+    internal static bool SideClosed(Squad squad) => Any(squad) && squad.Avoid.ClosedSide == squad.Avoid.Revision;
 
     /// <summary>The walk rule for whoever offers a place and has the way to it: what the walk itself asks later.</summary>
     internal static bool FreeWalk(Squad squad, Vector3 start, Vector3[] corners)
@@ -346,11 +346,12 @@ internal static class AvoidAreas
     }
 
     /// <summary>Refuses the goal while the current set of areas stands: no walk to it keeps out.</summary>
-    internal static void NoteNoWayRound(Squad squad, int goalId)
+    /// <param name="sideClosed">No try got beyond the area: goals past it are then judged by their way before the offer.</param>
+    internal static void NoteNoWayRound(Squad squad, int goalId, bool sideClosed = false)
     {
         if (!Any(squad)) return;
         squad.Avoid.NoWayRound[goalId] = squad.Avoid.Revision;
-        squad.Avoid.WayRefused = squad.Avoid.Revision;
+        if (sideClosed) squad.Avoid.ClosedSide = squad.Avoid.Revision;
     }
 
     internal static void NoteNoWaySite(Squad squad, Vector3 site)

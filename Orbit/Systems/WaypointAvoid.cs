@@ -171,7 +171,8 @@ public partial class WaypointSystem
 
     private void JudgeWayTo(Squad squad, Waypoint point)
     {
-        if (squad.Leader?.Bot is not { } leader) return;
+        // Nothing is judged from where the leader stands inside: its way out is not the goal's way.
+        if (squad.Leader?.Bot is not { } leader || AvoidAreas.Holds(squad, leader.Position)) return;
         var origin = leader.Position;
         using var timing = PerformanceJournal.Measure(TransitionPhase.WaypointPath, "path-query", point.Name, squad.Id);
         if (NavMesh.CalculatePath(origin, point.Position, NavMesh.AllAreas, _wayPath)

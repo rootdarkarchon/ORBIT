@@ -59,6 +59,18 @@ bool Noted(Squad squad, Waypoint goal) => AvoidAreas.Refuses(squad, goal);
 Vector3[] Walled(Vector3 a, Vector3 b) => Math.Abs(a.z) + Math.Abs(b.z) > 1 ? null : [a, b];
 
 var centre = Area(0, 0);
+// ---- A side is closed only when no try got beyond the area.
+foreach (var beyond in new[] { false, true })
+{
+    var (squad, agent) = Setup(At(-60), centre);
+    var goal = Goal(agent, At(60));
+    // Beyond the area the goal itself is walled in: both side legs are walked, the last one never.
+    movement._travelWorld.CompletePath = beyond ? (a, b) => (b - goal.Position).sqrMagnitude < 1f ? null : [a, b] : Walled;
+    var walk = Walk(agent, goal.Position);
+    Check(walk.Result != Route.Walk && Noted(squad, goal) && AvoidAreas.SideClosed(squad) == !beyond,
+        beyond ? "a dead end past the area closes no side" : "no try past the area closes the side");
+    movement._travelWorld.CompletePath = (a, b) => [a, b];
+}
 // ---- The rule for a way.
 {
     var (squad, agent) = Setup(At(-60));

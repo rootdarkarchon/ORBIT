@@ -67,8 +67,11 @@ internal sealed class DetourPlan
     private readonly Func<Vector3, Vector3[], bool> _clears;
     private readonly List<Vector3> _corners = new();
     private int _attempt, _leg;
+    private bool _tried, _gotPast;
     internal Vector3[] Result { get; private set; }
     internal bool Exhausted => _attempt >= 4;
+    /// <summary>True when ways were tried and none got beyond the place: they all failed before their last leg.</summary>
+    internal bool NeverGotPast => _tried && !_gotPast;
 
     /// <param name="centre">The place that is crossed; the two points lie beside it.</param>
     /// <param name="clears">True when a walk from a start along these corners may be taken.</param>
@@ -91,6 +94,7 @@ internal sealed class DetourPlan
     internal void Step(Func<Vector3, Vector3?> sample, Func<Vector3, Vector3, Vector3[]> path)
     {
         if (Exhausted || Result != null) return;
+        _tried = true;
         var from = _leg == 0 ? _origin : _corners[_corners.Count - 1];
         Vector3? destination = _target;
         if (_leg < 2)
@@ -111,6 +115,7 @@ internal sealed class DetourPlan
         }
         // The two legs share their sampled endpoint. Keep exactly one copy of the seam.
         for (var i = _leg == 0 ? 0 : 1; i < corners.Length; i++) _corners.Add(corners[i]);
-        if (++_leg == 3) Result = _corners.ToArray();
+        if (++_leg == 2) _gotPast = true;
+        else if (_leg == 3) Result = _corners.ToArray();
     }
 }

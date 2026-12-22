@@ -30,7 +30,7 @@ namespace Orbit.Helpers {
 }
 namespace Orbit.Interop {
  // No INK here: the dispatcher finds no avoided area.
- public static class AvoidAreas { public static bool Refuses(Squad s,Waypoint w)=>false; public static bool WayOnceRefused(Squad s)=>false; }
+ public static class AvoidAreas { public static bool Refuses(Squad s,Waypoint w)=>false; public static bool SideClosed(Squad s)=>false; }
  public class SquadAvoidState { public int? FartherGoalId,SweepLeftGoalId; }
 }
 namespace Orbit.Entities {
