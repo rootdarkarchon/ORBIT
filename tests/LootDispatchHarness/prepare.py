@@ -58,7 +58,7 @@ if 'private static bool IsInkHeld(' in source:
 if not baseline:
     parts += [method(s) for s in ['    private static bool MustHold(', '    private static bool HoldIsCurrent(', '    private void RefuseAvoidedSquadGoal(', '    private void DropAvoidedMemberGoals(',
                                   '    private bool WaitsOutsideAvoidedArea(', '    private void HoldOutsideAvoidedArea(', '    private Waypoint HoldAt(',
-                                  '    private void LeaveAvoidedArea(', '    private void ResumeAfterLeaving(']]
+                                  '    private void SendOutFirst(', '    private void LeaveAvoidedArea(', '    private void ResumeAfterLeaving(']]
 header = '''using System;
 using System.Collections.Generic;
 using Orbit.Entities;
@@ -90,6 +90,7 @@ public class GotoObjectiveStrategy(WaypointSystem waypointSystem)
             var squadObjective = squad.Objective;
 '''
 if not baseline:
+    header += '            SendOutFirst(squad);\n'
     header += '            var escortingCorpse = squad.CorpseEscort.Maintain(squad, waypointSystem, SquadAnyMemberInCombat(squad));\n            if (TryContinueLootExtractSweep(squad)) return;\n'
     extract_start=source.index('            if (squad.ExtractRequested\n')
     extract_end=source.index('            // Opportunistic corpse interrupt:',extract_start)

@@ -89,6 +89,7 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
             using var timing = PerformanceJournal.Measure(TransitionPhase.StrategySquad, "strategy-squad", this, squad.Id);
             var squadObjective = squad.Objective;
             squad.Avoid.Tick++;
+            SendOutFirst(squad);
             GhostNoiseInvestigation.Revalidate(squad, waypointSystem);
 
             if (squad.Camp.Active)
@@ -954,6 +955,26 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
         Log.Debug($"{agent} avoided area: {(found ? "leaving it to wait at" : "waiting at")} {spot}, replaced {stored}");
     }
 
+    // A bot inside an area whose goal has no free way from there walks out first, whoever gave it the goal. This is the
+    // one step that sends it out and gives the goal back, before any plan, camp or sweep of the tick: those only ask.
+    private void SendOutFirst(Squad squad)
+    {
+        for (var i = 0; i < squad.Members.Count; i++)
+        {
+            var agent = squad.Members[i];
+            if (!AvoidAreas.LeavingFirst(squad, agent))
+            {
+                if (agent.Avoid.LeftGoal != null) ResumeAfterLeaving(agent);
+                continue;
+            }
+            // A fighting member keeps its own sequence, as in UpdateAgents.
+            if (!agent.IsActive || IsInkHeld(agent) || CorpseEscort.InFlight(agent) || squad.CombatCallerMemberIdx == i
+                || squad.CombatCallerMemberIdx >= 0 && agent.Bot?.Memory is { HaveEnemy: true } or { IsUnderFire: true })
+                continue;
+            LeaveAvoidedArea(squad, agent);
+        }
+    }
+
     // The goal is kept, not refused: whoever gave it sees it again once the bot is out.
     private void LeaveAvoidedArea(Squad squad, Agent agent)
     {
@@ -1206,13 +1227,7 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
                 agent.SoloExtractReason = null;
             }
 
-            // A bot inside an area whose goal has no free way from there walks out first, whoever gave it the goal.
-            if (AvoidAreas.LeavingFirst(squad, agent))
-            {
-                if (agent.IsActive && !IsInkHeld(agent) && !CorpseEscort.InFlight(agent)) LeaveAvoidedArea(squad, agent);
-                continue;
-            }
-            if (agent.Avoid.LeftGoal != null) ResumeAfterLeaving(agent);
+            if (AvoidAreas.LeavingFirst(squad, agent)) continue; // it walks out first (SendOutFirst)
 
             if (squad.CorpseEscort.UpdateMember(squad, agent, i, waypointSystem)) continue;
             if (squad.BossLoot.Owns(agent)) continue;

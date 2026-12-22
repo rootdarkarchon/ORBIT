@@ -91,6 +91,7 @@ static class InkSquadHoldTests
         }
         InkBridge.Controlled.Clear();
         RunningGoal(check);
+        CollectorInside(check);
         Waiting(check);
         LaterWaits(check);
         RefusedSources(check);
@@ -116,6 +117,25 @@ static class InkSquadHoldTests
     static float[] Area(float x,float radius=30f)=>[x,0,0,radius,3];
     static bool Uncounted(Squad s)=>s.ConsecutiveDispatchFailures==0 && s.ConsecutiveFailedDispatches==0 && s.NextDispatchAttemptAt==0
         && s.CompletedPoiIds.Count==0 && s.Members.All(m=>m.AccessRejectedPoiIds.Contains(700,m.Position,Time.time)==false);
+
+    // A bot collecting loot before it leaves the map stands inside and its walk is held back: it is not held to the spot.
+    static void CollectorInside(Action<bool,string> check)
+    {
+        foreach(var solo in new[]{true,false})
+        {
+            var(s,wp,st,anchor)=Patrol();var item=Point(704,WaypointCategory.LooseLoot,3);var exit=Point(705,WaypointCategory.Exfil,200);
+            wp.Next=item;wp.Exfil=exit;
+            var a=s.Members[1];
+            if(solo){a.SoloExtractRequested=true;a.SoloExtractReason="loot";}else{s.ExtractRequested=true;s.ExtractRequestedReason="loot";}
+            check(Orbit.Tasks.LootExtractSweep.Begin(a,wp,!solo),"the collection starts");
+            InkBridge.Areas["p1"]=Area(0);AvoidAreas.Any(s);
+            a.Avoid.LeaveFirst=s.Avoid.Revision;
+            Tick(st,s);
+            check(a.LootExtractSweep==null,"the collection ends when the bot has to walk out");
+            Tick(st,s);
+            check(a.Objective.Location==exit,"and the bot heads off the map "+a.Objective.Location?.Name);
+        }
+    }
 
     static void RunningGoal(Action<bool,string> check)
     {

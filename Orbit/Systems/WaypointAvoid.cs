@@ -99,6 +99,16 @@ public partial class WaypointSystem
         => AvoidsPlace(squad, site) || AvoidAreas.NoWaySite(squad, site);
 
     /// <summary>
+    /// For a running camp or camp approach, once a tick: notes that the leader walks through to its place, and says
+    /// whether it waits because a bot walks out first.
+    /// </summary>
+    internal static bool CampWaits(Squad squad, Vector3 site)
+    {
+        PlanPausesForAreas(squad, site);
+        return AvoidAreas.AnyLeavingFirst(squad);
+    }
+
+    /// <summary>
     /// For a plan that is running and holds the squad, once a tick: it notes that the plan walks through, or that it
     /// pauses. It pauses while a bot of the squad walks out first, and while a walk of its orders finds no way round or
     /// its step lies in an avoided area, unless the leader walks through. Asked of the step's own place: a paused plan

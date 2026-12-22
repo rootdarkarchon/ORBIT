@@ -23,7 +23,7 @@ internal sealed class LootExtractSweep
     internal readonly HashSet<int> Attempted = new();
     private readonly bool _squadDeparture;
     private readonly string _reason;
-    private float _deadline, _lastTick;
+    private readonly float _deadline;
     private Waypoint _target;
 
     private LootExtractSweep(Agent owner, bool squadDeparture)
@@ -33,8 +33,7 @@ internal sealed class LootExtractSweep
         Center = owner.Position;
         _squadDeparture = squadDeparture;
         _reason = squadDeparture ? Squad.ExtractRequestedReason : owner.SoloExtractReason;
-        _lastTick = Time.time;
-        _deadline = _lastTick + Duration;
+        _deadline = Time.time + Duration;
     }
 
     internal static bool Begin(Agent owner, WaypointSystem waypoints, bool squadDeparture)
@@ -72,12 +71,8 @@ internal sealed class LootExtractSweep
 
     internal bool Maintain(WaypointSystem waypoints)
     {
-        // A bot walking out first holds the collection where it is: its clock stands still.
-        var leaving = AvoidAreas.LeavingFirst(Squad, Owner);
-        if (leaving) _deadline += Time.time - _lastTick;
-        _lastTick = Time.time;
         var reason = StopReason();
-        if (reason == null && !leaving && (_target == null || Owner.Objective.Location != _target
+        if (reason == null && (_target == null || Owner.Objective.Location != _target
             || Owner.Objective.Status is ObjectiveStatus.Failed or ObjectiveStatus.Finished))
             reason = "collection interrupted";
         if (reason == null) return true;
