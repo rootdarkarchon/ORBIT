@@ -175,7 +175,7 @@ namespace Orbit.Entities
         public Orbit.Looting.OrbitLootHandler LootHandler;
         internal Waypoint InkHoldWaypoint;internal bool InkHoldRejoin;
         internal bool InkHeld;public bool IsLeader;
-        internal Waypoint KeptGoal,KeptSplinterParent;
+        internal Waypoint KeptGoal,KeptSplinterParent,LeavingAt;
         internal readonly Orbit.Interop.AgentErrandState Errand=new();
         internal readonly Orbit.Interop.AgentAvoidState Avoid=new();
         public Vector3 Position { get=>Bot.Position;set=>Bot.Position=value; }

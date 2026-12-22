@@ -609,6 +609,8 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
 
         if (agent.SoloExtractRequested && agent.SoloExtractIsEmergency)
         {
+            // With INK, which holds still while the exit's timer or countdown runs, he goes through with it.
+            if (InkBridge.Loaded && (agent.ExitTimerStart >= 0f || agent.LeavingAt != null)) return;
             // Healed: HP climbed a full RecoverFraction back above its low.
             if (cur >= agent.EmergencyHpLow + EmergencyRecoverFraction)
             {
@@ -1329,7 +1331,8 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
                 || squad.MainApproach.Owns(agent) || ExtractCampApproach.Owns(squad, agent)) continue;
             if (holdForInk && !CorpseEscort.InFlight(agent))
             {
-                HoldForInkSquadmate(squad, agent);
+                // One already leaving in the squad's exit stays in it, or its car would go without him.
+                if (agentObjective.Status != ObjectiveStatus.Extracting) HoldForInkSquadmate(squad, agent);
                 continue;
             }
             if (avoidWait)

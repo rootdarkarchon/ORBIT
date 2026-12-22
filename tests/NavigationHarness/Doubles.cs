@@ -246,7 +246,8 @@ namespace Orbit.Entities
         public QuestPort QuestArrival=new();
 #endif
         public Agent() : base(1,new float[4]) { }
-        public bool IsActive=true,IsDormant,SoloExtractRequested;
+        public bool IsActive=true,IsDormant,SoloExtractRequested,ExitTimerStrict;
+        public float ExitTimerStart=-1;public Waypoint ExitTimerGoal,LeavingAt;
         public string SoloExtractReason;public Waypoint SoloExtractTarget;
         public Objective Objective = new(); public Movement Movement = new(); public Squad Squad = new();
         public Guard Guard = new(); public Look Look = new(); public Player Player = new(); public Bot Bot = new();
@@ -257,7 +258,7 @@ namespace Orbit.Entities
     }
     public partial class Player { public Transform Transform = new(); public Bones PlayerBones = new(); public string ProfileId="bot"; }
     public class Bones { public Transform Head = new(); }
-    public partial class Bot { public Player GetPlayer = new(); public Sensor LookSensor; public Profile Profile = new(); public LeaveData LeaveData=new(); public void SetPose(float v) {} }
+    public partial class Bot { public Player GetPlayer = new(); public Sensor LookSensor; public Profile Profile = new(); public LeaveData LeaveData=new(); public int Poses; public void SetPose(float v) => Poses++; }
     public class LeaveData { public int Removals; public void RemoveFromMap() => Removals++; }
     public class Sensor { public Vector3 HeadPoint; }
     public partial class Profile { public Info Info = new(); }

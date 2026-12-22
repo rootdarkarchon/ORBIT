@@ -328,6 +328,7 @@ Check(cache.Car.gameObject.ComponentLookups==1,"trigger collider lookup cached a
 Check(allocated==0,$"countdown tick must allocate zero bytes, got {allocated}");
 
 BunkerTests.Run(Check);
+HeldExitTests.Run(Check);
 ExfilLookaheadTests.Run(Check);
 ShorelineEntryTests.Run(Check);
 WoodsLakeTests.Run(Check);

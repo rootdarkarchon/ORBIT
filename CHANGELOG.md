@@ -8,6 +8,7 @@ Changes on top of ORBIT 3.6.0 so it runs next to INK without SAIN. Behaviour wit
 - A bot in a fight keeps its goal. While INK is fighting with it, it isn't sent anywhere new, and afterwards it carries on where it was heading; if someone else took that loot meanwhile, it picks something else. If the whole squad decides to leave the map, it gets the exit too.
 - A bot that wants to leave because it is loaded with loot helps its fighting squadmates first and heads out when the fight is over. A badly hurt bot still leaves at once.
 - A leader who leaves on its own hands over the lead to a squadmate who stays.
+- A bot can leave the map while it is fighting. If it stands in its exit when INK takes it, the exit's timer runs on, and it is gone when the time is up, as a player would be. The same goes for a car: a bot inside counts as there. Pushed out of the zone, it has to come back and start over. ORBIT never drops its backpack for it while it fights. A badly hurt bot whose timer is running goes through with leaving.
 - ORBIT tells INK where each bot was heading, so INK can take that into account while fighting. Needs an INK that listens; with an older one nothing else changes.
 - SAIN (`me.sol.sain`) is a soft dependency, so BepInEx no longer skips ORBIT when SAIN is absent.
 - ORBIT reads INK's read API (`INK.Api.InkTelemetry`) by reflection once the INK plugin is found. If INK is loaded but the API cannot be resolved, one line is logged and ORBIT behaves as if INK were absent.

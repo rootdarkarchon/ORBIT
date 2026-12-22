@@ -31,6 +31,14 @@ public class Agent(int id, BotOwner bot, float[] taskScores) : Entity(id, taskSc
     internal Waypoint InkHoldWaypoint;
     /// <summary>INK held the bot at this strategy tick: nothing gives it a new goal or takes its goal away.</summary>
     internal bool InkHeld;
+    /// <summary>The foot timer of an exit (ExtractAction): the exit it runs for and since when, below 0 while none
+    /// runs. It outlives a take by INK and the hand-back.</summary>
+    internal Waypoint ExitTimerGoal;
+    internal float ExitTimerStart = -1f;
+    /// <summary>INK held him while the timer ran: from then on he has to stand inside, wherever he was let in.</summary>
+    internal bool ExitTimerStrict;
+    /// <summary>The exit he stands in while its timer or countdown runs, as INK is told.</summary>
+    internal Waypoint LeavingAt;
     /// <summary>The goal the bot was handed back with while a mate stayed held, and its splinter parent: given back when
     /// the hold that took its place ends.</summary>
     internal Waypoint KeptGoal, KeptSplinterParent;

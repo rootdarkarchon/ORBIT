@@ -265,6 +265,39 @@ static class ErrandTests
                 ended ? "a crate taken meanwhile is not given back" : "the hold over, he goes back to his crate");
         }
         {
+            // The squad's car: who waits in it stays while INK fights with a mate, who is still on the way holds by him.
+            var (s, _, st, _) = Setup(3);
+            var exit = Exit(98, 100);
+            s.Objective.Location = exit;
+            s.ExtractRequested = true;
+            foreach (var member in s.Members)
+                member.Objective.Location = exit;
+            var waiting = s.Members[1];
+            waiting.Objective.Status = ObjectiveStatus.Extracting;
+            Hold(s.Members[0]);
+            Tick(st, s);
+            check(waiting.Objective.Location == exit && waiting.Objective.Status == ObjectiveStatus.Extracting,
+                "in the exit: he stays though a mate is held");
+            check(s.Members[2].Objective.Location?.Name is "InkHold" or "InkRejoin", "on the way: he holds by the held mate");
+        }
+        {
+            // Leaving is told at once; the stop goes before whatever comes next, or INK would keep him in the exit.
+            var (s, _, _, _) = Setup();
+            var bot = s.Members[1];
+            var exit = Exit(96, 200);
+            bot.Objective.Location = exit;
+            Errands.Push(bot);
+            bot.LeavingAt = exit;
+            Errands.Push(bot);
+            check(InkBridge.Errands.Last() is { Kind: 3, Running: true }, "the running timer is told");
+            bot.LeavingAt = null;
+            bot.Objective.Location = Point(97, WaypointCategory.LooseLoot, 40);
+            var before = InkBridge.Errands.Count;
+            Errands.Push(bot);
+            check(InkBridge.Errands.Count == before + 2 && InkBridge.Errands[before] is { Kind: 3, Running: false }
+                && InkBridge.Errands[before + 1] is { Kind: 1, Running: false }, "the exit stops first, then the next goal");
+        }
+        {
             // The camp ends because INK took one out of it: his errand stays the post.
             var (s, _, st, _) = Setup();
             var bot = s.Members[1];

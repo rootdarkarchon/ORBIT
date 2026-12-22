@@ -17,9 +17,12 @@ internal readonly struct Errand : IEquatable<Errand>
     public readonly float Radius, Weight;
     /// <summary>Leaves the map without his squad.</summary>
     public readonly bool Alone;
+    /// <summary>He is inside the exit and its timer or countdown runs.</summary>
+    public readonly bool Running;
 
-    public Errand(ErrandKind kind, Vector3 point, float radius, float weight, bool alone = false)
+    public Errand(ErrandKind kind, Vector3 point, float radius, float weight, bool alone = false, bool running = false)
     {
+        Running = running;
         Kind = kind;
         Point = point;
         Radius = radius;
@@ -28,9 +31,12 @@ internal readonly struct Errand : IEquatable<Errand>
     }
 
     public bool Equals(Errand other) => Kind == other.Kind && Point.x == other.Point.x && Point.y == other.Point.y
-        && Point.z == other.Point.z && Radius == other.Radius && Weight == other.Weight && Alone == other.Alone;
+        && Point.z == other.Point.z && Radius == other.Radius && Weight == other.Weight && Alone == other.Alone
+        && Running == other.Running;
 
-    public override string ToString() => $"{Kind} {Point} radius={Radius:F1} weight={Weight:F1}{(Alone ? " alone" : "")}";
+    public Errand Stopped() => new(Kind, Point, Radius, Weight, Alone);
+
+    public override string ToString() => $"{Kind} {Point} radius={Radius:F1} weight={Weight:F1}{(Alone ? " alone" : "")}{(Running ? " leaving" : "")}";
 }
 
 /// <summary>What the errand of a bot needs remembered between two looks.</summary>
@@ -62,11 +68,18 @@ internal static class Errands
         var errand = For(agent);
         Remember(agent, errand);
         var state = agent.Errand;
-        if (errand.Equals(state.Pushed)) return;
-        // Refused (the bot isn't registered yet): the next look tries again.
+        // INK keeps a held bot in its exit until it hears that the timer stopped, and then only an exit replaces an
+        // exit: the stop goes first, whatever comes next.
+        if (state.Pushed.Running && !errand.Running) Send(agent, state.Pushed.Stopped());
+        if (!errand.Equals(state.Pushed)) Send(agent, errand);
+    }
+
+    // Refused (the bot isn't registered yet): the next look tries again.
+    private static void Send(Agent agent, in Errand errand)
+    {
         if (InkBridge.TryPushErrand(agent.Bot.ProfileId, (byte)errand.Kind, errand.Point, errand.Radius, errand.Weight,
-                false, errand.Alone))
-            state.Pushed = errand;
+                errand.Running, errand.Alone))
+            agent.Errand.Pushed = errand;
     }
 
     /// <summary>The bot's errand now; changes nothing.</summary>
@@ -74,7 +87,8 @@ internal static class Errands
     {
         var squad = agent.Squad;
         if (agent.SoloExtractRequested && agent.SoloExtractTarget is { } own)
-            return Exit(own, agent.SoloExtractIsEmergency ? EmergencyWeight : LeaveWeight, OthersLive(squad, agent));
+            return Exit(own, agent.SoloExtractIsEmergency ? EmergencyWeight : LeaveWeight, OthersLive(squad, agent),
+                agent.LeavingAt == own);
         var goal = agent.Objective.Location;
         if (goal == null) return default;
         // A held bot keeps what was read of its goal: the plan behind it may end while he fights.
@@ -111,7 +125,7 @@ internal static class Errands
     // The errand of one goal; own is false for the squad's goal, which the member is not walking yet.
     private static Errand Of(Agent agent, Waypoint goal, ObjectiveStatus status, bool own)
     {
-        if (goal.Category == WaypointCategory.Exfil) return Exit(goal, LeaveWeight, false);
+        if (goal.Category == WaypointCategory.Exfil) return Exit(goal, LeaveWeight, false, agent.LeavingAt == goal);
         var squad = agent.Squad;
         var finished = status == ObjectiveStatus.Finished;
         var cover = own ? agent.Guard.CoverPoint : null;
@@ -139,10 +153,10 @@ internal static class Errands
             : new Errand(ErrandKind.Travel, goal.Position, Mathf.Max(radius, MinimumTravelRadius), weight);
     }
 
-    private static Errand Exit(Waypoint exit, float weight, bool alone)
+    private static Errand Exit(Waypoint exit, float weight, bool alone, bool running)
     {
         var point = exit.ExfilInteriorPosition ?? exit.Position;
-        return new Errand(ErrandKind.Extract, point, ExitRadius(exit, point), weight, alone);
+        return new Errand(ErrandKind.Extract, point, ExitRadius(exit, point), weight, alone, running);
     }
 
     // The largest flat circle round the point inside what counts as inside the exit (ExfilArrival.IsInside), once per exit.

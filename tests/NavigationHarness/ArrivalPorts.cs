@@ -12,9 +12,18 @@ namespace Orbit.Navigation
         public static void PauseRecovery(Agent a) { }
         public static bool CanRecover(Agent a, Waypoint p) => false;
         public static bool RecoveryDue(Agent a, Waypoint p) => false;
-        public static bool CanFinish(Agent a, Waypoint p) => true;
-        public static bool RequiresDrop(EFT.Interactive.ExfiltrationPoint e) => false;
-        public static Preparation Prepare(Agent a, Waypoint p) => Preparation.Ready;
+        // An exit that wants the backpack dropped: off by default. Preparing throws it, the next look finds it gone.
+        public static bool Drops, Bag;
+        public static int Prepares;
+        public static bool CanFinish(Agent a, Waypoint p) => !Drops || !Bag && ExfilArrival.IsInside(a, p);
+        public static bool RequiresDrop(EFT.Interactive.ExfiltrationPoint e) => Drops;
+        public static Preparation Prepare(Agent a, Waypoint p)
+        {
+            Prepares++;
+            if (!Drops || !Bag) return Preparation.Ready;
+            Bag = false;
+            return Preparation.Waiting;
+        }
         public static bool RetainAfterDrop(Agent a, Waypoint p) => false;
     }
 }
@@ -22,8 +31,9 @@ namespace Orbit.Systems
 {
     public static class MultiStepAccess
     {
-        public static bool IsConditional(EFT.Interactive.ExfiltrationPoint e) => false;
-        public static bool ExitActive(EFT.Interactive.ExfiltrationPoint e, Agent a) => true;
+        public static bool Conditional, Active = true;
+        public static bool IsConditional(EFT.Interactive.ExfiltrationPoint e) => Conditional;
+        public static bool ExitActive(EFT.Interactive.ExfiltrationPoint e, Agent a) => Active;
     }
     public partial class MovementSystem { public static bool IsTravelPaused(Agent a) => false; }
     public partial class WaypointSystem

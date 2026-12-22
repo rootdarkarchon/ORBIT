@@ -55,6 +55,7 @@
     <Compile Include="../../Orbit/Navigation/MemberWaypointRejections.cs" />
     <Compile Include="../../Orbit/Systems/OrbitMovementRecovery.cs" Link="OrbitMovementRecovery.cs" />
     <Compile Include="../NavigationHarness/Doubles.cs" Link="Doubles.cs" />
+    <Compile Include="../NavigationHarness/InkDoubles.cs" Link="InkDoubles.cs" />
     <Compile Include="../../Orbit/Tasks/Actions/ExtractAction.cs" Link="ExtractAction.cs" />
     <Compile Include="../../Orbit/Tasks/Actions/GuardAction.cs" />
     <Compile Include="../../Orbit/Navigation/ExtractAmbushWatch.cs" />

@@ -201,6 +201,8 @@ Walks keep out of the areas too. A way that crosses one goes round it; a bot sta
 
 An INK without avoided areas logs one line and ORBIT behaves as before.
 
+**Leaving in a fight.** A bot whose goal is an exit leaves from inside it even while INK steers it, without any order from ORBIT. The exit's own conditions apply (signal flare, switch, gate, car still there); a backpack exit only counts once the bag is already off. The foot timer belongs to the bot, so it runs on when INK takes it or hands it back, and starts over after it left the zone. In a car it counts as present for the waiting, the countdown and the departure. While the timer or countdown runs, ORBIT tells INK, so that the bot stays put; a badly hurt bot doesn't call off its exit meanwhile. A bot INK steers is never let out from *near* an exit.
+
 **The bot's goal.** ORBIT tells INK where it was sending each bot (on the way, on a post, or leaving the map) through `INK.Api.InkErrands`, whenever that changes and again when INK hands a bot back. A squadmate's position is never reported as a goal. An INK without it logs one line; everything below works either way.
 
 - While INK fights with a bot, ORBIT gives it no new goal, so it goes on where it was heading afterwards. A goal that someone else completed meanwhile is dropped. A squad that decides to extract gives that bot the exit as well, and its own emergency extraction still applies.

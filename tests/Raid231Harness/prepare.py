@@ -10,7 +10,7 @@ def method(path, signature):
         depth += (source[end] == '{') - (source[end] == '}')
         end += 1
     return source[start:end]
-activation = method('Orbit/Tasks/Actions/GotoObjectiveAction.cs', '    private static void ActivateExfilForBot(').replace('private static', 'internal static', 1)
+activation = method('Orbit/Tasks/Actions/GotoObjectiveAction.cs', '    internal static void ActivateExfilForBot(')
 activation += '\n' + method('Orbit/Tasks/Actions/ExtractAction.cs', '    private static void DepartCar(').replace('private static', 'internal static', 1)
 (out/'Activation.Generated.cs').write_text('using EFT.Interactive;using Orbit.Entities;using Orbit.Navigation;namespace Orbit;internal static class Activation {\n'+activation+'\n}', encoding='utf-8')
 # Exercise the production dispatcher, including cancellation and the shared scheduler.
