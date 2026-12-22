@@ -94,6 +94,7 @@ static class InkSquadHoldTests
         Waiting(check);
         LaterWaits(check);
         RefusedSources(check);
+        WalkOutRetries(check);
         NeverStranded(check);
         InkBridge.Controlled.Clear();InkBridge.Areas.Clear();
     }
@@ -269,17 +270,38 @@ static class InkSquadHoldTests
         }
     }
 
-    // Whatever areas come and go: after the pick interval every bot has a goal or a wait, and none stands inside one.
+    // Named bounds of the main test, in strategy ticks (one per frame).
+    // One pick interval: the tick that drops a goal and the tick that picks the next.
+    const int PickTicks=2;
+    // Two members, ten ways each and one path query per frame for all: the longest a bot may stand inside without
+    // walking out while ways are still being tried.
+    const int WayOutSearchTicks=22;
+
+    // Whatever areas come and go: no bot is without a goal or a wait for longer than one pick interval, and none
+    // stands inside an area without walking out unless it has tried every way.
     static void NeverStranded(Action<bool,string> check)
     {
         var rng=new System.Random(6);
-        for(var run=0;run<300;run++)
+        var seen=new System.Collections.Generic.Dictionary<string,int>
+            {["waited"]=0,["walked out"]=0,["stood inside when an area appeared"]=0,["overlapping areas"]=0,
+             ["first way blocked"]=0,["two inside at once"]=0,["no way out"]=0,["roaming without a goal of its own"]=0};
+        for(var run=0;run<400;run++)
         {
-            var(s,wp,st,_)=Patrol();if(run%3==0)s.Members.RemoveAt(1);
-            Vector3 Somewhere()=>new(rng.Next(-120,121),0,rng.Next(-120,121));
-            var goals=Enumerable.Range(0,6).Select(i=>new Waypoint(1000+i,WaypointCategory.Quest,"goal"+i,Somewhere(),16,new(),new(),null)).ToList();
-            var bold=run%2==0;
-            s.Objective.Location=goals[0];foreach(var m in s.Members){m.Position=Somewhere();m.Objective.Location=goals[0];}
+            var(s,wp,st,_)=Patrol();if(run%4==0)s.Members.RemoveAt(1);
+            Vector3 Somewhere(int reach)=>new(rng.Next(-reach,reach+1),0,rng.Next(-reach,reach+1));
+            // Few goals close together, so that often all of them are avoided.
+            var goals=Enumerable.Range(0,3).Select(i=>new Waypoint(1000+i,WaypointCategory.Quest,"goal"+i,Somewhere(60),16,new(),new(),null)).ToList();
+            var bold=run%5==0;
+            var roams=run%2==0;
+            var patrol=Point(1100,WaypointCategory.Synthetic,0);
+            if(roams)
+            {
+                wp.KillRoam=true;
+                s.MainObjectives.Add(new MainObjective{Type=MainObjectiveType.Kills,CellCoords=new(8,3),KillsRoamStartedAt=300,Position=new(0,0,0)});
+                // As the real patrol: nothing for a bot deep inside, otherwise a free point.
+                wp.Patrol=a=>AvoidAreas.Holds(s,a.Position)?null:goals.FirstOrDefault(g=>!AvoidAreas.Refuses(s,g));
+            }
+            s.Objective.Location=goals[0];foreach(var m in s.Members){m.Position=Somewhere(90);m.Objective.Location=goals[0];}
             wp.OnRequest=squad=>
             {
                 var free=goals.Where(g=>!AvoidAreas.Refuses(squad,g) && g!=squad.Objective.Location).OrderBy(g=>(g.Position-squad.Leader.Position).sqrMagnitude).FirstOrDefault();
@@ -288,25 +310,92 @@ static class InkSquadHoldTests
                 AvoidAreas.Wait(squad);return null;
             };
             var trace="";
+            var noGoal=new int[2];var stalled=new int[2];
             for(var phase=0;phase<4;phase++)
             {
                 InkBridge.Areas.Clear();
                 var count=rng.Next(0,3);
-                for(var a=0;a<count;a++){var c=Somewhere();InkBridge.Areas["p"+(a%s.Members.Count)]=[c.x,0,c.z,rng.Next(10,60),3];trace+=$" area({c.x},{c.z},{InkBridge.Areas["p"+(a%s.Members.Count)][3]})";}
-                for(var t=0;t<80;t++)
+                var centre=default(Vector3);
+                for(var a=0;a<count;a++)
+                {
+                    // The first often appears on a member; a second one overlaps it.
+                    var on=s.Members[rng.Next(s.Members.Count)].Position;
+                    centre=a==0?(rng.Next(3)>0?on+Somewhere(8):Somewhere(90)):centre+Somewhere(20);
+                    var radius=rng.Next(20,60);
+                    InkBridge.Areas["p"+(a%s.Members.Count)]=[centre.x,0,centre.z,radius,3];trace+=$" area({centre.x},{centre.z},{radius})";
+                }
+                if(count==2 && s.Members.Count==2)seen["overlapping areas"]++;
+                if(s.Members.Any(m=>AvoidAreas.Holds(s,m.Position)))seen["stood inside when an area appeared"]++;
+                // Blocked ways: none, some by place, or the very first ones asked for.
+                var mode=rng.Next(3);var salt=rng.Next(1000);var percent=rng.Next(20,101);
+                var first=UnityEngine.AI.NavMesh.PathCalls+rng.Next(1,4);
+                var blocked=0;
+                UnityEngine.AI.NavMesh.Reachable=(from,to)=>
+                {
+                    var open=mode==0 || mode==1 && Math.Abs((int)to.x*31+(int)to.z*17+salt)%100>=percent
+                        || mode==2 && UnityEngine.AI.NavMesh.PathCalls>first;
+                    if(!open)blocked++;
+                    return open;
+                };
+                for(var t=0;t<60;t++)
                 {
                     wp.Claims.Clear();Tick(st,s);s.CompletedPoiIds.Clear();
-                    // The settle time covers the walk out and one search for a way per bot and frame.
-                    if(t>=50)
-                        foreach(var m in s.Members)
-                        {
-                            check(m.Objective.Location!=null,$"run {run} phase {phase}: {m} has no goal and no wait; squad={s.Objective.Location}{trace}");
-                            check(m.Objective.Location==null || m.InkHoldWaypoint==m.Objective.Location || !AvoidAreas.Refuses(s,m.Objective.Location),
-                                $"run {run} phase {phase}: {m} is sent into an area, {m.Objective.Location}; squad={s.Objective.Location}{trace}");
-                        }
-                    Arrive(s,20);
+                    var inside=0;
+                    for(var i=0;i<s.Members.Count;i++)
+                    {
+                        var m=s.Members[i];var goal=m.Objective.Location;
+                        var where=$"run {run} phase {phase} tick {t}: {m} ";
+                        noGoal[i]=goal==null?noGoal[i]+1:0;
+                        check(noGoal[i]<=PickTicks,where+$"has no goal and no wait; at {m.Position.x},{m.Position.z} holds={AvoidAreas.Holds(s,m.Position)} must={AvoidAreas.MustLeave(s,m.Position)} squad={s.Objective.Location}@{s.Objective.Location?.Position.x},{s.Objective.Location?.Position.z} refused={s.Objective.Location!=null&&AvoidAreas.Refuses(s,s.Objective.Location)} walk={s.Avoid.WalkGoalId} patrol={wp.Patrol?.Invoke(m)} status={s.Objective.Status}"+trace+" LOG "+string.Join(" / ",Log.Messages.TakeLast(8)));
+                        check(goal==null || m.InkHoldWaypoint==goal || !AvoidAreas.Refuses(s,goal),where+$"is sent into an area, {goal}"+trace);
+                        var walks=goal!=null && m.Objective.Status!=ObjectiveStatus.Finished && !AvoidAreas.Holds(s,goal.Position);
+                        var tried=goal!=null && goal==m.Avoid.WaitHold && m.Avoid.ExitCandidate<0;
+                        var must=AvoidAreas.MustLeave(s,m.Position);
+                        stalled[i]=must && !walks && !tried?stalled[i]+1:0;
+                        check(stalled[i]<=WayOutSearchTicks,where+$"stands inside an area without walking out, at {goal?.Name}, next way {m.Avoid.ExitCandidate}"+trace);
+                        if(must){inside++;if(tried && !walks)seen["no way out"]++;}
+                        if(AvoidAreas.Waiting(s))seen["waited"]++;
+                        if(goal?.Name=="AvoidExit" && walks)seen["walked out"]++;
+                        if(roams && !AvoidAreas.Waiting(s) && goal!=null && goal==m.Avoid.WaitHold)seen["roaming without a goal of its own"]++;
+                    }
+                    if(inside==2)seen["two inside at once"]++;
+                    Arrive(s,5);
                 }
+                if(blocked>0)seen["first way blocked"]++;
             }
+            UnityEngine.AI.NavMesh.Reset();
+        }
+        var counts=string.Join(", ",seen.Select(x=>x.Value+" "+x.Key));
+        Console.WriteLine("Avoided areas, random runs: "+counts);
+        check(seen.Values.All(x=>x>0),"the random runs reach every case: "+counts);
+    }
+
+    // A walk out that is not found at once is asked for again.
+    static void WalkOutRetries(Action<bool,string> check)
+    {
+        foreach(var blockFirst in new[]{false,true})
+        {
+            var(s,wp,st,anchor)=Patrol();wp.KillRoam=true;
+            s.MainObjectives.Add(new MainObjective{Type=MainObjectiveType.Kills,CellCoords=new(8,3),KillsRoamStartedAt=300,Position=new(-50,0,0)});
+            if(!blockFirst)s.Members.Add(new Agent{Id=2,Squad=s,IsDormant=false,IsActive=true,Bot=new(){ProfileId="p2"}});
+            foreach(var m in s.Members){m.Position=new(-50,0,m.Id);m.Objective.Location=null;m.Objective.Status=ObjectiveStatus.None;}
+            if(blockFirst)UnityEngine.AI.NavMesh.Reachable=(a,b)=>UnityEngine.AI.NavMesh.PathCalls>1;
+            InkBridge.Areas["p0"]=Area(-50);
+            for(var i=0;i<6;i++)Tick(st,s);
+            // The leader takes the squad's goal; the followers have nothing of their own.
+            check(s.Members.Skip(1).All(m=>m.Objective.Location?.Name=="AvoidExit"),
+                blockFirst?"a blocked first way is followed by the next":"the second bot gets the next frame's query");
+            UnityEngine.AI.NavMesh.Reset();
+        }
+        {
+            var(s,wp,st,anchor)=Patrol();
+            var mate=s.Members[0];mate.IsActive=false;mate.Position=new(-10,0,0);InkBridge.Controlled.Add("p0");
+            var free=s.Members[1];free.Position=new(-50,0,0);InkBridge.Areas["p1"]=Area(-50);
+            Tick(st,s);
+            check(free.Objective.Location.Name=="AvoidExit" && s.InkHoldActive,"walking out next to an INK-held mate counts as holding");
+            mate.IsActive=true;mate.Objective.Location=Point(77,WaypointCategory.LooseLoot,200);mate.Objective.Status=ObjectiveStatus.Moving;
+            InkBridge.Controlled.Clear();Tick(st,s);
+            check(mate.Objective.Location!=null && mate.Objective.Location.Id!=77,"so the mate handed back does not walk on to an old order");
         }
     }
 

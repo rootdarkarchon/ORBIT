@@ -204,7 +204,8 @@ namespace Orbit.Systems
         public void CancelUnlockedRooms(Agent agent) => agent.UnlockedRooms = null;
         public bool KillRoam;
         public bool IsLocalKillRoam(Agent a,MainObjective m)=>KillRoam;
-        public Waypoint FindKillPatrolForMember(Agent a,MainObjective m,out bool pending){pending=false;return null;}
+        public Func<Agent,Waypoint> Patrol;
+        public Waypoint FindKillPatrolForMember(Agent a,MainObjective m,out bool pending){pending=false;return Patrol?.Invoke(a);}
         public Waypoint Roam,Next,OwnKill,Exfil,Follower,EscortPick;
         public void CancelMemberAccess(Agent member) => PendingPick=null;
         public Waypoint FindNearbySweepTarget(Vector3 center, Agent agent, float radius, bool escort)

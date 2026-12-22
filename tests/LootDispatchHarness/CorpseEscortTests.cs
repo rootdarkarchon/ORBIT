@@ -32,6 +32,26 @@ static class CorpseEscortTests
 
     internal static void Run(Action<bool,string> check)
     {
+        {
+            // A follower inside an avoided area for whom no spot by the body is free does not wait there.
+            var (s,wp,st,anchor,corpse)=Setup(false);
+            foreach (var m in s.Members) m.Bot.ProfileId="e"+m.Id;
+            var agent=s.Members[0]; var owner=s.Members[2];
+            st.Tick(s);
+            owner.Position=corpse.Position; owner.Objective.Status=ObjectiveStatus.Looting;
+            agent.Position=corpse.Position+new Vector3(-40,0,0);
+            Orbit.Interop.InkBridge.Areas["e0"]=[agent.Position.x,agent.Position.y,agent.Position.z,20,3];
+            NavMesh.Reachable=(a,b)=>(b-corpse.Position).magnitude>16;
+            var idle=0;
+            for (var i=0;i<12;i++)
+            {
+                Time.time+=.5f; Time.frameCount++; st.Tick(s);
+                var goal=agent.Objective.Location;
+                if (goal==null || (goal.Position-agent.Position).magnitude<1f) idle++;
+            }
+            check(idle<=1 && agent.Objective.Location==anchor, $"a follower without a spot leaves the area with the ordinary dispatch ({idle} idle ticks, {agent.Objective.Location})");
+            Orbit.Interop.InkBridge.Areas.Clear(); NavMesh.Reset();
+        }
         foreach (var distance in new[] { 50f, 50.1f })
         {
             var (s,wp,st,anchor,corpse)=Setup(false);

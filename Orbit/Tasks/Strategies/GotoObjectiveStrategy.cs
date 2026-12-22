@@ -788,6 +788,8 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
         if (!rejoin && AvoidAreas.MustLeave(squad, agent.Position))
         {
             HoldOutsideAvoidedArea(squad, agent);
+            // Walking out replaced the stored order as a hold does: re-align once INK hands the mate back.
+            squad.InkHoldActive = true;
             return;
         }
         if (owned && rejoin == agent.InkHoldRejoin
@@ -1171,9 +1173,13 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
                 if (agent.IsActive && !IsInkHeld(agent) && !CorpseEscort.InFlight(agent)) HoldOutsideAvoidedArea(squad, agent);
                 continue;
             }
-            // A bot walking out of an avoided area keeps its way until it is out or something changes.
+            // A bot walking out of an avoided area keeps its way until it is out or something changes, and one still
+            // without a way out tries the next.
             if (!inkHeld && !inkResume && HoldIsCurrent(squad, agent) && AvoidAreas.MustLeave(squad, agent.Position))
+            {
+                if (agent.IsActive) HoldOutsideAvoidedArea(squad, agent);
                 continue;
+            }
             if (!holdForInk && agent.IsActive && (inkResume || agent.InkHoldWaypoint != null))
                 ResumeAfterInkHold(squad, agent);
 
@@ -1462,6 +1468,14 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
                 if (targetLoc != null && targetLoc == squadObjective.Location && AvoidAreas.Refuses(squad, targetLoc))
                 {
                     targetLoc = null;
+                    splinterParent = null;
+                }
+
+                // Nothing of his own inside an area the squad walks through: he walks with the squad, not standing in it.
+                if (targetLoc == null && !anchorTaken && squadObjective.Location != null
+                    && AvoidAreas.Holds(squad, agent.Position) && !AvoidAreas.MustLeave(squad, agent.Position))
+                {
+                    targetLoc = squadObjective.Location;
                     splinterParent = null;
                 }
 

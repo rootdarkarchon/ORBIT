@@ -39,6 +39,7 @@ def main():
         print("Put dotnet (.NET 10 SDK) and python (Python 3) on PATH.", file=sys.stderr)
         return 2
     passed = 0
+    failed = []
     for name, scenarios in CASES.items():
         project = ROOT / "tests" / name / (name + ".csproj")
         for index, flags in enumerate(scenarios):
@@ -50,10 +51,15 @@ def main():
             result = subprocess.run([*cmd, "--", *flags], cwd=ROOT)
             if result.returncode:
                 print(f"Failed: {label}", file=sys.stderr)
-                return result.returncode
+                failed.append(label)
+                if not index:
+                    break  # The later cases run the build of the first.
+                continue
             passed += 1
     print(f"Passed {passed} cases across {len(CASES)} harnesses.")
-    return 0
+    if failed:
+        print("Failed: " + ", ".join(failed), file=sys.stderr)
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

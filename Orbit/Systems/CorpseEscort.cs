@@ -28,7 +28,7 @@ internal sealed class CorpseEscort
         public int Layout;
         public int Failures;
         public int ArrivalFailures;
-        public bool WaitingFallback;
+        public bool WaitingFallback, LeftToWalkOut;
         public readonly List<Vector3> Rejected = new();
     }
 
@@ -233,7 +233,9 @@ internal sealed class CorpseEscort
         if (!_slots.TryGetValue(agent, out var slot))
             _slots[agent] = slot = new Slot { Layout = memberIndex + Random.Range(0, 16) };
         if (!slot.CheckedLoot && TryNearbyLoot(squad, agent, slot, waypoints)) return true;
-        if (Time.time < slot.NextUpdate) return true;
+        // An avoided area took the spot he had: pick again at once.
+        var dropped = slot.Assigned != null && agent.Objective.Location == null;
+        if (Time.time < slot.NextUpdate && !dropped) return !slot.LeftToWalkOut;
 
         var holding = Mode == SquadLootWaitMode.HoldCover;
         var atBody = holding || Looter.Objective.Status == ObjectiveStatus.Looting
@@ -247,8 +249,9 @@ internal sealed class CorpseEscort
             && slot.AtBody == atBody && (slot.Anchor - anchor).sqrMagnitude < 36f)
             return true;
 
-        if (slot.WaitingFallback && (slot.Anchor - anchor).sqrMagnitude < 225f) return true;
+        if (slot.WaitingFallback && !dropped && (slot.Anchor - anchor).sqrMagnitude < 225f) return true;
         slot.WaitingFallback = false;
+        slot.LeftToWalkOut = false;
         slot.NextUpdate = Time.time + Random.Range(2.5f, 4f);
         if ((slot.Anchor - anchor).sqrMagnitude > 225f)
         {
@@ -260,6 +263,7 @@ internal sealed class CorpseEscort
             if (slot.Rejected.Count < 8) slot.Rejected.Add(slot.Assigned.Position);
             if (++slot.ArrivalFailures >= 3)
             {
+                if (LeaveToWalkOut(squad, agent, slot)) return false;
                 WaitLocally(squad, agent, slot, anchor, atBody, waypoints);
                 return true;
             }
@@ -283,6 +287,7 @@ internal sealed class CorpseEscort
             // Do not send an escort to an unvalidated point or keep pathfinding every tick.
             slot.NextUpdate = Time.time + 4f;
             slot.Anchor = anchor;
+            if (LeaveToWalkOut(squad, agent, slot)) return false;
             // Stop the previous mission's move order even during the delay before our one retry.
             slot.Failures++;
             WaitLocally(squad, agent, slot, anchor, atBody, waypoints, final: slot.Failures >= 2);
@@ -384,6 +389,17 @@ internal sealed class CorpseEscort
         Assign(agent, slot.Assigned, new CoverPoint(agent.Position, Vector3.zero,
             CoverCategory.None, CoverLevel.Stay), waypoints);
         Log.Debug($"{agent} corpse escort local wait: cover route unavailable, anchor={anchor}, retry={!final}");
+    }
+
+    // A follower without a spot does not wait inside an avoided area: he gives the slot up until the next try,
+    // and the ordinary dispatch walks him out.
+    private static bool LeaveToWalkOut(Squad squad, Agent agent, Slot slot)
+    {
+        if (!AvoidAreas.MustLeave(squad, agent.Position)) return false;
+        ForgetSlot(squad, agent, slot);
+        slot.Assigned = null;
+        slot.LeftToWalkOut = true;
+        return true;
     }
 
     private static void ForgetSlot(Squad squad, Agent agent, Slot slot)
