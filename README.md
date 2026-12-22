@@ -181,7 +181,7 @@ This fork (branch `ink`) also runs without SAIN, next to [INK](https://github.co
 
 **Personalities.** With SAIN installed, PMC squad personalities come from SAIN. Without SAIN and with INK, ORBIT reads the squad leader's INK personality (same names as SAIN's) and maps it through the same F12 brain-name lists; until INK has drawn it the resolution stays deferred, up to the usual 30 s, then the squad locks **Average**. With neither SAIN nor INK every PMC squad locks **Average** at once and uses the fallback tables.
 
-**Avoided areas.** After an INK bot leaves a fight it keeps away from that place for a while, and ORBIT's patrol keeps its whole squad away too: no loot, body, airdrop, patrol or quest spot inside it is picked, and a running goal there is dropped. A bot that is looting finishes. Exits are never refused. A free goal nearby is taken by every bot. Only when the near search has nothing left but goals inside the area does the leader's personality decide (personality setting off or unknown: Normal):
+**Avoided areas.** After an INK bot leaves a fight it keeps away from that place for a while, and ORBIT's patrol keeps its whole squad away too: no loot, body, airdrop, patrol or quest spot inside it is picked, and a running goal there is dropped. A bot that is looting finishes. A free goal nearby is taken by every bot. Only when the near search has nothing left but goals inside the area does the leader's personality decide (personality setting off or unknown: Normal):
 
 | Left behind the area | Free goal only farther away | Nothing free |
 |---|---|---|
@@ -189,7 +189,15 @@ This fork (branch `ink`) also runs without SAIN, next to [INK](https://github.co
 | Body, airdrop, the squad's rich loot area | as for a quest spot | as for a quest spot |
 | Any other crate or patrol spot | GigaChad walks through; the others go there | Chad, Wreckless, GigaChad walk through; the others wait |
 
-A waiting squad stands where it is (a bot inside the area first walks out of it) until the areas change, it wants to extract, or INK takes a bot; then it looks for something free again. Extraction, camps, ambushes, sniper spots, rushes and multi-step missions do not ask about avoided areas yet. An INK without avoided areas logs one line and ORBIT behaves as before.
+A waiting squad stands where it is (a bot inside the area first walks out of it) until the areas change, it wants to extract, or INK takes a bot; then it looks for something free again.
+
+Walks keep out of the areas too. A way that crosses one goes round it; a bot standing inside first walks out when its way would lead closer to the centre. Without a way round, the goal is dropped, without counting as a failure. Cover, surgery and loot-approach walks just don't start.
+
+- **Exits** are never refused. A bot heading for one (or on an extraction mission) goes round if it can and otherwise walks straight on. An area that holds the exit itself doesn't count.
+- **Missions, rushes, sniper spots and main-objective approaches** whose next step lies inside pause, unless the leader walks through for a quest spot (see the table); they go on when the areas change. Extraction missions never pause.
+- **Camps and ambushes** only ask about the way there: if the spot itself lies inside, the walk fails and the camp ends without counting against its objective, which may try again while the area lasts.
+
+An INK without avoided areas logs one line and ORBIT behaves as before.
 
 **Unavailable without SAIN:**
 

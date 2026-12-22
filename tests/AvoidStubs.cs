@@ -1,6 +1,12 @@
 // Linked by harnesses that do not test avoided areas: without INK nothing is refused.
 namespace Orbit.Interop
 {
+    internal static class AvoidWalk
+    {
+        internal static bool Walkable(Orbit.Entities.Agent agent, UnityEngine.Vector3 start, UnityEngine.Vector3[] corners) => true;
+        internal static bool Waiting(Orbit.Entities.Agent agent) => false;
+    }
+
     internal static class AvoidAreas
     {
         internal static System.Func<Orbit.Navigation.Waypoint, bool> Refused;

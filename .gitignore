@@ -57,6 +57,7 @@ tests/
 !/tests/AvoidStubs.cs
 !/tests/AvoidedAreaHarness/
 /tests/AvoidedAreaHarness/*.Generated.cs
+!/tests/AvoidedWayHarness/
 
 # Local working files
 /PR_DESCRIPTION_v1.1.0.md

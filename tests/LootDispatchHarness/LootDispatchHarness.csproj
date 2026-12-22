@@ -22,6 +22,7 @@
     <Compile Include="../../Orbit/Navigation/MemberWaypointRejections.cs" />
     <Compile Include="../../Orbit/Navigation/EscortProgress.cs" />
     <Compile Include="../../Orbit/Systems/WaypointFullLootSweep.cs" />
+    <Compile Include="../../Orbit/Navigation/Detour.cs" />
     <Compile Include="../../Orbit/Interop/AvoidAreas.cs" />
     <Compile Include="../../Orbit/Interop/AvoidExit.cs" />
   </ItemGroup>

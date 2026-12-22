@@ -5,6 +5,7 @@ using EFT;
 using EFT.Interactive;
 using Orbit.Entities;
 using Orbit.Helpers;
+using Orbit.Interop;
 using Orbit.Navigation;
 using UnityEngine;
 using UnityEngine.AI;
@@ -104,7 +105,9 @@ public partial class MovementSystem
                 ObserveAwakeRecovery(agent, CanRecoverAirborneFall(agent.Player));
                 continue;
             }
-            if (agent.GrenadeInterruptions?.Waiting(agent.Movement.PathRevision, Time.time) == true)
+            RejudgeForAreas(agent);
+            var waitsForArea = AvoidWalk.Waiting(agent);
+            if (waitsForArea || agent.GrenadeInterruptions?.Waiting(agent.Movement.PathRevision, Time.time) == true)
             {
                 // A deliberate wait for a route must not arm an island rescue.
                 ObserveRescueProgress(agent, paused: true);
@@ -112,7 +115,7 @@ public partial class MovementSystem
                 agent.Stuck.IdleRescueIntent = false;
                 agent.Stuck.Recovery.Suspend();
                 agent.Stuck.TravelProgress.Reset();
-                StopAwakeInput(agent, "grenade-detour");
+                if (!agent.IsDormant) StopAwakeInput(agent, waitsForArea ? "avoided-area" : "grenade-detour");
                 continue;
             }
             if (HoldForDoorRecovery(agent)) continue;
@@ -253,7 +256,18 @@ public partial class MovementSystem
                     _moveJobs.Enqueue((agent, job, revision));
                     continue;
                 }
-                // After the grenade detour: the avoided-edge check judges the corners the bot will actually walk.
+                var avoided = ResolveAvoidedRoute(agent, job, revision);
+                if (avoided != AvoidedRoute.Walk)
+                {
+                    if (avoided == AvoidedRoute.Wait) _moveJobs.Enqueue((agent, job, revision));
+                    else
+                    {
+                        agent.Movement.Target = job.Target;
+                        ResetPath(agent, MovementStatus.Failed);
+                    }
+                    continue;
+                }
+                // After the detours: the avoided-edge check judges the corners the bot will actually walk.
                 if (!AvoidRescuedEdges(agent, job, out var defer))
                 {
                     if (defer) _moveJobs.Enqueue((agent, job, revision));
@@ -283,13 +297,14 @@ public partial class MovementSystem
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void MoveToByPath(
         Agent agent, Vector3 destination, float pose = 1f, float speed = 1f, bool prone = false, bool sprint = false,
-        MovementUrgency urgency = MovementUrgency.Medium, bool styledTravel = false)
+        MovementUrgency urgency = MovementUrgency.Medium, bool styledTravel = false, bool errand = false)
     {
         if (NavMesh.SamplePosition(destination, out var hit, TargetEps, NavMesh.AllAreas))
             destination = hit.position;
 
         // Set the target up-front so callers' "is the target current?" checks see the new value immediately.
         agent.Movement.Target = destination;
+        agent.Movement.Errand = errand;
         // Origin recovery can use a corner of the previous path. Scheduling supersedes older jobs;
         // clearing the path afterwards must retain the new request's revision.
         ScheduleMoveJob(agent, destination, styledTravel);
@@ -333,12 +348,14 @@ public partial class MovementSystem
             || (corners[corners.Length - 1] - destination).sqrMagnitude > 1f
             || agent.GrenadeInterruptions?.Armed(Time.time) == true || agent.Squad?.Rush?.Sniper?.IsPostShift(agent) == true
             || agent.Stuck.Recovery.Avoid.Active && agent.Stuck.Recovery.Avoid.Touches(corners, out _)
+            || !AvoidWalk.Walkable(agent, agent.Position, corners)
             || NavMesh.Raycast(agent.Position, corners[0], out _, NavMesh.AllAreas))
             return false;
 
         var job = new NavJob(corners[0], destination) { Path = corners, Status = NavMeshPathStatus.PathComplete };
         StartMovement(agent, job, continuing: true);
         if (job.Status == NavMeshPathStatus.PathInvalid) return false;
+        agent.Movement.Errand = false;
         agent.Movement.PathRevision++;
         agent.Movement.Retry = 0;
         ResetGait(agent, sprint: sprint);

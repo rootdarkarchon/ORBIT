@@ -227,6 +227,7 @@ namespace Orbit.Systems
     public struct Cell { public List<Waypoint> Waypoints; public bool HasWaypoints => Waypoints.Count > 0; }
     public partial class WaypointSystem
     {
+        internal static bool PlanPausesForAreas(Squad squad, Vector3? step, bool extraction = false) => false;
         private readonly HashSet<SpatialAudioRoom> _mappedLootRooms = new();
         internal void RegisterUnlockedRoom(Agent agent, EFT.Interactive.Door door) { }
         internal Orbit.Sain.QuestMainPool BuildQuestDraw(Squad squad, List<Waypoint> points, ISet<int> reachable)

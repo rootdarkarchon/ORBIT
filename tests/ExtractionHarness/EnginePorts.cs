@@ -71,6 +71,7 @@ namespace Orbit.Entities
     {
         internal Systems.MovementSystem OrdersOwner;
         public int CurrentCorner;
+        public bool Errand;
         internal readonly Systems.MovementFailureHistory Failures = new();
     }
     public partial class Bot { public CombatMemory Memory = new(); public TestMover Mover = new(); }

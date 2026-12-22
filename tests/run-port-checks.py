@@ -31,6 +31,7 @@ CASES = {
     "MemberAccessHarness": [()],
     "SpawnContactHarness": [()],
     "AvoidedAreaHarness": [()],
+    "AvoidedWayHarness": [()],
 }
 
 

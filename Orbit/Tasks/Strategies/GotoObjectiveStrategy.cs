@@ -951,6 +951,43 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
         Log.Debug($"{agent} avoided area: {(found ? "leaving it to wait at" : "waiting at")} {spot}, replaced {stored}");
     }
 
+    // The goal is kept, not refused: whoever gave it sees it again once the bot is out.
+    private void LeaveAvoidedArea(Squad squad, Agent agent)
+    {
+        var state = agent.Avoid;
+        var objective = agent.Objective;
+        if (objective.Location != null && objective.Location != state.WaitHold)
+        {
+            // Set aside, not given up: it keeps its claim. A plan that gave its order again doesn't restart the walk out.
+            state.LeftGoal = objective.Location;
+            state.LeftSplinterParent = objective.SplinterParent;
+            objective.Location = agent.InkHoldWaypoint == state.WaitHold ? state.WaitHold : null;
+        }
+        HoldOutsideAvoidedArea(squad, agent);
+    }
+
+    private void ResumeAfterLeaving(Agent agent)
+    {
+        var state = agent.Avoid;
+        var goal = state.LeftGoal;
+        state.LeftGoal = null;
+        // Out is out: a later step back inside is judged by its own walk.
+        state.LeaveFirst = -1;
+        var objective = agent.Objective;
+        // Someone else chose meanwhile.
+        if (objective.Location != state.WaitHold)
+        {
+            if (goal != objective.Location) waypointSystem.ReleaseClaim(goal.Id, agent.Id);
+            return;
+        }
+        agent.InkHoldWaypoint = null;
+        objective.Location = goal;
+        objective.SplinterParent = state.LeftSplinterParent;
+        objective.Status = ObjectiveStatus.None;
+        objective.DispatchTime = Time.time;
+        agent.Guard.CoverPoint = null;
+    }
+
     // A hold is a virtual goal of the member's own, so that GotoObjectiveAction drops the old destination.
     private Waypoint HoldAt(Agent agent, Vector3 spot, string name)
     {
@@ -1163,6 +1200,14 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
                 agent.SoloExtractRequested = false;
                 agent.SoloExtractReason = null;
             }
+
+            // A bot inside an area whose goal has no free way from there walks out first, whoever gave it the goal.
+            if (AvoidAreas.LeavingFirst(squad, agent))
+            {
+                if (agent.IsActive && !IsInkHeld(agent) && !CorpseEscort.InFlight(agent)) LeaveAvoidedArea(squad, agent);
+                continue;
+            }
+            if (agent.Avoid.LeftGoal != null) ResumeAfterLeaving(agent);
 
             if (squad.CorpseEscort.UpdateMember(squad, agent, i, waypointSystem)) continue;
             if (squad.BossLoot.Owns(agent)) continue;

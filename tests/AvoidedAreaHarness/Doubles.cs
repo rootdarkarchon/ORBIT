@@ -11,6 +11,8 @@ namespace UnityEngine
         public float sqrMagnitude => x * x + y * y + z * z;
         public static Vector3 operator -(Vector3 a, Vector3 b) => new(a.x - b.x, a.y - b.y, a.z - b.z);
         public static Vector3 operator +(Vector3 a, Vector3 b) => new(a.x + b.x, a.y + b.y, a.z + b.z);
+        public static Vector3 operator *(Vector3 a, float b) => new(a.x * b, a.y * b, a.z * b);
+        public Vector3 normalized => sqrMagnitude > 0 ? this * (1 / MathF.Sqrt(sqrMagnitude)) : default;
     }
     public record struct Vector2(float x, float y)
     {
@@ -216,6 +218,8 @@ namespace Orbit.Systems
         private readonly Cell[,] _cells = new Cell[Size, Size];
         private readonly Vector2[,] _advectionField = new Vector2[Size, Size], _convergenceField = new Vector2[Size, Size];
         private readonly Dictionary<int, int> _corpseKillerSquadId = new(), _claims = new();
+        internal Waypoint CreateVirtualWaypoint(Vector3 position, string name)
+            => new(NewRuntimeWaypointId(), WaypointCategory.Synthetic, name, position, 1f, new(), new(), null);
         private readonly Dictionary<int, Vector2Int> _waypointCells = new();
         private readonly HashSet<int> _pathReachable = new();
         private readonly Queue<Vector2Int> _validCellQueue = new();

@@ -21,6 +21,19 @@ internal sealed class AgentAvoidState
     /// <summary>The squad's wait, set of areas and goal <see cref="WaitHold"/> was chosen under.</summary>
     internal int HoldWait, HoldRevision;
     internal int? HoldGoal;
+    /// <summary>Path revision of the walk that is held back until a way round is found or the goal changes.</summary>
+    internal int PendingPath = -1;
+    /// <summary>Set of areas the running walk was judged under.</summary>
+    internal int Judged;
+    /// <summary>The search for a way round, for the walk of <see cref="WayRoundPath"/> under <see cref="WayRoundAreas"/>.</summary>
+    internal DetourPlan WayRound;
+    internal int WayRoundPath, WayRoundAreas;
+    /// <summary>Set of areas under which the bot has to walk out before it goes on to its goal.</summary>
+    internal int LeaveFirst = -1;
+    /// <summary>The goal to give back once the bot is out.</summary>
+    internal Waypoint LeftGoal, LeftSplinterParent;
+    /// <summary>Set of areas under which no way to the INK-held mate keeps out.</summary>
+    internal int NoRejoin = -1;
 }
 
 /// <summary>A squad's view of its members' avoided areas and what it decided about them.</summary>
@@ -49,6 +62,17 @@ internal sealed class SquadAvoidState
     internal bool WaitBeganLeaving;
     internal Agent PersonalityOf;
     internal string PersonalityName;
+    /// <summary>A plan's walk found no way round: the plan pauses.</summary>
+    internal int OrdersBlocked = -1;
+    /// <summary>The squad's plan walks through to its step.</summary>
+    internal int PlanWalk = -1;
+    internal Vector3 PlanWalkStep;
+    /// <summary>A plan pauses for an area: its step is a task that is left.</summary>
+    internal int PlanPaused = -1;
+    internal Vector3 PlanPausedStep;
+    /// <summary>The exit the squad walks straight on to, as no way round the areas was found.</summary>
+    internal int StraightOn = -1;
+    internal int StraightOnExit;
 }
 
 /// <summary>
@@ -185,60 +209,85 @@ internal static class AvoidAreas
     /// True when the walk keeps out: no segment enters an area, and from inside one no segment first leads closer to its
     /// centre or comes back in. It must end outside all of them.
     /// </summary>
-    internal static bool FreeWay(Squad squad, Vector3 start, Vector3[] corners)
+    /// <param name="exit">An area that holds this exit is left out: the walk there cannot keep out of it.</param>
+    internal static bool FreeWay(Squad squad, Vector3 start, Vector3[] corners, Vector3? exit = null)
+        => corners != null && corners.Length > 0 && !Crossed(squad, start, corners, exit, out _, out _);
+
+    /// <summary>The first area the walk does not keep out of.</summary>
+    internal static bool Crossed(Squad squad, Vector3 start, Vector3[] corners, Vector3? exit, out Vector3 centre,
+        out float radius)
     {
-        if (corners == null || corners.Length == 0) return false;
-        if (!Any(squad)) return true;
+        centre = default;
+        radius = 0f;
+        if (!Any(squad)) return false;
+        for (var i = 0; i < squad.Members.Count; i++)
+        {
+            var member = squad.Members[i];
+            if (!Living(member)) continue;
+            var areas = member.Avoid.Areas;
+            for (var a = 0; a < member.Avoid.Count; a++)
+            {
+                var at = a * Floats;
+                if (exit is { } point && Inside(areas, at, point, 0f)) continue;
+                var middle = new Vector3(areas[at], areas[at + 1], areas[at + 2]);
+                if (KeepOut.Clears(start, corners, middle, areas[at + 3], areas[at + 4])) continue;
+                centre = middle;
+                radius = areas[at + 3];
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>True when the squad walks through the areas: to its goal inside one, or with a plan to its step.</summary>
+    internal static bool WalkingThrough(Squad squad)
+    {
+        if (!Any(squad)) return false;
+        var state = squad.Avoid;
+        var goal = squad.Objective.Location;
+        return goal != null && state.WalkGoalId == goal.Id && state.WalkRevision == state.Revision
+            || state.PlanWalk == state.Revision;
+    }
+
+    /// <summary>The walk rule for whoever offers a place and has the way to it: what the walk itself asks later.</summary>
+    internal static bool FreeWalk(Squad squad, Vector3 start, Vector3[] corners)
+        => !Any(squad) || WalkingThrough(squad) || FreeWay(squad, start, corners);
+
+    /// <summary>True when the areas hold the position, leaving out those that hold the exit.</summary>
+    internal static bool HoldsBesides(Squad squad, Vector3 position, Vector3? exit)
+    {
+        if (exit is not { } point) return Holds(squad, position);
+        if (!Any(squad)) return false;
         for (var i = 0; i < squad.Members.Count; i++)
         {
             var member = squad.Members[i];
             if (!Living(member)) continue;
             for (var a = 0; a < member.Avoid.Count; a++)
-                if (!Clears(member.Avoid.Areas, a * Floats, start, corners)) return false;
+                if (!Inside(member.Avoid.Areas, a * Floats, point, 0f)
+                    && Inside(member.Avoid.Areas, a * Floats, position, 0f)) return true;
         }
-        return true;
+        return false;
     }
 
-    private static bool Clears(float[] areas, int at, Vector3 start, Vector3[] corners)
+    private static bool OneAreaHolds(Squad squad, Vector3 first, Vector3 second)
     {
-        var radius = areas[at + 3];
-        var inside = Inside(areas, at, start, 0f);
-        var from = start;
-        foreach (var to in corners)
+        for (var i = 0; i < squad.Members.Count; i++)
         {
-            var x = from.x - areas[at];
-            var z = from.z - areas[at + 2];
-            var dx = to.x - from.x;
-            var dz = to.z - from.z;
-            var length = dx * dx + dz * dz;
-            var dot = x * dx + z * dz;
-            var closest = length > .000001f ? Mathf.Clamp01(-dot / length) : 0f;
-            var nearX = x + dx * closest;
-            var nearZ = z + dz * closest;
-            var near = nearX * nearX + nearZ * nearZ;
-            if (inside)
-            {
-                if (near + .01f < x * x + z * z) return false;
-                inside = Inside(areas, at, to, 0f);
-            }
-            else if (near < radius * radius)
-            {
-                // The part of the segment over the disc, and whether it passes through the storey there.
-                float enter = 0f, leave = 1f;
-                if (length > .000001f)
-                {
-                    var half = Mathf.Sqrt(Mathf.Max(0f, dot * dot - length * (x * x + z * z - radius * radius)));
-                    enter = Mathf.Clamp01((-dot - half) / length);
-                    leave = Mathf.Clamp01((-dot + half) / length);
-                }
-                var y0 = from.y + (to.y - from.y) * enter - areas[at + 1];
-                var y1 = from.y + (to.y - from.y) * leave - areas[at + 1];
-                if (Mathf.Min(y0, y1) <= areas[at + 4] && Mathf.Max(y0, y1) >= -areas[at + 4]) return false;
-            }
-            from = to;
+            var member = squad.Members[i];
+            if (!Living(member)) continue;
+            for (var a = 0; a < member.Avoid.Count; a++)
+                if (Inside(member.Avoid.Areas, a * Floats, first, 0f) && Inside(member.Avoid.Areas, a * Floats, second, 0f))
+                    return true;
         }
-        return !inside;
+        return false;
     }
+
+    /// <summary>
+    /// True while the bot stands inside and has to walk out before it goes on. A walk-through or a way off the map
+    /// granted since the mark ends it.
+    /// </summary>
+    internal static bool LeavingFirst(Squad squad, Agent agent)
+        => Any(squad) && agent.Avoid.LeaveFirst == squad.Avoid.Revision && MustLeave(squad, agent.Position);
 
     /// <summary>
     /// True where no bot of the squad should stand or be sent to stand: inside an area, unless the squad walks through
@@ -247,10 +296,7 @@ internal static class AvoidAreas
     internal static bool MustLeave(Squad squad, Vector3 position)
     {
         if (!Holds(squad, position)) return false;
-        var goal = squad.Objective.Location;
-        if (goal == null) return true;
-        var state = squad.Avoid;
-        return goal.Category != WaypointCategory.Exfil && !(state.WalkGoalId == goal.Id && state.WalkRevision == state.Revision);
+        return squad.Objective.Location?.Category != WaypointCategory.Exfil && !WalkingThrough(squad);
     }
 
     /// <summary>True while the position is inside an area the squad walks through: it is not to leave it.</summary>
@@ -264,11 +310,13 @@ internal static class AvoidAreas
     internal static bool Refuses(Squad squad, Waypoint goal)
     {
         if (!Any(squad) || goal.Category == WaypointCategory.Exfil) return false;
-        if (goal.IsStandSpot) return MustLeave(squad, goal.Position);
         var state = squad.Avoid;
         if (state.WalkGoalId == goal.Id && state.WalkRevision == state.Revision) return false;
-        return Holds(squad, goal.Position)
-            || state.NoWayRound.TryGetValue(goal.Id, out var found) && found == state.Revision;
+        // A plan that walks through has its step, its loot and its orders there.
+        if (goal.IsStandSpot ? MustLeave(squad, goal.Position)
+            : Holds(squad, goal.Position)
+                && !(state.PlanWalk == state.Revision && OneAreaHolds(squad, goal.Position, state.PlanWalkStep))) return true;
+        return state.NoWayRound.TryGetValue(goal.Id, out var found) && found == state.Revision;
     }
 
     /// <summary>Refuses the goal while the current set of areas stands: no walk to it keeps out.</summary>

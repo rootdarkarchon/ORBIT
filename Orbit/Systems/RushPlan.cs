@@ -113,7 +113,8 @@ internal sealed partial class RushPlan : IObjectiveWork
                 return false;
             }
         }
-        if (combat || now < squad.GhostFightUntil)
+        if (combat || now < squad.GhostFightUntil
+            || WaypointSystem.PlanPausesForAreas(squad, _current < 0 ? null : Position(_sites[_current])))
             return Pause(squad, waypoints, "paused");
         // Recheck here as well as in the strategy: queued route work can resume between
         // strategy ticks. A kill's approach must survive the end of the combat pause.

@@ -290,7 +290,7 @@ static class InkSquadHoldTests
         var seen=new System.Collections.Generic.Dictionary<string,int>
             {["waited"]=0,["walked out"]=0,["stood inside when an area appeared"]=0,["overlapping areas"]=0,
              ["first way blocked"]=0,["two inside at once"]=0,["no way out"]=0,["roaming without a goal of its own"]=0,
-             ["escort in a walk-through"]=0,["kill patrol in a walk-through"]=0,["roaming in a walk-through"]=0};
+             ["escort in a walk-through"]=0,["kill patrol in a walk-through"]=0,["roaming in a walk-through"]=0,["left first"]=0,["refused for its way"]=0};
         var mostChanges=0;var mostQueries=0;
         for(var run=0;run<600;run++)
         {
@@ -315,7 +315,7 @@ static class InkSquadHoldTests
             {
                 wp.KillRoam=true;
                 s.MainObjectives.Add(new MainObjective{Type=MainObjectiveType.Kills,CellCoords=new(8,3),KillsRoamStartedAt=300,Position=new(0,0,0)});
-                // As the real patrol: points around the bot that no area holds, none for one deep inside.
+                // As the real patrol: points around the bot that no area holds and with a free way, none deep inside.
                 var point=0;
                 wp.Patrol=a=>
                 {
@@ -323,7 +323,7 @@ static class InkSquadHoldTests
                     {
                         var turn=(point++)*Math.PI/4;
                         var at=a.Position+new Vector3((float)Math.Cos(turn)*30,0,(float)Math.Sin(turn)*30);
-                        if(!AvoidAreas.Holds(s,at))return new Waypoint(2000000+point,WaypointCategory.Synthetic,"Patrol",at,1,new(),new(),null);
+                        if(!AvoidAreas.Holds(s,at) && AvoidAreas.FreeWalk(s,a.Position,new[]{at}))return new Waypoint(2000000+point,WaypointCategory.Synthetic,"Patrol",at,1,new(),new(),null);
                     }
                     return null;
                 };
@@ -337,7 +337,7 @@ static class InkSquadHoldTests
                 AvoidAreas.Wait(squad);return null;
             };
             var trace="";
-            var noGoal=new int[3];var stalled=new int[3];var changes=new int[3];var last=new Waypoint[3];
+            var noGoal=new int[3];var stalled=new int[3];var wait=(s.Avoid.WaitId,s.Objective.Location);var changes=new int[3];var last=new Waypoint[3];
             for(var phase=0;phase<4;phase++)
             {
                 InkBridge.Areas.Clear();
@@ -371,13 +371,16 @@ static class InkSquadHoldTests
                 {
                     wp.Claims.Clear();Tick(st,s);s.CompletedPoiIds.Clear();
                     var inside=0;
+                    // A wait that begins, or another squad goal, has every hold chosen anew (the ways are tried again), and members
+                    // take a new squad goal up at their next update.
+                    if(wait!=(s.Avoid.WaitId,s.Objective.Location)){wait=(s.Avoid.WaitId,s.Objective.Location);Array.Clear(stalled);Array.Clear(noGoal);}
                     for(var i=0;i<s.Members.Count;i++)
                     {
                         var m=s.Members[i];var goal=m.Objective.Location;
                         var where=$"run {run} phase {phase} tick {t}: {m} ";
                         noGoal[i]=goal==null?noGoal[i]+1:0;
                         check(noGoal[i]<=PickTicks,where+$"has no goal and no wait; at {m.Position.x},{m.Position.z} holds={AvoidAreas.Holds(s,m.Position)} must={AvoidAreas.MustLeave(s,m.Position)} squad={s.Objective.Location}@{s.Objective.Location?.Position.x},{s.Objective.Location?.Position.z} refused={s.Objective.Location!=null&&AvoidAreas.Refuses(s,s.Objective.Location)} walk={s.Avoid.WalkGoalId} patrol={wp.Patrol?.Invoke(m)} status={s.Objective.Status}"+trace+" LOG "+string.Join("\n  ",Log.Messages.TakeLast(12))+$"\nescort={s.CorpseEscort.Active} looter={s.CorpseEscort.Looter} {s.CorpseEscort.Looter?.Objective.Status} mode={s.CorpseEscort.Mode}");
-                        check(goal==null || m.InkHoldWaypoint==goal || !AvoidAreas.Refuses(s,goal),where+$"is sent into an area, {goal} {m.Objective.Status} at {m.Position.x},{m.Position.z} squad={s.Objective.Location}@{s.Objective.Location?.Position.x},{s.Objective.Location?.Position.z} walk={s.Avoid.WalkGoalId} goalAt={goal?.Position.x},{goal?.Position.z} parent={m.Objective.SplinterParent}"+trace+" LOG "+string.Join("\n  ",Log.Messages.TakeLast(14))+$"\nescort={s.CorpseEscort.Active} looter={s.CorpseEscort.Looter} {s.CorpseEscort.Looter?.Objective.Status}");
+                        check(goal==null || m.InkHoldWaypoint==goal || m.Objective.Status==ObjectiveStatus.Looting || !AvoidAreas.Refuses(s,goal),where+$"is sent into an area, {goal} {m.Objective.Status} at {m.Position.x},{m.Position.z} squad={s.Objective.Location}@{s.Objective.Location?.Position.x},{s.Objective.Location?.Position.z} walk={s.Avoid.WalkGoalId} goalAt={goal?.Position.x},{goal?.Position.z} parent={m.Objective.SplinterParent}"+trace+" LOG "+string.Join("\n  ",Log.Messages.TakeLast(14))+$"\nescort={s.CorpseEscort.Active} looter={s.CorpseEscort.Looter} {s.CorpseEscort.Looter?.Objective.Status}");
                         var walks=goal!=null && m.Objective.Status!=ObjectiveStatus.Finished && !AvoidAreas.Holds(s,goal.Position);
                         var tried=goal!=null && goal==m.Avoid.WaitHold && m.Avoid.ExitCandidate<0;
                         // A loot session finishes where it is.
@@ -398,7 +401,22 @@ static class InkSquadHoldTests
                         if(roams && !AvoidAreas.Waiting(s) && goal!=null && goal==m.Avoid.WaitHold)seen["roaming without a goal of its own"]++;
                     }
                     if(inside>=2)seen["two inside at once"]++;
+                    // As movement does with the walk it is given: one across an area isn't taken. From inside the bot
+                    // leaves first; from outside there is no way round here.
+                    var held=new System.Collections.Generic.List<(Agent Bot,Vector3 At,ObjectiveStatus Status)>();
+                    foreach(var m in s.Members)
+                    {
+                        var goal=m.Objective.Location;
+                        if(goal==null || goal.Category==WaypointCategory.Exfil || m.Objective.Status is ObjectiveStatus.Finished or ObjectiveStatus.Looting
+                            || !AvoidAreas.Any(s) || AvoidAreas.IsWaitGoal(m) || AvoidAreas.WalkingThrough(s)
+                            || AvoidAreas.FreeWay(s,m.Position,new[]{goal.Position}))continue;
+                        held.Add((m,m.Position,m.Objective.Status));
+                        if(AvoidAreas.Holds(s,m.Position)){m.Avoid.LeaveFirst=s.Avoid.Revision;seen["left first"]++;}
+                        else if(goal!=m.InkHoldWaypoint && !s.Members.Any(o=>o.Objective.Location==goal && o.Objective.Status==ObjectiveStatus.Looting))
+                            {AvoidAreas.NoteNoWayRound(s,goal.Id);seen["refused for its way"]++;}
+                    }
                     Arrive(s,5);
+                    foreach(var (bot,at,status) in held){bot.Position=at;bot.Objective.Status=status;}
                     // A body reached is being looted.
                     foreach(var m in s.Members)
                         if(m.Objective.Status==ObjectiveStatus.Finished && m.Objective.Location?.Category==WaypointCategory.Corpse)

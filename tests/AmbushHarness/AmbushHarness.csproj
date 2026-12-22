@@ -2,6 +2,7 @@
   <PropertyGroup><TargetFramework>net10.0</TargetFramework><OutputType>Exe</OutputType><ImplicitUsings>enable</ImplicitUsings><Nullable>disable</Nullable><WaypointAmbushSource Condition="'$(WaypointAmbushSource)' == ''">$(MSBuildProjectDirectory)/../../Orbit/Systems/WaypointAmbush.cs</WaypointAmbushSource></PropertyGroup>
   <ItemGroup>
     <Compile Include="$(MSBuildProjectDirectory)/../../Shared/*.cs" />
+    <Compile Include="../AvoidStubs.cs" />
     <Compile Include="$(MSBuildProjectDirectory)/../../Orbit/Systems/CampPlan.cs" />
     <Compile Include="$(MSBuildProjectDirectory)/../../Orbit/Systems/CampPlan.Airdrop.cs" />
     <Compile Include="$(MSBuildProjectDirectory)/../../Orbit/Systems/AmbushDirector.cs" />

@@ -151,7 +151,8 @@ public class GuardAction(AgentData dataset, MovementSystem movementSystem, float
                     // Sprint to cover honours the same faction / personality gate as objective dispatch
                     // (scavs and Timmy never sprint).
                     var sprintAllowed = SprintGate.IsAllowedByFaction(agent);
-                    movementSystem.MoveToByPath(agent, coverPoint.Position, sprint: sprintAllowed, urgency: MovementUrgency.Low);
+                    movementSystem.MoveToByPath(agent, coverPoint.Position, sprint: sprintAllowed, urgency: MovementUrgency.Low,
+                        errand: true);
                     guard.Status = GuardStatus.Moving;
                     Log.Debug($"{agent} guarding: moving to cover point (sprint={sprintAllowed})");
                     break;

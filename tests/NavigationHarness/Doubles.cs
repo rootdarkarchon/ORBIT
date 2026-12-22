@@ -271,7 +271,7 @@ namespace Orbit.Systems
     public partial class MovementSystem
     {
         public int Orders; public Vector3 Destination;
-        public void MoveToByPath(Agent a,Vector3 p,float pose=1,float speed=1,bool prone=false,bool sprint=false,MovementUrgency urgency=MovementUrgency.Low,bool styledTravel=false)
+        public void MoveToByPath(Agent a,Vector3 p,float pose=1,float speed=1,bool prone=false,bool sprint=false,MovementUrgency urgency=MovementUrgency.Low,bool styledTravel=false,bool errand=false)
         { Orders++;Destination=p;a.Movement.Target=p;a.Movement.Status=MovementStatus.Moving;a.Movement.Sprint=sprint;a.Movement.Pose=pose;a.Movement.HasPath=true;a.Movement.Path=new[]{a.Position,p}; }
         public void Step(Agent a,float distance)
         {

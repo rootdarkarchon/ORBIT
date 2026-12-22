@@ -119,9 +119,9 @@ Check(recovery.BeginProbe(new(14,132,10)),"meaningful physical movement permits 
     bot.Squad.Rush.Sniper.Allow=false;
     Check(!MovementSystem.ChooseDetour(bot,job,avoid,ledge) && job.Path==path, "sniper cannot leave approved roof on a replacement route");
     bot.Squad.Rush.Sniper.Allow=true;
-    Orbit.Navigation.GrenadeDetourPlan.Accept = route=>false;
+    Orbit.Navigation.GrenadeInterruptions.Accept = route=>false;
     Check(!MovementSystem.ChooseDetour(bot,job,avoid,ledge) && job.Path==path, "replacement route keeps grenade exclusion");
-    Orbit.Navigation.GrenadeDetourPlan.Accept = route=>true;
+    Orbit.Navigation.GrenadeInterruptions.Accept = route=>true;
     DirectionalMineSafety.Block = route=>true;
     Check(!MovementSystem.ChooseDetour(bot,job,avoid,ledge) && job.Path==path, "mines veto replacement route");
     var candidates = 0;

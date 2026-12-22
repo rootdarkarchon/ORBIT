@@ -29,6 +29,6 @@ for name in (
 
 output = Path(sys.argv[1])
 output.parent.mkdir(parents=True, exist_ok=True)
-output.write_text("using EFT.Interactive;\nusing Orbit.Entities;\nusing Orbit.Navigation;\nusing UnityEngine;\n"
+output.write_text("using EFT.Interactive;\nusing Orbit.Entities;\nusing Orbit.Interop;\nusing Orbit.Navigation;\nusing UnityEngine;\n"
                   "using UnityEngine.AI;\nnamespace Orbit.Systems;\npublic partial class MovementSystem\n{\n"
                   + "\n\n".join(members) + "\n}\n", encoding="utf-8")

@@ -129,6 +129,9 @@ public partial class WaypointSystem
             || !NavMesh.CalculatePath(origin.position, position, NavMesh.AllAreas, _escortPath)
             || _escortPath.status != NavMeshPathStatus.PathComplete
             || PathHelper.TotalLength(_escortPath.corners) > 24f) return false;
-        return IsReachableFromPosition(agent.Position, position);
+        if (!keepOut || !AvoidAreas.Any(agent.Squad)) return IsReachableFromPosition(agent.Position, position);
+        // The walk there is asked by the same rule later: offer no spot it would refuse.
+        return NavMesh.CalculatePath(agent.Position, position, NavMesh.AllAreas, _escortPath)
+            && AvoidAreas.FreeWalk(agent.Squad, agent.Position, _escortPath.corners);
     }
 }

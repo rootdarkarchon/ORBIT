@@ -125,6 +125,7 @@ public partial class WaypointSystem
                 || PathHelper.TotalLength(corners) > 64f) return true;
             foreach (var corner in corners)
                 if (!Allowed(corner)) return true;
+            if (!AvoidAreas.FreeWalk(_squad, Origin, corners)) return true;
             // Patrol never opens an access shortcut through a locked room. A mesh can be
             // carved open for somebody else's unlock roll while the leaf is still locked.
             var locked = _owner.CollectNearbyLockedDoors(Origin, 76f);

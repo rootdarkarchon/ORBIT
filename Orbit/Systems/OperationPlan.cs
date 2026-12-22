@@ -111,7 +111,8 @@ internal sealed class OperationPlan : IObjectiveWork
             || ServerConfig.MultiStep.Weight(Definition.Id) <= 0
             || (!Definition.Extraction && squad.ExtractRequested)) return End(squad, waypoints, "cancelled");
         // Paused orders may be replaced by the combat rally. Rebuild from current positions on resume.
-        if (combat || now < squad.GhostFightUntil)
+        if (combat || now < squad.GhostFightUntil
+            || WaypointSystem.PlanPausesForAreas(squad, Current.Position, Definition.Extraction))
         {
             _nativeInteraction.Reset();
             _hermeticRecovery.Reset();
@@ -517,6 +518,9 @@ internal sealed class OperationPlan : IObjectiveWork
         Status = "extracting";
         return true;
     }
+
+    /// <summary>Where an extraction mission leaves the map.</summary>
+    internal Vector3 ExitPosition => _steps[_steps.Count - 1].Position;
 
     internal bool IsExit(Waypoint point) => Active && Current.Kind == OperationStepKind.Extract && Current.Exit == point;
 

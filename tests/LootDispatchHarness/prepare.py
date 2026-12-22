@@ -57,7 +57,8 @@ if 'private static bool IsInkHeld(' in source:
                                   '    private static void ResumeAfterInkHold(']]
 if not baseline:
     parts += [method(s) for s in ['    private static bool MustHold(', '    private static bool HoldIsCurrent(', '    private void RefuseAvoidedSquadGoal(', '    private void DropAvoidedMemberGoals(',
-                                  '    private bool WaitsOutsideAvoidedArea(', '    private void HoldOutsideAvoidedArea(', '    private Waypoint HoldAt(']]
+                                  '    private bool WaitsOutsideAvoidedArea(', '    private void HoldOutsideAvoidedArea(', '    private Waypoint HoldAt(',
+                                  '    private void LeaveAvoidedArea(', '    private void ResumeAfterLeaving(']]
 header = '''using System;
 using System.Collections.Generic;
 using Orbit.Entities;

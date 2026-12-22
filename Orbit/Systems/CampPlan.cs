@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using Orbit.Entities;
 using Orbit.Helpers;
+using Orbit.Interop;
 using Orbit.Navigation;
 using Orbit.Settings;
 using UnityEngine;
@@ -163,7 +164,12 @@ internal sealed partial class CampPlan
             if (!squad.Members.Contains(agent) || !Owns(agent))
             { Interrupt(squad, "assignment changed"); return false; }
             if (agent.Objective.Status == ObjectiveStatus.Failed)
-            { End(squad, agent == Looter ? "airdrop loot failed" : "route failed or assignment changed"); return false; }
+            {
+                // A walk an avoided area leaves no way for is no failed route of the camp.
+                End(squad, AvoidAreas.Refuses(squad, agent.Objective.Location) ? "avoided area"
+                    : agent == Looter ? "airdrop loot failed" : "route failed or assignment changed");
+                return false;
+            }
             if (agent == Looter)
             {
                 if (agent.Objective.Status == ObjectiveStatus.Finished)

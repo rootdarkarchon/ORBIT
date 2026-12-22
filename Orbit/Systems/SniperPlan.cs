@@ -99,19 +99,21 @@ internal sealed partial class SniperPlan : IObjectiveWork
                 main.Position = _post; main.CellCoords = w.WorldToCell(_post); SetStatus(squad, "leaving post");
             }
         }
-        if (combat || now < squad.GhostFightUntil || _actor != null && !_actor.IsActive)
+        var avoided = !_departing
+            && WaypointSystem.PlanPausesForAreas(squad, _resolved || _arrived ? _post : new Vector3(_site.X, _site.Y, _site.Z));
+        if (combat || now < squad.GhostFightUntil || _actor != null && !_actor.IsActive || avoided)
         {
             _recorded.Suspend();
             w.CancelOperationWork(this);
             if (!_paused)
             {
                 _pointRepair = null;
-                InterruptPostShift("combat");
-                Release(squad, w, keepCombatLease: _arrived);
+                InterruptPostShift(avoided ? "avoided area" : "combat");
+                Release(squad, w, keepCombatLease: _arrived && !avoided);
                 _paused = true;
                 SetStatus(squad, "paused");
             }
-            if (_arrived && _actor != null) SniperCombat.Refresh(_actor, _post, now + 2);
+            if (_arrived && _actor != null && !avoided) SniperCombat.Refresh(_actor, _post, now + 2);
             return false;
         }
         if (!_arrived && !_departing && !_returningToPost && RushPlan.HasPendingOwnKill(squad, w))

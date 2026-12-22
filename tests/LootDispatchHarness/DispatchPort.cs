@@ -6,3 +6,4 @@ public class AmbushSite {}
 public class ExtractCampApproach {public static bool Owns(Orbit.Entities.Squad s,Orbit.Entities.Agent a)=>false;}
 public partial class WaypointSystem {public Orbit.Navigation.Waypoint TryFindOpportunisticAirdrop(Orbit.Entities.Agent a)=>null;public bool TickExtractCampApproach(Orbit.Entities.Squad s)=>false;public bool Pending;public bool DispatchPending(Orbit.Entities.Squad s)=>Pending;}
 }
+namespace Orbit.Interop { internal static class AvoidWalk { internal static bool Waiting(Orbit.Entities.Agent agent) => false; } }

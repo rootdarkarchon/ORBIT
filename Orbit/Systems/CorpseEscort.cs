@@ -151,7 +151,8 @@ internal sealed class CorpseEscort
         {
             foreach (var member in squad.Members)
             {
-                if (!Available(member)) continue;
+                // One walking out of an avoided area takes a body up again once he is out.
+                if (!Available(member) || AvoidAreas.LeavingFirst(squad, member)) continue;
                 var candidate = pass == 2 ? waypoints.TryGetNextOwnKillCorpseForAgent(squad, member)
                     : member.Objective.Location;
                 var waitingForOtherLoot = pass == 3 && InFlight(member)

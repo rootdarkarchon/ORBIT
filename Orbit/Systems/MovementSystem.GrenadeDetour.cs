@@ -1,4 +1,5 @@
 using Orbit.Entities;
+using Orbit.Interop;
 using Orbit.Navigation;
 using UnityEngine;
 using UnityEngine.AI;
@@ -7,7 +8,9 @@ namespace Orbit.Systems;
 
 public partial class MovementSystem
 {
-    private int _lastGrenadeProbeFrame = -1;
+    // One path query per frame for all bots that search a way round; a grenade goes before an avoided area.
+    private int _lastDetourFrame = -1;
+    private int _grenadeSearchFrame = -2;
 
     // The baseline is already calculated (including any travel styling). Check the exact
     // corners the bot would walk, after normal job ownership and revision checks.
@@ -26,20 +29,26 @@ public partial class MovementSystem
 
         if (memory.Plan == null || memory.Revision != revision)
         {
-            if (GrenadeDetourPlan.Clears(agent.Position, job.Path, memory.Danger)) return true;
+            if (GrenadeInterruptions.Clears(agent.Position, job.Path, memory.Danger)) return true;
             memory.Revision = revision;
             // Reuse the baseline's sampled start. The body can be above the mesh on stairs or a slope.
             var start = (job.Path[0] - agent.Position).sqrMagnitude <= TargetEpsSqr ? job.Path[0] : agent.Position;
-            memory.Plan = new GrenadeDetourPlan(start, job.Target, memory.Danger);
+            var danger = memory.Danger;
+            memory.Plan = new DetourPlan(start, job.Target, danger, GrenadeInterruptions.Radius,
+                (job.Target - danger).sqrMagnitude < GrenadeInterruptions.Radius * GrenadeInterruptions.Radius,
+                (from, corners) => GrenadeInterruptions.Clears(from, corners, danger)
+                    && AvoidWalk.Walkable(agent, from, corners));
             if (memory.Plan.Exhausted) LogGrenadeRoute(agent, job, "wait", "target-inside-or-vertical");
         }
 
         var plan = memory.Plan;
         // With no safe path, keep the original order pending until the local memory expires.
         // No repeated native queries, arrival at an intermediate point, or global POI blacklist.
-        if (plan.Exhausted || _lastGrenadeProbeFrame == Time.frameCount) return false;
-        _lastGrenadeProbeFrame = Time.frameCount;
-        plan.Step(SampleGrenadePivot, GrenadeLeg);
+        if (plan.Exhausted) return false;
+        _grenadeSearchFrame = Time.frameCount;
+        if (_lastDetourFrame == Time.frameCount) return false;
+        _lastDetourFrame = Time.frameCount;
+        plan.Step(SamplePivot, DetourLeg);
         if (plan.Result == null)
         {
             if (plan.Exhausted) LogGrenadeRoute(agent, job, "wait", "no-safe-path");
@@ -54,11 +63,11 @@ public partial class MovementSystem
         return true;
     }
 
-    private static Vector3? SampleGrenadePivot(Vector3 pivot) =>
+    private static Vector3? SamplePivot(Vector3 pivot) =>
         NavMesh.SamplePosition(pivot, out var hit, 4f, NavMesh.AllAreas)
         && !DangerZones.IsInside(hit.position) ? hit.position : null;
 
-    private Vector3[] GrenadeLeg(Vector3 from, Vector3 to)
+    private Vector3[] DetourLeg(Vector3 from, Vector3 to)
     {
         var corners = _travelWorld.Path(from, to);
         return corners != null && !DirectionalMineSafety.Blocks(from, corners, out _) ? corners : null;

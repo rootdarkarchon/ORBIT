@@ -299,7 +299,8 @@ public class GotoObjectiveAction(AgentData dataset, MovementSystem movementSyste
                     // arrival-fail below never fires. Only accumulates while ORBIT drives the bot: when yielded
                     // to SAIN / vanilla the bot may sit still legitimately (combat, cover), so reset instead.
                     // A bot waiting outside an avoided area is not on a trip either.
-                    if (!agent.IsActive || MovementSystem.IsTravelPaused(agent) || Orbit.Interop.AvoidAreas.IsWaitGoal(agent))
+                    if (!agent.IsActive || MovementSystem.IsTravelPaused(agent) || Orbit.Interop.AvoidAreas.IsWaitGoal(agent)
+                        || Orbit.Interop.AvoidWalk.Waiting(agent))
                     {
                         _stuckEnRouteTracker.Remove(agent.Id);
                     }
@@ -611,6 +612,12 @@ public class GotoObjectiveAction(AgentData dataset, MovementSystem movementSyste
                     if (agent.Movement.Status == MovementStatus.Failed
                         || objective.CorpseProbing && objective.CorpseProbeIndex >= CorpseApproach.Samples)
                     {
+                        // No way past an avoided area: nothing is counted against the goal.
+                        if (Orbit.Interop.AvoidAreas.Refuses(agent.Squad, objective.Location))
+                        {
+                            objective.Status = ObjectiveStatus.Failed;
+                            break;
+                        }
                         if (TryStartVoronLoot(agent)) break;
                         if (waypointSystem.DeferRefusedLoot(agent, objective.Location)) break;
                         // A refused ledge, a partial route and exhausted corpse probes can all end here.

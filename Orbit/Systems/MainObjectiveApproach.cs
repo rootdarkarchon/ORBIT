@@ -70,7 +70,9 @@ internal sealed class MainObjectiveApproach : IObjectiveWork
         if (combat || !leader.IsActive || now < squad.GhostFightUntil || squad.Operation != null
             || squad.Camp.Active || squad.Camp.PendingAirdrop != null || squad.Camp.RetryMain != null
             || squad.InvestigateNoisePosition.HasValue || squad.PreInterruptObjectiveLocation != null
-            || RushPlan.HasPendingOwnKill(squad, waypoints) || waypoints.MainApproachAvoided(squad, _target))
+            || RushPlan.HasPendingOwnKill(squad, waypoints) || waypoints.MainApproachAvoided(squad, _target)
+            // An area main has no point of its own to ask; its anchors are asked above.
+            || WaypointSystem.PlanPausesForAreas(squad, _target.HasAreaAnchor ? null : _target.Position))
         {
             Release(squad, waypoints); _paused = true; return false;
         }

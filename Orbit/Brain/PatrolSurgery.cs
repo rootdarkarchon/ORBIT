@@ -165,7 +165,7 @@ internal sealed class PatrolSurgery
         }
         if (!_routeRevision.HasValue)
         {
-            movement.MoveToByPath(agent, _target);
+            movement.MoveToByPath(agent, _target, errand: true);
             _routeRevision = agent.Movement.PathRevision;
         }
     }

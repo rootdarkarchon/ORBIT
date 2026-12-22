@@ -271,6 +271,33 @@ foreach (var (personality, goes) in new[] { ("Normal", false), ("GigaChad", true
     Check(!wp.MainApproachAvoided(squad, main) && wp.TryMainApproachDestination(squad, main, out var spot) && spot.x == 405, "one free place keeps it going");
 }
 
+// ---- A plan pauses for its step: five personalities, step inside or outside, a mission that leaves the map or not.
+foreach (var name in names)
+    foreach (var inside in new[] { true, false })
+        foreach (var extraction in new[] { true, false })
+        {
+            ResetBridge(ink: true);
+            var (squad, _, _) = Pair();
+            InkTelemetry.Personalities["bot0"] = name;
+            InkTelemetry.Areas["bot1"] = [250, 0, 150, 30, 3];
+            var step = new Vector3(inside ? 250 : 350, 0, 150);
+            var bold = name is "Chad" or "GigaChad";
+            bool Pauses()
+            {
+                Time.frameCount++;
+                return WaypointSystem.PlanPausesForAreas(squad, step, extraction);
+            }
+            var row = $"{name}, step inside={inside}, extraction={extraction}";
+            var pauses = inside && !extraction && !bold;
+            Check(Pauses() == pauses && Pauses() == pauses && Pauses() == pauses, $"{row}: pause, and no flip while the areas stay");
+            Time.frameCount++;
+            Check(AvoidAreas.WalkingThrough(squad) == (inside && !extraction && bold), $"{row}: a bold leader's plan walks through");
+            var waypoint = new Waypoint(7, WaypointCategory.Synthetic, "order", step, 1, new(), new(), null);
+            Check(AvoidAreas.Refuses(squad, waypoint) == (inside && (extraction || !bold)), $"{row}: the plan's own places are refused to others only");
+            InkTelemetry.Areas.Clear();
+            Check(!Pauses() && !AvoidAreas.WalkingThrough(squad), $"{row}: the area ends, the plan resumes");
+        }
+
 Console.WriteLine($"PASS {checks} avoided area checks (real bridge, squad areas, table and dispatcher)");
 
 // The harness assembly stands in for INK's: the bridge looks its API type up in the plugin's assembly.

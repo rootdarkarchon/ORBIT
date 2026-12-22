@@ -94,6 +94,8 @@ public class Movement
 
     public int CurrentCorner;
     public int Retry;
+    /// <summary>The walk isn't to a goal (cover, surgery place): without a way past an avoided area it fails.</summary>
+    internal bool Errand;
     public int PathRevision;
 
     public float Speed = 1f;

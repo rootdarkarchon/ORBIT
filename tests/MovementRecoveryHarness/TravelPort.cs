@@ -10,9 +10,18 @@ namespace Orbit.Systems {
  public partial class MovementSystem {
  // GrenadeDetourRegression covers the full bypass adapter.
  static bool ResolveGrenadeRoute(Agent a, Orbit.Navigation.NavJob job,int revision)=>true;
+ // The avoided areas have their own harness.
+ enum AvoidedRoute { Walk, Wait, Refused }
+ static AvoidedRoute ResolveAvoidedRoute(Agent a, Orbit.Navigation.NavJob job,int revision)=>AvoidedRoute.Walk;
  static void EndTravelObservation(Agent a){}
  static Orbit.Navigation.TravelRequest CreateTravel(Agent a,Vector3 d,int r)=>null;
  static System.IDisposable MeasureMovement(Orbit.Helpers.TransitionPhase p,string s,Agent a)=>null;
+ }
+}
+namespace Orbit.Interop {
+ internal static class AvoidWalk {
+  internal static bool Walkable(Orbit.Entities.Agent a,Vector3 start,Vector3[] corners)=>true;
+  internal static bool Waiting(Orbit.Entities.Agent a)=>false;
  }
 }
 namespace Orbit.Helpers {
@@ -32,6 +41,6 @@ namespace Orbit.Systems {
 namespace Orbit.Systems {public partial class MovementSystem {internal const float StuckDoorWindowCap=2f, StuckDoorWindowDecay=.5f;}}
 namespace Orbit.Entities {public class GrenadeMemory {public bool Active;public Vector3 Danger;public bool Armed(float now)=>Active;}}
 namespace Orbit.Navigation {
- internal static class GrenadeDetourPlan { public static Func<Vector3[],bool> Accept=p=>true;public static bool Clears(Vector3 origin,Vector3[] path,Vector3 danger)=>Accept(path); }
+ internal static class GrenadeInterruptions { public static Func<Vector3[],bool> Accept=p=>true;public static bool Clears(Vector3 origin,Vector3[] path,Vector3 danger)=>Accept(path); }
  internal static class KeyedExfilAccess {public static Vector3 Destination(Location l)=>l.ExfilInteriorPosition??l.Position;}
 }

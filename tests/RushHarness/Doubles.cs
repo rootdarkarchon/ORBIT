@@ -241,6 +241,7 @@ namespace Orbit.Systems
     public struct Cell { public List<Waypoint> Waypoints; public bool HasWaypoints => Waypoints.Count > 0; }
     public partial class WaypointSystem
     {
+        internal static bool PlanPausesForAreas(Squad squad, Vector3? step, bool extraction = false) => false;
         internal Orbit.Sain.QuestMainPool BuildQuestDraw(Squad squad, List<Waypoint> points, ISet<int> reachable)
         {
             var pool = new Orbit.Sain.QuestMainPool(activeMultiplier: 4f);
