@@ -22,6 +22,8 @@ public static class InkBridge
     private static MethodInfo _tryGetSnapshot;
     private static PropertyInfo _personality;
     private static bool _snapshotFaulted;
+    private static Func<string, float[], int> _copyAvoidAreas;
+    private static int _avoidAreaStride;
 
     /// <summary>True when the INK plugin is loaded and its API resolved.</summary>
     public static bool Loaded
@@ -66,6 +68,22 @@ public static class InkBridge
         }
     }
 
+    /// <summary>
+    /// Floats per area written by <see cref="CopyAvoidAreas"/>: x, y, z, radius, storey half height, then whatever a newer
+    /// INK appends. 0 when there is nothing to read: INK absent, or an INK without avoided areas.
+    /// </summary>
+    public static int AvoidAreaStride
+    {
+        get { Resolve(); return _avoidAreaStride; }
+    }
+
+    /// <summary>Writes the areas the bot avoids after it left a fight and returns their count; 0 for an unknown bot.</summary>
+    public static int CopyAvoidAreas(string profileId, float[] buffer)
+    {
+        Resolve();
+        return _copyAvoidAreas?.Invoke(profileId, buffer) ?? 0;
+    }
+
     private static void Resolve()
     {
         if (_resolved) return;
@@ -86,10 +104,31 @@ public static class InkBridge
             _tryGetSnapshot = tryGetSnapshot;
             _personality = personality;
             Log.Always("INK detected - bot identification, combat layer and personality come from INK's read API");
+            BindAvoidAreas(telemetry);
         }
         catch (Exception ex)
         {
             Log.Always($"INK is loaded but its read API could not be resolved, treating INK as absent: {ex.GetType().Name}: {ex.Message}");
+        }
+    }
+
+    // Bound on its own: an INK without these members keeps the rest of the bridge.
+    private static void BindAvoidAreas(Type telemetry)
+    {
+        try
+        {
+            var stride = telemetry.GetProperty("AvoidAreaStride", BindingFlags.Public | BindingFlags.Static)
+                ?? throw new MissingMemberException(TelemetryTypeName, "AvoidAreaStride");
+            var copy = telemetry.GetMethod("CopyAvoidAreas", BindingFlags.Public | BindingFlags.Static, null,
+                new[] { typeof(string), typeof(float[]) }, null) ?? throw new MissingMethodException(TelemetryTypeName, "CopyAvoidAreas");
+            var floats = (int)stride.GetValue(null);
+            if (floats < AvoidAreas.Floats) throw new NotSupportedException($"AvoidAreaStride is {floats}");
+            _copyAvoidAreas = (Func<string, float[], int>)Delegate.CreateDelegate(typeof(Func<string, float[], int>), copy);
+            _avoidAreaStride = floats;
+        }
+        catch (Exception ex)
+        {
+            Log.Always($"INK has no readable avoided areas, patrol goals are not kept out of them: {ex.GetType().Name}: {ex.Message}");
         }
     }
 

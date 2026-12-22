@@ -7,6 +7,7 @@ using EFT.Interactive;
 using Orbit.Config;
 using Orbit.Entities;
 using Orbit.Helpers;
+using Orbit.Interop;
 using Orbit.Looting;
 using Orbit.Navigation;
 using Orbit.Sain;
@@ -936,7 +937,8 @@ public partial class WaypointSystem
                         if (squad.CompletedPoiIds.Contains(loc.Id)) continue;
                         // Per-agent (not squad-wide CompletedPoiIds): without this the same member re-detects
                         // its own value-skip on LoS and oscillates back forever; a keener member can still take it.
-                        if (member.ValueSkippedPoiIds.Contains(loc.Id) || MemberRejected(member, loc)) continue;
+                        if (member.ValueSkippedPoiIds.Contains(loc.Id) || MemberRejected(member, loc)
+                            || AvoidAreas.Refuses(squad, loc)) continue;
                         if (_claims.ContainsKey(loc.Id)) continue;
 
                         var delta = loc.Position - memberPos;
@@ -1723,6 +1725,13 @@ public partial class WaypointSystem
     }
 
     private static bool CanSelectMemberDoorTarget(Squad squad, Waypoint pick)
+    {
+        // For an avoided area one member's no counts for the whole squad.
+        if (AvoidAreas.Refuses(squad, pick)) return false;
+        return HasMemberAccess(squad, pick);
+    }
+
+    private static bool HasMemberAccess(Squad squad, Waypoint pick)
     {
         if (HasFailedDoorOnPath(squad, pick)) return false;
         // Selection and member dispatch must use the same temporary access exclusions.

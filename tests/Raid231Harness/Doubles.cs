@@ -28,6 +28,11 @@ namespace Orbit.Helpers {
  public enum TransitionPhase {WaypointSearch}
  public static class PerformanceJournal {public static bool Enabled;public static List<string> Events=[];public static IDisposable Measure(TransitionPhase p,string k,string d,int id)=>new Scope();public static void Event(string k,string detail)=>Events.Add(k+detail);public static void Event(string k,string id,string detail)=>Events.Add(k+detail);class Scope:IDisposable{public void Dispose(){}}}
 }
+namespace Orbit.Interop {
+ // No INK here: the dispatcher finds no avoided area.
+ public static class AvoidAreas { public static bool Refuses(Squad s,Waypoint w)=>false; }
+ public class SquadAvoidState { public int? FartherGoalId,SweepLeftGoalId; }
+}
 namespace Orbit.Entities {
  public enum SquadObjectiveState {None,Moving}
  public enum ObjectiveStatus {None,Failed}
@@ -38,7 +43,7 @@ namespace Orbit.Entities {
  public class Agent:Entity {public Vector3 Position;public Bot Bot=new();public AgentObjective Objective=new();}
  public class AgentObjective {public ObjectiveStatus Status;}
  public class MainObjective {public bool Completed, AreaReturnDeferred; public float AreaStartedAt; public Vector2Int CellCoords;}
- public class Squad:Entity {public int Id;public Agent Leader=new();public List<Agent> Members=[];public List<MainObjective> MainObjectives=[];public Objective Objective=new();public bool ExtractRequested,PendingDispatchCompletedCurrent,Combat;public HashSet<int> CompletedPoiIds=new();public int ConsecutiveDispatchFailures;}
+ public class Squad:Entity {public Orbit.Interop.SquadAvoidState Avoid=new();public int Id;public Agent Leader=new();public List<Agent> Members=[];public List<MainObjective> MainObjectives=[];public Objective Objective=new();public bool ExtractRequested,PendingDispatchCompletedCurrent,Combat;public HashSet<int> CompletedPoiIds=new();public int ConsecutiveDispatchFailures;}
 }
 namespace Orbit.Navigation {
  public enum WaypointCategory {Quest,LooseLoot}
@@ -52,6 +57,8 @@ namespace Orbit.Navigation {
 namespace Orbit.Systems {
  public static class MultiStepAccess {public static bool IsConditional(EFT.Interactive.ExfiltrationPoint e)=>e.Conditional;}
  public partial class WaypointSystem {
+  private IEnumerable<Waypoint> SearchBeyond(DispatchSearch d,Entity e,Vector2Int c,bool roams,bool exhausted)=>roams?SearchFar(d,e):exhausted?SearchOutward(d,e,c):[];
+  private bool EligibleButForAreas(Squad s,Waypoint p)=>false;
   private Cell[,] _cells=new Cell[3,3];private Vector2[,] _advectionField=new Vector2[3,3],_convergenceField=new Vector2[3,3];
   private Dictionary<int,int> _corpseKillerSquadId=new(),_claims=new();private Dictionary<int,Vector2Int> _waypointCells=new();private HashSet<int> _pathReachable=new(),_unreachable=new();private Queue<Vector2Int> _validCellQueue=new();private const int OwnKillCorpseMaxCellDistance=3;private const int IslandedFailureThreshold=3;private Vector2Int _gridSize=new(3,3);public bool Islanded;
   public int Queries;public bool Reachable;public WaypointSystem(){for(int x=0;x<3;x++)for(int y=0;y<3;y++){_cells[x,y]=new();_validCellQueue.Enqueue(new(x,y));}}

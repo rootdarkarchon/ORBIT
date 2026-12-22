@@ -8,6 +8,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../Orbit/Navigation/LootProximity.cs" />
+    <Compile Include="../AvoidStubs.cs" />
     <Compile Remove="baseline/**/*.cs" />
     <Compile Include="$(ActionSourceRoot)/LootContainerAction.cs" Link="LootContainerAction.cs" />
     <Compile Include="../../Orbit/Systems/WaypointLootReservations.cs" />

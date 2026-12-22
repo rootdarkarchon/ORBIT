@@ -4,6 +4,7 @@ Changes on top of ORBIT 3.6.0 so it runs next to INK without SAIN. Behaviour wit
 
 ## Running with INK
 
+- Bots no longer patrol back into a place they just left a fight at. While INK says a bot avoids an area, nobody in its squad is sent to loot, a body, an airdrop or a patrol spot inside it, and a goal already there is dropped. Exits are never refused. If everything left lies inside such an area, the squad leader's personality decides: careful bots wait outside, ordinary ones go somewhere farther, bold ones walk through anyway. Needs an INK that provides the areas; with an older one nothing changes.
 - SAIN (`me.sol.sain`) is a soft dependency, so BepInEx no longer skips ORBIT when SAIN is absent.
 - ORBIT reads INK's read API (`INK.Api.InkTelemetry`) by reflection once the INK plugin is found. If INK is loaded but the API cannot be resolved, one line is logged and ORBIT behaves as if INK were absent.
 - Combat layer: ORBIT yields to the layer `SAIN : Combat Layer` (INK's default layer name) or to any layer INK currently steers the bot with. A custom INK layer name needs no ORBIT setting.

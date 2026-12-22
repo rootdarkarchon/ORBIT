@@ -124,6 +124,11 @@ namespace Orbit
         public class ScavSettings { public float ExtractAtLootValue=1000; }
     }
 }
+namespace Orbit.Interop
+{
+    public static class CombatAiMods { public static string PersonalityName(object bot) => null; }
+}
+
 namespace Orbit.Looting
 {
     internal static class LootActorGuard

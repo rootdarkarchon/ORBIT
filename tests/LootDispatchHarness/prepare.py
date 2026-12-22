@@ -55,6 +55,9 @@ if 'private static bool IsInkHeld(' in source:
     parts.append(source[source.index('    private const float InkRejoinStartDistance'):source.index('    private static bool AnyInkHeldMember(')])
     parts += [method(s) for s in ['    private static bool AnyInkHeldMember(', '    private void HoldForInkSquadmate(',
                                   '    private static void ResumeAfterInkHold(']]
+if not baseline:
+    parts += [method(s) for s in ['    private void RefuseAvoidedSquadGoal(', '    private void DropAvoidedMemberGoals(',
+                                  '    private bool WaitsOutsideAvoidedArea(', '    private void HoldOutsideAvoidedArea(', '    private Waypoint HoldAt(']]
 header = '''using System;
 using System.Collections.Generic;
 using Orbit.Entities;
@@ -89,7 +92,15 @@ if not baseline:
     header += '            var escortingCorpse = squad.CorpseEscort.Maintain(squad, waypointSystem, SquadAnyMemberInCombat(squad));\n            if (TryContinueLootExtractSweep(squad)) return;\n'
     extract_start=source.index('            if (squad.ExtractRequested\n')
     extract_end=source.index('            // Opportunistic corpse interrupt:',extract_start)
+    header += '            DropAvoidedMemberGoals(squad);\n'
     header += source[extract_start:extract_end]
+    # The goal picking runs only where an area stands or the goal is gone; older cases keep their goal as it is.
+    header += '''            if (AvoidAreas.Any(squad) || squadObjective.Location == null)
+            {
+'''
+    pick_start=source.index('            if (squadObjective.Location == null)\n')
+    pick_end=source.index('            var finishedCount = UpdateAgents(',pick_start)
+    header += source[pick_start:pick_end].replace('continue;','return;') + '            }\n'
 (out/'StrategyMethods.cs').write_text(header + tick + '\n        }\n    }\n' + '\n'.join(parts) + '\n}\n', encoding='utf-8')
 print('Prepared actual strategy methods and post-dispatch update block:', 'HEAD baseline' if baseline else 'working tree')
 

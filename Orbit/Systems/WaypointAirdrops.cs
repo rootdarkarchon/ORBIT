@@ -1,5 +1,6 @@
 using Orbit.Entities;
 using Orbit.Helpers;
+using Orbit.Interop;
 using Orbit.Navigation;
 using Orbit.Tasks.Actions;
 using UnityEngine;
@@ -35,6 +36,7 @@ public partial class WaypointSystem
             if (container == null || (container.transform.position - agent.Position).sqrMagnitude > radiusSqr) continue;
             var point = AirdropPoint(container);
             if (point == null || squad.CompletedPoiIds.Contains(point.Id) || agent.ValueSkippedPoiIds.Contains(point.Id)
+                || AvoidAreas.Refuses(squad, point)
                 || IsClaimedByOther(point.Id, agent.Id) || !GotoObjectiveAction.IsLootableForAgent(agent, point)) continue;
             var target = AirdropVisibility.Target(container);
             if (!agent.Bot.LookSensor.IsPointInVisibleSector(target)) continue;

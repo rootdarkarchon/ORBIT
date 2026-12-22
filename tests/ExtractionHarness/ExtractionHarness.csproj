@@ -8,6 +8,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../Orbit/Navigation/LootProximity.cs" />
+    <Compile Include="../AvoidStubs.cs" />
     <None Update="VoronImonADDYS.tsv" CopyToOutputDirectory="PreserveNewest" />
     <None Update="OldGasPaths.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Update="WoodsLakePaths.txt" CopyToOutputDirectory="PreserveNewest" />

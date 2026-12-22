@@ -155,3 +155,43 @@ Console.WriteLine($"Member access: {checks} checks passed.");
  Check(!wp.TryPrepareMemberWaypoint(m,p,null,out _),"fresh eligibility does not clear a real route failure");
 }
 Console.WriteLine($"PASS {checks} including temporary member eligibility regressions");
+
+// INK's avoided areas at the choice: an area of any living member holds for the whole squad.
+(WaypointSystem wp,Squad s,Agent m,Agent mate,Waypoint inside,Waypoint outside) Avoiding()
+{
+    var(wp,s,m,p,d)=Setup();UnityEngine.Object.Doors=Array.Empty<Door>();Orbit.Interop.InkBridge.Areas.Clear();
+    wp.Path=(a,b,path)=>{path.status=NavMeshPathStatus.PathComplete;path.corners=new[]{a,b};return true;};
+    var mate=new Agent{Id=2,Squad=s};mate.Bot.ProfileId="mate";mate.Bot.Position=m.Bot.Position;s.Members.Add(mate);
+    var outside=new Waypoint{Id=1700,Position=new(60,3.26f,0),LockedDoorsOnPath=null};
+    wp._cells[0,0].Waypoints.Add(p);wp._cells[0,0].Waypoints.Add(outside);
+    Orbit.Interop.InkBridge.Areas["mate"]=[0,3,0,30,3];
+    return(wp,s,m,mate,p,outside);
+}
+{
+    var(wp,s,m,mate,inside,outside)=Avoiding();
+    Check(wp.Select(s)==outside,"a goal inside a mate's area is not picked");
+    Check(wp.FindRoamSplinterForMember(new(-5,2.24f,0),inside.Position,s,new(),30,true,true,false,false)==null,"nor picked as a roam splinter");
+    var queries=wp.Queries;
+    Check(!wp.TryPrepareMemberWaypoint(m,inside,null,out var pending)&&!pending,"nor accepted as a member's final target");
+    Check(s.Objective.RepickRequested&&wp.Queries==queries,"the refused squad goal is asked anew without a path query");
+    Check(!m.AccessRejectedPoiIds.Contains(inside.Id,m.Position,Time.time)&&!s.CompletedPoiIds.Contains(inside.Id),"a refusal notes nothing against the goal");
+    var exit=new Waypoint{Id=1800,Position=inside.Position,Category=WaypointCategory.Exfil,LockedDoorsOnPath=null};
+    Check(!Orbit.Interop.AvoidAreas.Refuses(s,exit),"an exit inside an area is never refused");
+    Check(Orbit.Interop.AvoidAreas.Refuses(s,new Waypoint{Id=1801,Position=new(30,3,0)}),"the edge of the area is inside");
+    Check(!Orbit.Interop.AvoidAreas.Refuses(s,new Waypoint{Id=1802,Position=new(10,7,0)}),"the storey above is outside");
+    mate.Bot.IsDead=true;Time.frameCount++;
+    Check(wp.Select(s)!=null&&!Orbit.Interop.AvoidAreas.Refuses(s,inside),"a dead mate's area no longer holds");
+    mate.Bot.IsDead=false;Time.frameCount++;
+    wp.Gone=false;s.Objective.RepickRequested=false;
+    Orbit.Interop.AvoidAreas.WalkThrough(s,inside);
+    Check(wp.TryPrepareMemberWaypoint(m,inside,null,out _)&&!Orbit.Interop.AvoidAreas.Refuses(s,inside),"the goal the squad walks through to is free for every member");
+    Orbit.Interop.InkBridge.Areas["bot"]=[-100,3,0,5,3];Time.frameCount++;
+    Check(Orbit.Interop.AvoidAreas.Refuses(s,inside),"a new area asks again");
+    Orbit.Interop.AvoidAreas.NoteNoWayRound(s,outside.Id);
+    Check(Orbit.Interop.AvoidAreas.Refuses(s,outside)&&wp.Select(s)==null,"a goal without a way round is refused while the set stands");
+    Orbit.Interop.InkBridge.Areas.Remove("bot");Time.frameCount++;
+    Check(!Orbit.Interop.AvoidAreas.Refuses(s,outside),"and free again when the set changes");
+    Orbit.Interop.InkBridge.Areas.Clear();Time.frameCount++;
+    Check(wp.Select(s)!=null&&!Orbit.Interop.AvoidAreas.Refuses(s,inside),"without areas nothing is refused");
+}
+Console.WriteLine($"PASS {checks} including avoided areas at the choice");

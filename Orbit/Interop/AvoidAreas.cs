@@ -1,0 +1,292 @@
+using System;
+using System.Collections.Generic;
+using Orbit.Entities;
+using Orbit.Navigation;
+using UnityEngine;
+
+namespace Orbit.Interop;
+
+/// <summary>One bot's avoided areas as last copied from INK, and where it waits outside them.</summary>
+internal sealed class AgentAvoidState
+{
+    internal int Frame = -1;
+    internal int Count;
+    internal int Version;
+    /// <summary><see cref="Count"/> areas of <see cref="AvoidAreas.Floats"/> floats; null until the bot first has one.</summary>
+    internal float[] Areas;
+    /// <summary>The virtual goal this bot waits at; current only while it is the bot's goal and hold waypoint.</summary>
+    internal Waypoint WaitHold;
+    /// <summary>Next way out to try while waiting inside an area; -1 once settled.</summary>
+    internal int ExitCandidate = -1;
+}
+
+/// <summary>A squad's view of its members' avoided areas and what it decided about them.</summary>
+internal sealed class SquadAvoidState
+{
+    internal const int NoAreas = 17;
+
+    internal int Frame = -1;
+    internal bool Any;
+    internal int Signature = NoAreas;
+    /// <summary>Counts changes of the set of areas; every note below holds for one revision only.</summary>
+    internal int Revision;
+    /// <summary>The goal inside an area the squad decided to walk to.</summary>
+    internal int? WalkGoalId;
+    internal int WalkRevision;
+    /// <summary>The goal farther away the squad took instead (telemetry).</summary>
+    internal int? FartherGoalId;
+    /// <summary>A goal taken outside the full-sweep cell because everything left in that cell is avoided.</summary>
+    internal int? SweepLeftGoalId;
+    /// <summary>Goals without a way past the areas, with the revision that was found under.</summary>
+    internal readonly Dictionary<int, int> NoWayRound = new();
+    internal int WaitRevision = -1;
+    internal bool WaitSawInk;
+    internal bool WaitBeganLeaving;
+    internal Agent PersonalityOf;
+    internal string PersonalityName;
+}
+
+/// <summary>
+/// The areas INK bots avoid after they left a fight, and the one place that says what ORBIT must not send a squad to:
+/// an area of any living member holds for the whole squad. A goal that is an exit is never refused.
+/// </summary>
+internal static class AvoidAreas
+{
+    /// <summary>Floats ORBIT keeps per area: x, y, z, radius, storey half height.</summary>
+    internal const int Floats = 5;
+    private const int MaxAreas = 16;
+
+    private static float[] _copy = [];
+
+    /// <summary>Copies the bot's areas, at most once per frame. True when the set differs from the one before.</summary>
+    internal static bool Refresh(Agent agent)
+    {
+        var stride = InkBridge.AvoidAreaStride;
+        var state = agent.Avoid;
+        if (stride == 0 || state.Frame == Time.frameCount) return false;
+        state.Frame = Time.frameCount;
+        if (_copy.Length != MaxAreas * stride) _copy = new float[MaxAreas * stride];
+        var count = Math.Min(InkBridge.CopyAvoidAreas(agent.Bot.ProfileId, _copy), MaxAreas);
+        if (count == state.Count && SameAreas(state.Areas, _copy, count, stride)) return false;
+        if (count > 0) state.Areas ??= new float[MaxAreas * Floats];
+        for (var i = 0; i < count; i++) Array.Copy(_copy, i * stride, state.Areas, i * Floats, Floats);
+        state.Count = count;
+        state.Version++;
+        return true;
+    }
+
+    // INK promises no order.
+    private static bool SameAreas(float[] kept, float[] copy, int count, int stride)
+    {
+        var used = 0;
+        for (var i = 0; i < count; i++)
+        {
+            var found = false;
+            for (var j = 0; j < count && !found; j++)
+            {
+                if ((used & 1 << j) != 0) continue;
+                var same = true;
+                for (var f = 0; f < Floats && same; f++) same = copy[i * stride + f] == kept[j * Floats + f];
+                if (!same) continue;
+                used |= 1 << j;
+                found = true;
+            }
+            if (!found) return false;
+        }
+        return true;
+    }
+
+    private static bool Living(Agent member) => member?.Bot != null && !member.Bot.IsDead;
+
+    /// <summary>Brings the squad's set up to date, once per frame. False when there is nothing to keep out of.</summary>
+    internal static bool Any(Squad squad)
+    {
+        if (InkBridge.AvoidAreaStride == 0) return false;
+        var state = squad.Avoid;
+        if (state.Frame == Time.frameCount) return state.Any;
+        state.Frame = Time.frameCount;
+        var signature = SquadAvoidState.NoAreas;
+        var any = false;
+        for (var i = 0; i < squad.Members.Count; i++)
+        {
+            var member = squad.Members[i];
+            if (!Living(member)) continue;
+            Refresh(member);
+            if (member.Avoid.Count == 0) continue;
+            any = true;
+            signature = unchecked((signature * 31 + member.Id) * 31 + member.Avoid.Version);
+        }
+        if (signature != state.Signature)
+        {
+            state.Signature = signature;
+            state.Revision++;
+        }
+        return state.Any = any;
+    }
+
+    // INK's inside test: flat distance up to the radius, within the storey height above or below.
+    private static bool Inside(float[] areas, int at, Vector3 position, float margin)
+    {
+        var x = position.x - areas[at];
+        var z = position.z - areas[at + 2];
+        var radius = areas[at + 3] + margin;
+        return x * x + z * z <= radius * radius && Mathf.Abs(position.y - areas[at + 1]) <= areas[at + 4];
+    }
+
+    /// <summary>True when an area of any living member holds the position.</summary>
+    /// <param name="margin">Widens every radius.</param>
+    internal static bool Holds(Squad squad, Vector3 position, float margin = 0f)
+    {
+        if (!Any(squad)) return false;
+        for (var i = 0; i < squad.Members.Count; i++)
+        {
+            var member = squad.Members[i];
+            if (!Living(member)) continue;
+            for (var a = 0; a < member.Avoid.Count; a++)
+                if (Inside(member.Avoid.Areas, a * Floats, position, margin)) return true;
+        }
+        return false;
+    }
+
+    /// <summary>The centre and radius of the area the position is deepest in.</summary>
+    internal static bool Containing(Squad squad, Vector3 position, out Vector3 centre, out float radius)
+    {
+        centre = default;
+        radius = 0f;
+        if (!Any(squad)) return false;
+        var deepest = float.NegativeInfinity;
+        for (var i = 0; i < squad.Members.Count; i++)
+        {
+            var member = squad.Members[i];
+            if (!Living(member)) continue;
+            var areas = member.Avoid.Areas;
+            for (var a = 0; a < member.Avoid.Count; a++)
+            {
+                var at = a * Floats;
+                if (!Inside(areas, at, position, 0f)) continue;
+                var x = position.x - areas[at];
+                var z = position.z - areas[at + 2];
+                var depth = areas[at + 3] - Mathf.Sqrt(x * x + z * z);
+                if (depth <= deepest) continue;
+                deepest = depth;
+                centre = new Vector3(areas[at], areas[at + 1], areas[at + 2]);
+                radius = areas[at + 3];
+            }
+        }
+        return deepest >= 0f;
+    }
+
+    /// <summary>
+    /// True when the walk keeps out: no segment enters an area, and from inside one no segment first leads closer to its
+    /// centre or comes back in. It must end outside all of them.
+    /// </summary>
+    internal static bool FreeWay(Squad squad, Vector3 start, Vector3[] corners)
+    {
+        if (corners == null || corners.Length == 0) return false;
+        if (!Any(squad)) return true;
+        for (var i = 0; i < squad.Members.Count; i++)
+        {
+            var member = squad.Members[i];
+            if (!Living(member)) continue;
+            for (var a = 0; a < member.Avoid.Count; a++)
+                if (!Clears(member.Avoid.Areas, a * Floats, start, corners)) return false;
+        }
+        return true;
+    }
+
+    private static bool Clears(float[] areas, int at, Vector3 start, Vector3[] corners)
+    {
+        var radius = areas[at + 3];
+        var inside = Inside(areas, at, start, 0f);
+        var from = start;
+        foreach (var to in corners)
+        {
+            var x = from.x - areas[at];
+            var z = from.z - areas[at + 2];
+            var dx = to.x - from.x;
+            var dz = to.z - from.z;
+            var length = dx * dx + dz * dz;
+            var dot = x * dx + z * dz;
+            var closest = length > .000001f ? Mathf.Clamp01(-dot / length) : 0f;
+            var nearX = x + dx * closest;
+            var nearZ = z + dz * closest;
+            var near = nearX * nearX + nearZ * nearZ;
+            if (inside)
+            {
+                if (near + .01f < x * x + z * z) return false;
+                inside = Inside(areas, at, to, 0f);
+            }
+            else if (near < radius * radius)
+            {
+                // The part of the segment over the disc, and whether it passes through the storey there.
+                float enter = 0f, leave = 1f;
+                if (length > .000001f)
+                {
+                    var half = Mathf.Sqrt(Mathf.Max(0f, dot * dot - length * (x * x + z * z - radius * radius)));
+                    enter = Mathf.Clamp01((-dot - half) / length);
+                    leave = Mathf.Clamp01((-dot + half) / length);
+                }
+                var y0 = from.y + (to.y - from.y) * enter - areas[at + 1];
+                var y1 = from.y + (to.y - from.y) * leave - areas[at + 1];
+                if (Mathf.Min(y0, y1) <= areas[at + 4] && Mathf.Max(y0, y1) >= -areas[at + 4]) return false;
+            }
+            from = to;
+        }
+        return !inside;
+    }
+
+    /// <summary>True when the squad must not be sent to this goal.</summary>
+    internal static bool Refuses(Squad squad, Waypoint goal)
+    {
+        if (!Any(squad) || goal.Category == WaypointCategory.Exfil) return false;
+        var state = squad.Avoid;
+        if (state.WalkGoalId == goal.Id && state.WalkRevision == state.Revision) return false;
+        return Holds(squad, goal.Position)
+            || state.NoWayRound.TryGetValue(goal.Id, out var found) && found == state.Revision;
+    }
+
+    /// <summary>Refuses the goal while the current set of areas stands: no walk to it keeps out.</summary>
+    internal static void NoteNoWayRound(Squad squad, int goalId)
+    {
+        if (Any(squad)) squad.Avoid.NoWayRound[goalId] = squad.Avoid.Revision;
+    }
+
+    /// <summary>Frees the goal for the whole squad until the set of areas changes.</summary>
+    internal static void WalkThrough(Squad squad, Waypoint goal)
+    {
+        if (!Any(squad)) return;
+        squad.Avoid.WalkGoalId = goal.Id;
+        squad.Avoid.WalkRevision = squad.Avoid.Revision;
+    }
+
+    internal static void Wait(Squad squad)
+    {
+        if (!Any(squad)) return;
+        squad.Avoid.WaitRevision = squad.Avoid.Revision;
+        squad.Avoid.WaitSawInk = false;
+        squad.Avoid.WaitBeganLeaving = squad.ExtractRequested;
+    }
+
+    /// <summary>True while the squad waits and the set of areas it waits out is unchanged.</summary>
+    internal static bool Waiting(Squad squad) => Any(squad) && squad.Avoid.WaitRevision == squad.Avoid.Revision;
+
+    internal static void EndWait(Squad squad) => squad.Avoid.WaitRevision = -1;
+
+    /// <summary>True while the bot's goal is the place it waits at: not a trip, so no stuck watch or strikes.</summary>
+    internal static bool IsWaitGoal(Agent agent)
+        => agent.Avoid.WaitHold != null && agent.Objective.Location == agent.Avoid.WaitHold;
+
+    /// <summary>What the areas did to this bot's goal, for telemetry; empty for nothing.</summary>
+    internal static string Effect(Agent agent)
+    {
+        var squad = agent.Squad;
+        if (squad == null || !Any(squad)) return "";
+        var state = squad.Avoid;
+        var goal = agent.Objective.Location;
+        if (goal?.Category == WaypointCategory.Exfil) return Holds(squad, goal.Position) ? "LeavesMap" : "";
+        if (state.WaitRevision == state.Revision) return "Waits";
+        if (goal == null) return "";
+        if (state.WalkGoalId == goal.Id && state.WalkRevision == state.Revision) return "WalksThrough";
+        return state.FartherGoalId == goal.Id ? "GoesFarther" : "";
+    }
+}

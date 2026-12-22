@@ -1,0 +1,205 @@
+using System.Reflection;
+using BepInEx.Bootstrap;
+using INK.Api;
+using Orbit;
+using Orbit.Entities;
+using Orbit.Helpers;
+using Orbit.Interop;
+using Orbit.Navigation;
+using Orbit.Sain;
+using Orbit.Systems;
+using UnityEngine;
+
+var checks = 0;
+void Check(bool ok, string message) { checks++; if (!ok) throw new Exception(message); }
+
+// Statics of the real bridge, so each case resolves INK anew.
+void ResetBridge(bool ink)
+{
+    foreach (var field in typeof(InkBridge).GetFields(BindingFlags.Static | BindingFlags.NonPublic))
+        if (!field.IsLiteral && !field.IsInitOnly) field.SetValue(null, field.FieldType.IsValueType ? Activator.CreateInstance(field.FieldType) : null);
+    Chainloader.PluginInfos.Clear();
+    if (ink) Chainloader.PluginInfos["com.rootdarkarchon.ink"] = new PluginInfo { Instance = new InkTelemetryMarker() };
+    InkTelemetry.Stride = 5;
+    InkTelemetry.Areas.Clear();
+    InkTelemetry.Personalities.Clear();
+    Log.Always_.Clear();
+}
+
+// ---- Binding by presence.
+ResetBridge(ink: false);
+Check(InkBridge.AvoidAreaStride == 0 && InkBridge.CopyAvoidAreas("a", new float[5]) == 0 && Log.Always_.Count == 0,
+    "without INK there are no areas and no log line");
+ResetBridge(ink: true);
+Check(InkBridge.AvoidAreaStride == 5, "INK with the members is read");
+ResetBridge(ink: true);
+Check(InkBridge.Loaded, "INK resolved");
+Log.Always_.Clear();
+foreach (var field in new[] { "_copyAvoidAreas", "_avoidAreaStride" })
+    typeof(InkBridge).GetField(field, BindingFlags.Static | BindingFlags.NonPublic)!.SetValue(null, field == "_avoidAreaStride" ? 0 : null);
+typeof(InkBridge).GetMethod("BindAvoidAreas", BindingFlags.Static | BindingFlags.NonPublic)!.Invoke(null, [typeof(OldInkTelemetry)]);
+Check(InkBridge.AvoidAreaStride == 0 && InkBridge.CopyAvoidAreas("a", new float[5]) == 0 && InkBridge.Loaded,
+    "an INK without the members keeps the rest of the bridge");
+Check(Log.Always_.Count == 1, "and says so once");
+ResetBridge(ink: true);
+InkTelemetry.Stride = 3;
+Check(InkBridge.AvoidAreaStride == 0 && Log.Always_.Count == 2, "a stride too short to hold an area is as good as none");
+
+// ---- The squad's areas.
+(Squad squad, Agent leader, Agent mate) Pair()
+{
+    var squad = new Squad();
+    for (var i = 0; i < 2; i++) squad.Members.Add(new Agent { Id = i, Squad = squad, Bot = new Bot { ProfileId = "bot" + i }, Position = new(150, 0, 150) });
+    return (squad, squad.Members[0], squad.Members[1]);
+}
+ResetBridge(ink: true);
+InkTelemetry.Stride = 7;
+{
+    var (squad, leader, mate) = Pair();
+    Time.frameCount++;
+    InkTelemetry.Areas["bot0"] = [0, 0, 0, 30, 3, 99, 99, 100, 0, 0, 10, 3, 99, 99];
+    Check(AvoidAreas.Holds(squad, new(10, 0, 0)) && AvoidAreas.Holds(squad, new(105, 0, 0)), "both areas hold, extra floats skipped");
+    Check(AvoidAreas.Holds(squad, new(30, 0, 0)) && !AvoidAreas.Holds(squad, new(30.1f, 0, 0)), "the radius is the edge");
+    Check(AvoidAreas.Holds(squad, new(0, -3, 0)) && !AvoidAreas.Holds(squad, new(0, 3.1f, 0)), "a storey above is not held");
+    var revision = squad.Avoid.Revision;
+    Time.frameCount++;
+    InkTelemetry.Areas["bot0"] = [100, 0, 0, 10, 3, 1, 1, 0, 0, 0, 30, 3, 1, 1];
+    Check(AvoidAreas.Any(squad) && squad.Avoid.Revision == revision, "the same areas in another order are the same set");
+    Time.frameCount++;
+    InkTelemetry.Areas["bot0"] = [0, 0, 0, 30, 3, 1, 1];
+    Check(AvoidAreas.Any(squad) && squad.Avoid.Revision == revision + 1 && !AvoidAreas.Holds(squad, new(105, 0, 0)), "a set that shrank changes");
+    Time.frameCount++;
+    InkTelemetry.Areas.Clear();
+    InkTelemetry.Areas["bot1"] = [200, 0, 0, 30, 3, 0, 0];
+    Check(AvoidAreas.Holds(squad, new(200, 0, 0)), "a mate's area holds for the squad");
+    mate.Bot.IsDead = true;
+    Time.frameCount++;
+    Check(!AvoidAreas.Holds(squad, new(200, 0, 0)), "a dead mate's does not");
+    InkTelemetry.Areas.Clear();
+    Time.frameCount++;
+    Check(!AvoidAreas.Any(squad), "a bot INK does not know has none");
+}
+
+// ---- The owner's table: (free only farther away, nothing free).
+const AvoidDecision Go = AvoidDecision.GoFarther, Wait = AvoidDecision.Wait, Walk = AvoidDecision.WalkThrough;
+var names = new[] { "Timmy", "Rat", "Normal", "Chad", "GigaChad" };
+var table = new (AvoidedGoalKind Kind, (AvoidDecision, AvoidDecision)[] Cells)[]
+{
+    (AvoidedGoalKind.Task, [(Wait, Wait), (Wait, Wait), (Go, Wait), (Walk, Walk), (Walk, Walk)]),
+    (AvoidedGoalKind.Valuable, [(Wait, Wait), (Wait, Wait), (Go, Wait), (Walk, Walk), (Walk, Walk)]),
+    (AvoidedGoalKind.Ordinary, [(Go, Wait), (Go, Wait), (Go, Wait), (Go, Walk), (Walk, Walk)]),
+};
+foreach (var (kind, cells) in table)
+    for (var i = 0; i < names.Length; i++)
+    {
+        var leader = SainPersonality.MapBrainToArchetype(names[i]);
+        Check(AvoidChoice.Of(leader, kind, true) == cells[i].Item1 && AvoidChoice.Of(leader, kind, false) == cells[i].Item2,
+            $"{names[i]} / {kind}");
+    }
+
+// ---- Choosing, through the real dispatcher.
+// The squad stands in cell (1,1). Behind the place: goal 1 at x=250, inside a 30 m area.
+(WaypointSystem wp, Squad squad, Waypoint behind) Search(string personality, WaypointCategory category = WaypointCategory.ContainerLoot, bool roams = true)
+{
+    ResetBridge(ink: true);
+    var (squad, _, _) = Pair();
+    InkTelemetry.Personalities["bot0"] = personality;
+    InkTelemetry.Areas["bot1"] = [250, 0, 150, 30, 3];
+    var wp = new WaypointSystem { Roams = roams };
+    return (wp, squad, wp.Add(1, 250, 150, category));
+}
+Waypoint Run(WaypointSystem wp, Squad squad)
+{
+    for (var i = 0; i < 100; i++)
+    {
+        Time.frameCount++;
+        var result = wp.RequestNear(squad, squad.Leader.Position, null);
+        if (!wp.DispatchPending(squad)) return result;
+    }
+    throw new Exception("search did not finish");
+}
+foreach (var name in names)
+{
+    var (wp, squad, behind) = Search(name);
+    var near = wp.Add(2, 150, 150);
+    wp.Add(3, 450, 450);
+    Check(Run(wp, squad) == near && !AvoidAreas.Waiting(squad) && AvoidAreas.Refuses(squad, behind), $"{name}: a free goal nearby is taken, nothing is asked");
+}
+foreach (var (kind, cells) in table)
+    for (var i = 0; i < names.Length; i++)
+        foreach (var free in new[] { true, false })
+        {
+            var category = kind == AvoidedGoalKind.Task ? WaypointCategory.Quest
+                : kind == AvoidedGoalKind.Valuable ? WaypointCategory.Corpse : WaypointCategory.ContainerLoot;
+            var (wp, squad, behind) = Search(names[i], category);
+            var far = free ? wp.Add(3, 450, 450) : null;
+            var result = Run(wp, squad);
+            var expected = free ? cells[i].Item1 : cells[i].Item2;
+            var label = $"{names[i]} / {kind} / {(free ? "free farther" : "nothing")}";
+            squad.Members[0].Objective.Location = result;
+            var effect = AvoidAreas.Effect(squad.Members[0]);
+            if (expected == Go) Check(result == far && effect == "GoesFarther", label + " goes farther");
+            else if (expected == Walk) Check(result == behind && effect == "WalksThrough" && !AvoidAreas.Refuses(squad, behind), label + " walks through");
+            else Check(result == null && AvoidAreas.Waiting(squad) && effect == "Waits", label + " waits");
+        }
+{
+    var (wp, squad, behind) = Search("Normal", roams: false);
+    var outward = wp.Add(4, 350, 150);
+    Check(Run(wp, squad) == outward && squad.ConsecutiveDispatchFailures == 0, "a squad that keeps to its corner looks outward at once");
+}
+{
+    var (wp, squad, behind) = Search("Normal", roams: false);
+    wp.Add(4, 550, 150);
+    Check(Run(wp, squad) == null && AvoidAreas.Waiting(squad), "but not beyond three cells");
+}
+{
+    var (wp, squad, behind) = Search("GigaChad");
+    Check(Run(wp, squad) == behind, "walks through");
+    InkTelemetry.Areas["bot0"] = [800, 0, 800, 30, 3];
+    Time.frameCount++;
+    Check(AvoidAreas.Refuses(squad, behind), "a new area asks again");
+}
+{
+    var (wp, squad, behind) = Search("Chad");
+    behind.IsAirdrop = true;
+    wp.Add(3, 450, 450);
+    Check(Run(wp, squad) == behind, "an airdrop is something valuable");
+}
+{
+    var (wp, squad, behind) = Search("Chad");
+    squad.MainObjectives.Add(new MainObjective { Type = MainObjectiveType.LootValue, CellCoords = new(2, 1), LootValueEnteredAt = 1 });
+    wp.Add(3, 450, 450);
+    Check(Run(wp, squad) == behind, "so is a crate of the started loot area");
+}
+{
+    var (wp, squad, behind) = Search("Normal");
+    squad.CompletedPoiIds.Add(behind.Id);
+    Check(Run(wp, squad) == null && !AvoidAreas.Waiting(squad), "a goal left out for another reason is not waited for");
+}
+{
+    ServerConfig.Personalities.Enabled = false;
+    var (wp, squad, behind) = Search("GigaChad");
+    Check(Run(wp, squad) == null && AvoidAreas.Waiting(squad), "personalities off: Average");
+    ServerConfig.Personalities.Enabled = true;
+}
+{
+    var (wp, squad, behind) = Search("Somebody");
+    Check(Run(wp, squad) == null && AvoidAreas.Waiting(squad), "an unknown name is Average");
+}
+{
+    var (wp, squad, behind) = Search("Normal");
+    wp.Sweep = new MainObjective { Type = MainObjectiveType.LootValue, CellCoords = new(2, 1), LootValueEnteredAt = 1 };
+    var near = wp.Add(2, 150, 150);
+    Check(Run(wp, squad) == near && squad.Avoid.SweepLeftGoalId == near.Id, "a sweep with only avoided goals left is left for this choice");
+}
+{
+    var (wp, squad, behind) = Search("Normal");
+    var near = wp.Add(2, 150, 150);
+    InkTelemetry.Areas.Clear();
+    Check(Run(wp, squad) == behind, "without areas the preferred neighbour is picked as before");
+}
+
+Console.WriteLine($"PASS {checks} avoided area checks (real bridge, squad areas, table and dispatcher)");
+
+// The harness assembly stands in for INK's: the bridge looks its API type up in the plugin's assembly.
+class InkTelemetryMarker { }

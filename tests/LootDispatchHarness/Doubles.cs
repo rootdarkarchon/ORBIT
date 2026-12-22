@@ -6,7 +6,7 @@ using UnityEngine;
 
 namespace UnityEngine
 {
-    public static class Time { public static float time; }
+    public static class Time { public static float time; public static int frameCount; }
     public class MonoBehaviour { }
     public struct Vector3(float x,float y,float z)
     {
@@ -17,12 +17,15 @@ namespace UnityEngine
         public static Vector3 operator +(Vector3 a,Vector3 b)=>new(a.x+b.x,a.y+b.y,a.z+b.z);
         public static Vector3 operator *(Vector3 a,float b)=>new(a.x*b,a.y*b,a.z*b);
         public static Vector3 zero=>new();
+        public static Vector3 right=>new(1,0,0);
         public static Vector3 operator -(Vector3 a,Vector3 b)=>new(a.x-b.x,a.y-b.y,a.z-b.z);
     }
     public record struct Vector2Int(int x,int y) { public static Vector2Int operator -(Vector2Int a,Vector2Int b)=>new(a.x-b.x,a.y-b.y); }
     public static class Mathf {
         public static float Min(float a, float b)=>Math.Min(a,b);
         public const float PI=(float)Math.PI;
+        public const float Deg2Rad=PI/180f;
+        public static float Clamp01(float v)=>Math.Clamp(v,0,1);
         public static int Abs(int n)=>Math.Abs(n); public static float Abs(float n)=>Math.Abs(n);
         public static float Max(float a,float b)=>Math.Max(a,b);
         public static float Clamp(float v,float lo,float hi)=>Math.Clamp(v,lo,hi);
@@ -108,7 +111,22 @@ namespace Orbit
     }
 }
 namespace Orbit.Looting { public class OrbitLootHandler { public bool LootTaskRunning;public void Cancel()=>LootTaskRunning=false; } }
-namespace Orbit.Interop { public static class InkBridge { public static HashSet<string> Controlled=new();public static bool IsControlled(string profileId)=>profileId!=null && Controlled.Contains(profileId); } }
+namespace Orbit.Interop
+{
+    public static class InkBridge
+    {
+        public static HashSet<string> Controlled=new();
+        public static bool IsControlled(string profileId)=>profileId!=null && Controlled.Contains(profileId);
+        /// <summary>INK's avoided areas per bot: five floats each.</summary>
+        public static Dictionary<string,float[]> Areas=new();
+        public static int AvoidAreaStride=>5;
+        public static int CopyAvoidAreas(string profileId,float[] buffer)
+        {
+            if(profileId==null || !Areas.TryGetValue(profileId,out var areas)) return 0;
+            areas.CopyTo(buffer,0);return areas.Length/5;
+        }
+    }
+}
 namespace Orbit.Entities
 {
     public class CampPort { public object PendingAirdrop,RetryMain; public bool AirdropPaused; public bool ReservesPendingAirdrop => PendingAirdrop != null && !AirdropPaused; public bool Owns(Agent agent) => false; }
@@ -132,6 +150,7 @@ namespace Orbit.Entities
         public readonly Orbit.Navigation.MemberWaypointRejections AccessRejectedPoiIds=new();
         public Orbit.Looting.OrbitLootHandler LootHandler;
         internal Waypoint InkHoldWaypoint;internal bool InkHoldRejoin;
+        internal readonly Orbit.Interop.AgentAvoidState Avoid=new();
         public Vector3 Position { get=>Bot.Position;set=>Bot.Position=value; }
         public override string ToString()=>$"Agent(Id: {Id}, BsgId: {Id}, Name: test{Id})";
     }
@@ -140,6 +159,7 @@ namespace Orbit.Entities
     public class Squad
     {
         public bool ObjectiveSuspendedForSoloExtraction;
+        internal readonly Orbit.Interop.SquadAvoidState Avoid=new();
         public float CorpseWatchdogSince;
         public Orbit.Systems.OperationPlan Operation;public Orbit.Systems.RushPlan Rush;
         public readonly Orbit.Systems.MainApproachPort MainApproach=new();

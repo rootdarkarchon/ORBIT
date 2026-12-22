@@ -54,6 +54,9 @@ tests/
 !/tests/HarnessPaths.cs
 /tests/LootLifecycleHarness/WaypointMethods.cs
 /tests/LootDispatchHarness/StrategyMethods.cs
+!/tests/AvoidStubs.cs
+!/tests/AvoidedAreaHarness/
+/tests/AvoidedAreaHarness/*.Generated.cs
 
 # Local working files
 /PR_DESCRIPTION_v1.1.0.md

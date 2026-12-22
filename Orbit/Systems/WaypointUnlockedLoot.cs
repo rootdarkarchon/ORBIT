@@ -3,6 +3,7 @@ using Audio.SpatialSystem;
 using EFT.Interactive;
 using Orbit.Entities;
 using Orbit.Helpers;
+using Orbit.Interop;
 using Orbit.Looting;
 using Orbit.Navigation;
 using Orbit.Tasks.Actions;
@@ -255,7 +256,7 @@ public partial class WaypointSystem
         for (int i = job.Remaining.Count - 1; i >= 0; i--)
         {
             var p = job.Remaining[i];
-            if (!EligibleUnlockedLoot(agent, job, p)) { job.Remaining.RemoveAt(i); continue; }
+            if (!EligibleUnlockedLoot(agent, job, p) || AvoidAreas.Refuses(agent.Squad, p)) { job.Remaining.RemoveAt(i); continue; }
             if (IsClaimedByOther(p.Id, agent.Id)) continue;
             var distance = (p.Position - agent.Position).sqrMagnitude;
             if (distance < nearest) { next = p; nearest = distance; }

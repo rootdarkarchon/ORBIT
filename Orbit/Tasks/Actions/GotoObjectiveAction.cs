@@ -298,7 +298,8 @@ public class GotoObjectiveAction(AgentData dataset, MovementSystem movementSyste
                     // "Moving but not advancing" limbo at an off-navmesh loot spot where the Status-gated
                     // arrival-fail below never fires. Only accumulates while ORBIT drives the bot: when yielded
                     // to SAIN / vanilla the bot may sit still legitimately (combat, cover), so reset instead.
-                    if (!agent.IsActive || MovementSystem.IsTravelPaused(agent))
+                    // A bot waiting outside an avoided area is not on a trip either.
+                    if (!agent.IsActive || MovementSystem.IsTravelPaused(agent) || Orbit.Interop.AvoidAreas.IsWaitGoal(agent))
                     {
                         _stuckEnRouteTracker.Remove(agent.Id);
                     }
@@ -760,7 +761,7 @@ public class GotoObjectiveAction(AgentData dataset, MovementSystem movementSyste
     // outside arrival radius" (navmesh sample lands 4m+ off) AND HardStuck "giving up" (bot jammed en-route).
     private void TrackArrivalFailure(Agent agent, Waypoint location, string reason)
     {
-        if (location == null || agent?.Squad == null) return;
+        if (location == null || agent?.Squad == null || Orbit.Interop.AvoidAreas.IsWaitGoal(agent)) return;
         var locId = location.Id;
         var distance = Vector3.Distance(agent.Position, location.Position);
         var strikes = agent.ArrivalFailures.Record(locId, distance, Time.time, out var progress);

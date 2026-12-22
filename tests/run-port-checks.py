@@ -30,6 +30,7 @@ CASES = {
     "LootProgressHarness": [()],
     "MemberAccessHarness": [()],
     "SpawnContactHarness": [()],
+    "AvoidedAreaHarness": [()],
 }
 
 

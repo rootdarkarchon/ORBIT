@@ -17,6 +17,7 @@ public class Squad(int id, float[] taskScores, int targetMembersCount) : Entity(
     public readonly SquadObjective Objective = new();
     internal bool PendingDispatchCompletedCurrent;
     internal readonly Orbit.Systems.TravelHold TravelHold = new();
+    internal readonly Orbit.Interop.SquadAvoidState Avoid = new();
     internal readonly Orbit.Systems.CorpseEscort CorpseEscort = new();
     internal readonly Orbit.Systems.BossRushLoot BossLoot = new();
     internal readonly Orbit.Systems.CampPlan Camp = new();
