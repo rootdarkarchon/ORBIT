@@ -36,6 +36,48 @@ void Check(bool value, string message) { if (!value) throw new Exception(message
     UnityEngine.AI.NavMesh.Route = route;
 }
 {
+    // Where every leg ends inside an avoided area, a way to an exit takes one after all; any other search finds none.
+    var sampler = UnityEngine.AI.NavMesh.Sampler;
+    var route = UnityEngine.AI.NavMesh.Route;
+    var exit = new Vector3(400, 0, 0);
+    UnityEngine.AI.NavMesh.Sampler = (point, _) => point;
+    UnityEngine.AI.NavMesh.Route = (from, to, path) =>
+    {
+        if ((to - exit).sqrMagnitude < 25f) return false;
+        path.status = UnityEngine.AI.NavMeshPathStatus.PathComplete;
+        path.corners = new[] { from, to };
+        return true;
+    };
+    foreach (var toExit in new[] { false, true })
+    {
+        var search = new OperationRouteSearch { LeftOut = (_, _) => true, ExitWay = toExit };
+        var found = false;
+        var leg = Vector3.zero;
+        for (var slice = 0; slice < 200 && !found && (slice == 0 || search.Pending); slice++)
+            found = search.Find(Vector3.zero, exit, out leg, out _);
+        Check(found == toExit && (!found || leg.x > 0), toExit
+            ? "an exit is never refused: the leg through the area is taken"
+            : "legs inside an area are left out");
+    }
+    UnityEngine.AI.NavMesh.Sampler = sampler;
+    UnityEngine.AI.NavMesh.Route = route;
+}
+{
+    // A way round leaves the planned leg far behind: progress counts along what is really walked.
+    var progress = new OperationProgress();
+    progress.BeginLeg(new[] { Vector3.zero, new Vector3(100, 0, 0) }, 0);
+    var detour = new[] { Vector3.zero, new Vector3(0, 0, 40), new Vector3(100, 0, 40), new Vector3(100, 0, 0) };
+    for (var second = 1; second <= 40; second++) progress.ObserveLeg(new Vector3(0, 0, second), second);
+    Check(!progress.AdvancingAlongLeg(40), "along the planned leg a way round looks stuck");
+    progress.Follow(detour);
+    for (var second = 41; second <= 60; second++) { progress.Follow(detour); progress.ObserveLeg(new Vector3(second - 41, 0, 40), second); }
+    Check(progress.AdvancingAlongLeg(60), "along the walked path it advances");
+    for (var second = 61; second <= 75; second++) progress.ObserveLeg(new Vector3(19, 0, 40), second);
+    progress.Follow((Vector3[])detour.Clone());
+    progress.ObserveLeg(new Vector3(19, 0, 40), 76);
+    Check(!progress.AdvancingAlongLeg(76), "a new path of a bot that stands still is no progress");
+}
+{
     float streetClock = Time.time;
     var history = new MovementFailureHistory();
     var edgePoint = new Vector3(-192.78f,3.46f,328.64f);

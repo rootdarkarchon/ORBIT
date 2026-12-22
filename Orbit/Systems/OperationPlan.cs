@@ -204,6 +204,7 @@ internal sealed class OperationPlan : IObjectiveWork
             OperationRouteSearch.Remember(_approachHistory, _actor.Position, step.Kind == OperationStepKind.Switch ? 2f : 5f);
             var final = false;
             _route.LeftOut = AvoidAreas.LegsOf(squad);
+            _route.ExitWay = Definition.Extraction;
             var found = !_searchingRecorded && waypoints.TryOperationPoint(_actor, step, _route, out _anchor, out final, _retries, _approachHistory);
             if (_searchingRecorded)
             {

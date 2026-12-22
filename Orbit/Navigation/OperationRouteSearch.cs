@@ -67,12 +67,16 @@ internal sealed class OperationRouteSearch
         _outsideScope = _blockedInteraction = _destinationScope = 0;
         _lastRejected = _target = default; _lastRejection = "none";
         _localAccess = _groundedTarget = false;
+        _leftOutLegs = _anyLeg = false;
         Pending = Expanded = false;
         RouteCorners = null;
     }
 
     /// <summary>Leg ends not to take, given the end and what the search heads for; the final point is not asked.</summary>
     internal Func<Vector3, Vector3, bool> LeftOut;
+    /// <summary>The search leads to an exit, which is never refused: where it finds only legs to leave out, it takes one.</summary>
+    internal bool ExitWay;
+    private bool _leftOutLegs, _anyLeg;
 
     internal bool Find(Vector3 origin, Vector3 target, out Vector3 point, out bool final,
         int expansion = 0, IReadOnlyList<Vector3> avoided = null, bool floorAware = false, float finalHeightTolerance = 2.5f,
@@ -221,7 +225,7 @@ internal sealed class OperationRouteSearch
             // is partial and reaching it requires stairs or a distant detour.
             if (local) LocalDestinations++;
             if (allowedPoint != null && !allowedPoint(hit.position)) { _outsideScope++; continue; }
-            if (!local && LeftOut?.Invoke(hit.position, target) == true) { _outsideScope++; continue; }
+            if (!local && LeavesOut(hit.position, target)) continue;
             if (local && finalPoint != null && !finalPoint(hit.position)) { _blockedInteraction++; continue; }
             // Avoid a failed final door position without excluding the whole doorway.
             if (local && nearbyAccess && Visited(hit.position, avoided, .35f)) { _visited++; continue; }
@@ -245,7 +249,7 @@ internal sealed class OperationRouteSearch
             }
             if (corners == null || corners.Length < 2) { _noCorners++; continue; }
             var end = corners[corners.Length - 1];
-            if (LeftOut?.Invoke(end, target) == true) { _outsideScope++; continue; }
+            if (LeavesOut(end, target)) continue;
             var gap = Vector3.Distance(end, target);
             var originGap = Vector3.Distance(origin, target);
             // Require actual, useful progress; a wall endpoint beside the bot cannot create a retry loop.
@@ -297,7 +301,18 @@ internal sealed class OperationRouteSearch
             RejectApproach(approach, !calculated ? "query-failed"
                 : _path.status == NavMeshPathStatus.PathPartial ? "partial-endpoint" : "invalid-endpoint");
         }
+        if (!ExitWay || !_leftOutLegs || _anyLeg) return false;
+        Reset();
+        _anyLeg = Pending = true;
         return false;
+    }
+
+    private bool LeavesOut(Vector3 end, Vector3 target)
+    {
+        if (_anyLeg || LeftOut?.Invoke(end, target) != true) return false;
+        _leftOutLegs = true;
+        _outsideScope++;
+        return true;
     }
 
     private bool TryOnwardDestination(Vector3 origin, Vector3 target, Func<Vector3, bool> allowed,

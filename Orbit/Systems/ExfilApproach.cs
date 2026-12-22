@@ -123,7 +123,10 @@ internal sealed class ExfilApproach(Agent agent, MovementSystem movement, Waypoi
         {
             if (agent.Movement.Status == MovementStatus.Moving && agent.Movement.Path is { Length: > 1 } actual
                 && (agent.Movement.Target - _leg).sqrMagnitude <= 1f)
+            {
                 _walkedPath = actual;
+                _progress.Follow(actual); // round an avoided area or a blocked step
+            }
             _progress.ObserveLeg(agent.Position, _elapsed);
             if (!(bunker && _finalLeg) && distanceToLegSqr <= ArrivalSqr)
             {
@@ -219,6 +222,7 @@ internal sealed class ExfilApproach(Agent agent, MovementSystem movement, Waypoi
         if (preview) gas.Advance(origin);
         var guide = lake.Current ?? gas.Current;
         _route.LeftOut = AvoidAreas.LegsOf(agent.Squad);
+        _route.ExitWay = true;
         return _route.Find(origin, guide ?? target, out point, out final, failures, history, floorAware: true, allowedPoint: AllowedPoint,
             finalPoint: _stage == BunkerStage.Gate ? _gateStep.InteractionCheck : _stage == BunkerStage.Room ? InsideRoom : null,
             localAccess: _stage != BunkerStage.None && !guide.HasValue, onwardDestination: guide.HasValue ? target : null,

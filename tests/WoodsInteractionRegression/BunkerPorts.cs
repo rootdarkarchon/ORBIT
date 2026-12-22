@@ -116,6 +116,7 @@ namespace Orbit.Navigation
     internal class OperationRouteSearch
     {
         public Func<Vector3, Vector3, bool> LeftOut;
+        public bool ExitWay;
         public bool Pending => false;
         public string Diagnostics => "test route";
         public Vector3[] RouteCorners;
