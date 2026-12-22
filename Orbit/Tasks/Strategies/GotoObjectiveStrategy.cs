@@ -943,7 +943,8 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
         var anew = state.StayRevision != squad.Avoid.Revision
                    || agent.Objective.Location != state.WaitHold && (agent.Position - state.StayFrom).sqrMagnitude > 9f;
         if (anew) AvoidExit.Begin(squad, agent);
-        var moved = AvoidExit.Step(squad, agent, held && agent.Objective.Status == ObjectiveStatus.Finished, waypointSystem);
+        var walk = held ? agent.Objective.Status : ObjectiveStatus.None;
+        var moved = AvoidExit.Step(squad, agent, walk == ObjectiveStatus.Finished, walk == ObjectiveStatus.Failed, waypointSystem);
         if (held && !moved && !anew) return;
         var name = state.Stay == StayPhase.WalkingOut ? "AvoidExit" : "AvoidWait";
         var stored = agent.Objective.Location;

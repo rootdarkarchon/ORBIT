@@ -74,8 +74,9 @@ internal sealed class MainObjectiveApproach : IObjectiveWork
             || RushPlan.HasPendingOwnKill(squad, waypoints) || waypoints.MainApproachAvoided(squad, _target)
             // An area main has no point of its own to ask; its anchors are asked above.
             // A pending main is only asked about; once the approach holds the squad it pauses or walks through.
-            || (_active ? WaypointSystem.PlanPausesForAreas(squad, _target.HasAreaAnchor ? null : _target.Position)
-                : AvoidAreas.AnyLeavingFirst(squad)
+            || (_active ? WaypointSystem.PlanPausesForAreas(squad, _target.HasAreaAnchor ? null : _target.Position,
+                    actor: squad.Leader)
+                : AvoidAreas.HoldsPlan(squad, squad.Leader)
                   || !_target.HasAreaAnchor && WaypointSystem.AvoidsPlace(squad, _target.Position)))
         {
             Release(squad, waypoints); _paused = true; return false;

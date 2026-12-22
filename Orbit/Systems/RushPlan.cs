@@ -115,7 +115,8 @@ internal sealed partial class RushPlan : IObjectiveWork
             }
         }
         if (combat || now < squad.GhostFightUntil
-            || WaypointSystem.PlanPausesForAreas(squad, _current < 0 ? null : Position(_sites[_current])))
+            || WaypointSystem.PlanPausesForAreas(squad, _current < 0 ? null : Position(_sites[_current]),
+                actor: _actor ?? NextActor(squad)))
             return Pause(squad, waypoints, "paused");
         // Recheck here as well as in the strategy: queued route work can resume between
         // strategy ticks. A kill's approach must survive the end of the combat pause.
@@ -135,13 +136,10 @@ internal sealed partial class RushPlan : IObjectiveWork
             _recorded.ResetSearch(); _searchingRecorded = false; _voron = null;
             if (CollectingMarkedRoom) _attempted.Clear();
             if (_current < 0) ResetRanking();
+            _actor = NextActor(squad);
             var livingMember = false;
             foreach (var member in squad.Members)
-            {
-                if (member.Bot.IsDead || member.SoloExtractRequested) continue;
-                livingMember = true;
-                if (member.IsActive && !CorpseEscort.InFlight(member)) { _actor = member; break; }
-            }
+                livingMember |= !member.Bot.IsDead && !member.SoloExtractRequested;
             if (_actor == null) return livingMember ? Pause(squad, waypoints, "waiting for available member")
                 : End(squad, waypoints, "no remaining member");
         }
@@ -558,6 +556,14 @@ internal sealed partial class RushPlan : IObjectiveWork
             if (pending != null && GotoObjectiveAction.IsLootableForAgent(member, pending)) return true;
         }
         return false;
+    }
+
+    private static Agent NextActor(Squad squad)
+    {
+        foreach (var member in squad.Members)
+            if (!member.Bot.IsDead && !member.SoloExtractRequested && member.IsActive && !CorpseEscort.InFlight(member))
+                return member;
+        return null;
     }
 
     private bool Pause(Squad squad, WaypointSystem waypoints, string reason)

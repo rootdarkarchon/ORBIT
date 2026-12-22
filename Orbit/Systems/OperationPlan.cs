@@ -113,7 +113,8 @@ internal sealed class OperationPlan : IObjectiveWork
             || (!Definition.Extraction && squad.ExtractRequested)) return End(squad, waypoints, "cancelled");
         // Paused orders may be replaced by the combat rally. Rebuild from current positions on resume.
         if (combat || now < squad.GhostFightUntil
-            || WaypointSystem.PlanPausesForAreas(squad, Current.Position, Definition.Extraction))
+            || WaypointSystem.PlanPausesForAreas(squad, Current.Position, Definition.Extraction, _actor,
+                everybody: Current.Kind == OperationStepKind.Regroup))
         {
             _nativeInteraction.Reset();
             _hermeticRecovery.Reset();

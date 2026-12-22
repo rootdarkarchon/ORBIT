@@ -19,6 +19,8 @@ internal static class AvoidExit
     private const float Clearance = 5f;
     private const float Arrival = 4f;
     private static readonly float[] Bearings = [0f, 45f, -45f, 90f, -90f, 135f, -135f, 180f];
+    // Two bots 2 m apart or less would stand at one spot.
+    private const float SameSpot = 2f * 2f;
     // Cover counts when its wall lies within 60 degrees of where the man would come from.
     private const float WallFacing = .5f;
     private static NavMeshPath _path;
@@ -26,6 +28,12 @@ internal static class AvoidExit
 
     /// <summary>Judges the bot's stay from where it stands.</summary>
     internal static void Begin(Squad squad, Agent agent)
+    {
+        agent.Avoid.FailedWays?.Clear();
+        Choose(squad, agent);
+    }
+
+    private static void Choose(Squad squad, Agent agent)
     {
         var state = agent.Avoid;
         state.StayRevision = squad.Avoid.Revision;
@@ -39,7 +47,8 @@ internal static class AvoidExit
 
     /// <summary>One step of the stay. True when the bot has a new spot to go to.</summary>
     /// <param name="arrived">The bot reached the spot it was sent to.</param>
-    internal static bool Step(Squad squad, Agent agent, bool arrived, WaypointSystem waypoints)
+    /// <param name="failed">Its walk there failed.</param>
+    internal static bool Step(Squad squad, Agent agent, bool arrived, bool failed, WaypointSystem waypoints)
     {
         var state = agent.Avoid;
         switch (state.Stay)
@@ -47,6 +56,13 @@ internal static class AvoidExit
             case StayPhase.WaysOut:
                 return WaysOut(squad, agent);
             case StayPhase.WalkingOut:
+                if (failed)
+                {
+                    // Chosen anew from where it stands, without that spot; with no other way it takes cover.
+                    (state.FailedWays ??= []).Add(state.StaySpot);
+                    Choose(squad, agent);
+                    return true;
+                }
                 if (!arrived) return false;
                 state.StayFrom = agent.Position;
                 state.Stay = StayPhase.ComeFrom;
@@ -59,6 +75,14 @@ internal static class AvoidExit
             case StayPhase.Cover:
                 return TakeCover(squad, agent);
             case StayPhase.ToCover:
+                if (failed)
+                {
+                    // The next cover is asked from here.
+                    state.InCover = false;
+                    state.StaySpot = agent.Position;
+                    state.Stay = StayPhase.Cover;
+                    return true;
+                }
                 if (!arrived) return false;
                 state.StayFrom = agent.Position;
                 state.Stay = StayPhase.LookAgain;
@@ -105,7 +129,7 @@ internal static class AvoidExit
             var point = new Vector3(centre.x + (away.x * cos - away.z * sin) * reach, position.y,
                 centre.z + (away.x * sin + away.z * cos) * reach);
             if (!NavMesh.SamplePosition(point, out var hit, Clearance, NavMesh.AllAreas)
-                || AvoidAreas.Holds(squad, hit.position, Arrival))
+                || AvoidAreas.Holds(squad, hit.position, Arrival) || HasFailed(state, hit.position))
             {
                 state.ExitCandidate++;
                 continue;
@@ -140,6 +164,24 @@ internal static class AvoidExit
         }
         if (state.HasBestWay) return WalkTo(state, state.BestWay);
         state.Stay = StayPhase.ComeFrom;
+        return false;
+    }
+
+    private static bool HasFailed(AgentAvoidState state, Vector3 spot)
+    {
+        if (state.FailedWays == null) return false;
+        foreach (var failed in state.FailedWays)
+            if ((failed - spot).sqrMagnitude < SameSpot) return true;
+        return false;
+    }
+
+    // A mate's cover is not offered: two bots would push each other at one spot.
+    private static bool TakenByMate(Squad squad, Agent agent, Vector3 spot)
+    {
+        foreach (var mate in squad.Members)
+            if (mate != agent && !mate.Bot.IsDead && mate.Avoid.InCover && mate.Avoid.StayRevision == squad.Avoid.Revision
+                && AvoidAreas.IsWaitGoal(mate) && (mate.Avoid.StaySpot - spot).sqrMagnitude < SameSpot)
+                return true;
         return false;
     }
 
@@ -204,6 +246,8 @@ internal static class AvoidExit
         var state = agent.Avoid;
         var position = agent.Position;
         var outside = !AvoidAreas.Holds(squad, position);
+        while (state.CoverNext < state.Covers.Count && TakenByMate(squad, agent, state.Covers[state.CoverNext].Position))
+            state.CoverNext++;
         if (state.CoverNext < state.Covers.Count)
         {
             var cover = state.Covers[state.CoverNext];

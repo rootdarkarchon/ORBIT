@@ -100,21 +100,22 @@ public partial class WaypointSystem
 
     /// <summary>
     /// For a running camp or camp approach, once a tick: notes that the leader walks through to its place, and says
-    /// whether it waits because a bot walks out first.
+    /// whether it waits for a bot held by an area (<see cref="AvoidAreas.HoldsPlan"/>).
     /// </summary>
-    internal static bool CampWaits(Squad squad, Vector3 site)
+    internal static bool CampWaits(Squad squad, Vector3 site, Agent actor, bool everybody = false)
     {
         PlanPausesForAreas(squad, site);
-        return AvoidAreas.AnyLeavingFirst(squad);
+        return AvoidAreas.HoldsPlan(squad, actor, everybody);
     }
 
     /// <summary>
     /// For a plan that is running and holds the squad, once a tick: it notes that the plan walks through, or that it
-    /// pauses. It pauses while a bot of the squad walks out first, and while a walk of its orders finds no way round or
-    /// its step lies in an avoided area, unless the leader walks through. Asked of the step's own place: a paused plan
+    /// pauses. It pauses for a bot held by an area (<see cref="AvoidAreas.HoldsPlan"/>), and while a walk of its orders
+    /// finds no way round or its step lies in an avoided area, unless the leader walks through. Asked of the step's own place: a paused plan
     /// has given its orders back. A mission that leaves the map never pauses.
     /// </summary>
-    internal static bool PlanPausesForAreas(Squad squad, Vector3? step, bool extraction = false)
+    internal static bool PlanPausesForAreas(Squad squad, Vector3? step, bool extraction = false, Agent actor = null,
+        bool everybody = false)
     {
         if (extraction || !AvoidAreas.Any(squad)) return false;
         var state = squad.Avoid;
@@ -128,7 +129,7 @@ public partial class WaypointSystem
             state.PlanWalkTick = state.Tick;
             if (inside) state.PlanWalkStep = step.Value;
         }
-        if (!(held && !walks) && !AvoidAreas.AnyLeavingFirst(squad)) return false;
+        if (!(held && !walks) && !AvoidAreas.HoldsPlan(squad, actor, everybody)) return false;
         // The dispatcher counts the step as a task that is left.
         state.PlanPaused = state.Revision;
         state.PlanPausedTick = state.Tick;

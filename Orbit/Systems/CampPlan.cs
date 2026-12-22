@@ -130,6 +130,7 @@ internal sealed partial class CampPlan
     {
         if (!Active) return false;
         if (WaypointSystem.SiteAvoided(squad, Site.Position)) { LeaveForAreas(squad); return false; }
+        var sinceTick = Mathf.Max(0f, Time.time - _lastTick);
         PauseMission(squad);
         if (Site.Kind == CampSiteKind.Airdrop)
         {
@@ -153,8 +154,14 @@ internal sealed partial class CampPlan
             else End(squad, reason);
             return false;
         }
-        // While a bot walks out first its place in the camp is not its goal.
-        if (WaypointSystem.CampWaits(squad, Site.Position)) return true;
+        // While a bot walks out first its place in the camp is not its goal. The camp needs all of them; its clocks stand.
+        if (WaypointSystem.CampWaits(squad, Site.Position, actor: null, everybody: true))
+        {
+            _startedAt += sinceTick;
+            _lootStartedAt += sinceTick;
+            _holdTick = Time.time;
+            return true;
+        }
         // A late member needs a new formation. Release the detour instead of leaving it behind.
         if (Slots.Count != squad.Size) { Interrupt(squad, "group changed"); return false; }
         // Cover failure removes the ambush delay, including when the crate lands during approach.

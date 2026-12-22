@@ -19,7 +19,7 @@ namespace Orbit.Interop
         internal static bool Crossing(Orbit.Entities.Squad squad, UnityEngine.Vector3 position) => false;
         internal static bool MustLeave(Orbit.Entities.Squad squad, UnityEngine.Vector3 position) => false;
         internal static UnityEngine.Vector3? WatchPoint(Orbit.Entities.Agent agent) => null;
-        internal static bool AnyLeavingFirst(Orbit.Entities.Squad squad) => false;
+        internal static bool HoldsPlan(Orbit.Entities.Squad squad, Orbit.Entities.Agent actor, bool everybody = false) => false;
         internal static System.Func<UnityEngine.Vector3, UnityEngine.Vector3, bool> LegsOf(Orbit.Entities.Squad squad) => null;
     }
 }

@@ -24,6 +24,8 @@ internal sealed class AgentAvoidState
     internal int ExitCandidate;
     internal Vector3 BestWay;
     internal bool HasBestWay, InCover;
+    /// <summary>Ways out that failed under way, not chosen again for this set of areas.</summary>
+    internal List<Vector3> FailedWays;
     internal int BestDepth, WaysTried, CoverNext;
     internal float BestLength, ClosestPass;
     internal List<CoverPoint> Covers;
@@ -434,13 +436,26 @@ internal static class AvoidAreas
         => Any(squad) && agent.Avoid.LeaveFirst == squad.Avoid.Revision && MustLeave(squad, agent.Position)
             && AvoidWalk.Exit(agent, out _) == null;
 
-    /// <summary>True while a bot of the squad walks out first: its plan stands still and gives no orders.</summary>
-    internal static bool AnyLeavingFirst(Squad squad)
+    /// <summary>
+    /// True while the squad's plan stands still and gives no orders for a bot held by an area: one walking out or choosing
+    /// its way anew, or one the step can't go on without. A bot that stays in cover otherwise holds nobody up.
+    /// </summary>
+    /// <param name="actor">Who carries out the plan's current step, if one does.</param>
+    /// <param name="everybody">The step needs every member.</param>
+    internal static bool HoldsPlan(Squad squad, Agent actor, bool everybody = false)
     {
         for (var i = 0; i < squad.Members.Count; i++)
-            if (Living(squad.Members[i]) && LeavingFirst(squad, squad.Members[i])) return true;
+        {
+            var member = squad.Members[i];
+            if (!Living(member) || !LeavingFirst(squad, member)) continue;
+            if (everybody || member == actor || !Stays(squad, member)) return true;
+        }
         return false;
     }
+
+    // No way led out: it takes cover where it is.
+    private static bool Stays(Squad squad, Agent agent)
+        => agent.Avoid.StayRevision == squad.Avoid.Revision && agent.Avoid.Stay > StayPhase.WalkingOut;
 
     /// <summary>
     /// The legs a route search of this squad leaves out: those ending in an area that doesn't hold what it heads for.

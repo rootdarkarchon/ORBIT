@@ -325,6 +325,13 @@ foreach (var name in new[] { "Average", "Chad" })
     mate.Avoid.LeaveFirst = squad.Avoid.Revision;
     Time.frameCount++;
     Check(WaypointSystem.PlanPausesForAreas(squad, outside), $"{name}: a plan stands still while a bot walks out first");
+    // Without a way out it stays in cover: only a step that needs it waits.
+    (mate.Avoid.StayRevision, mate.Avoid.Stay) = (squad.Avoid.Revision, StayPhase.Stands);
+    Check(!WaypointSystem.PlanPausesForAreas(squad, outside, actor: leader), $"{name}: a bot in cover holds nobody else up");
+    Check(WaypointSystem.PlanPausesForAreas(squad, outside, actor: mate), $"{name}: the step it carries out waits for it");
+    Check(WaypointSystem.PlanPausesForAreas(squad, outside, everybody: true), $"{name}: so does a step that needs everybody");
+    mate.Avoid.Stay = StayPhase.WalkingOut;
+    Check(WaypointSystem.PlanPausesForAreas(squad, outside, actor: leader), $"{name}: a new walk out is waited for");
     mate.Objective.Location = new Waypoint(9, WaypointCategory.Exfil, "exit", outside, 1, new(), new(), null);
     Check(!WaypointSystem.PlanPausesForAreas(squad, outside), $"{name}: a bot on its way off the map is not held back");
 }

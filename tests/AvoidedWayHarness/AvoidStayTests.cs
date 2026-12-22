@@ -58,7 +58,7 @@ internal static class AvoidStayTests
         {
             Time.frameCount++;
             var before = NavMesh.Queries;
-            var moved = AvoidExit.Step(scene.Squad, agent, arrived, scene.Waypoints);
+            var moved = AvoidExit.Step(scene.Squad, agent, arrived, false, scene.Waypoints);
             check(NavMesh.Queries - before <= 1, "a stay asks at most one path per frame");
             arrived = moved && agent.Avoid.Stay == StayPhase.ToCover;
             if (arrived) agent.Position = agent.Avoid.StaySpot;
@@ -70,7 +70,7 @@ internal static class AvoidStayTests
         for (var frame = 0; frame < 20; frame++)
         {
             Time.frameCount++;
-            check(!AvoidExit.Step(scene.Squad, agent, true, scene.Waypoints), "a bot that stands gets no other spot");
+            check(!AvoidExit.Step(scene.Squad, agent, true, false, scene.Waypoints), "a bot that stands gets no other spot");
         }
         check(NavMesh.Queries == settled, "and asks for no path");
         return settled - queries;
@@ -189,5 +189,66 @@ internal static class AvoidStayTests
         check(scene.Agent.Avoid.InCover && (scene.Agent.Avoid.StaySpot - At(-60, 5)).sqrMagnitude < .01f
               && scene.Points.Count == 0, $"outside: cover outside the area with a free way, got {scene.Agent.Avoid.StaySpot}");
         check(asked == 4, $"one look, two covers asked, one more look there: {asked}");
+
+        // ---- A walk that fails under way: chosen anew from where it stands, without that spot.
+        scene = new Scene(At(-16), Area(0, 0));
+        scene.Ways[0] = [At(-16), At(-22), At(-22, 40)];
+        Walks(scene, 0, "a walk out");
+        var lost = scene.Agent.Avoid.StaySpot;
+        for (var i = 1; i < 2 * ExitPoints; i++) scene.Ways[i] = Via(At(-18), At(-22));
+        scene.Agent.Position = At(-18);
+        Time.frameCount++;
+        check(AvoidExit.Step(scene.Squad, scene.Agent, false, true, scene.Waypoints)
+              && scene.Agent.Avoid.Stay == StayPhase.WaysOut && (scene.Agent.Avoid.StaySpot - At(-18)).sqrMagnitude < .01f,
+            "a failed walk out stops where the bot is");
+        Drive(scene, check, begin: false);
+        check(scene.Agent.Avoid.Stay == StayPhase.WalkingOut && (scene.Agent.Avoid.StaySpot - lost).sqrMagnitude > 4f,
+            $"and takes another way, got {scene.Agent.Avoid.Stay} {scene.Agent.Avoid.StaySpot}");
+        // With no other way it takes cover there.
+        scene = new Scene(At(-16), Area(0, 0));
+        scene.Ways[0] = [At(-16), At(-22), At(-22, 40)];
+        Walks(scene, 0, "the only walk out");
+        Time.frameCount++;
+        AvoidExit.Step(scene.Squad, scene.Agent, false, true, scene.Waypoints);
+        scene.ToCentre = [At(-16), At(0)];
+        scene.Cover(At(-16, 3), At(1));
+        Drive(scene, check, begin: false);
+        check(scene.Agent.Avoid.Stay == StayPhase.Stands && scene.Agent.Avoid.InCover,
+            "no other way: cover from where it stands");
+
+        // ---- A cover walk that fails: the next cover. A mate's cover is not offered.
+        scene = new Scene(At(-60), Area(0, 0));
+        scene.ToCentre = [At(-60), At(0)];
+        scene.Cover(At(-60, 3), At(1));
+        scene.Cover(At(-60, 9), At(1));
+        AvoidExit.Begin(scene.Squad, scene.Agent);
+        for (var frame = 0; frame < 5 && scene.Agent.Avoid.Stay != StayPhase.ToCover; frame++)
+        {
+            Time.frameCount++;
+            AvoidAreas.Any(scene.Squad);
+            AvoidExit.Step(scene.Squad, scene.Agent, false, false, scene.Waypoints);
+        }
+        Time.frameCount++;
+        check(AvoidExit.Step(scene.Squad, scene.Agent, false, true, scene.Waypoints) && !scene.Agent.Avoid.InCover,
+            "a cover walk that fails is given up");
+        Drive(scene, check, begin: false);
+        check((scene.Agent.Avoid.StaySpot - At(-60, 9)).sqrMagnitude < .01f, $"for the next cover, got {scene.Agent.Avoid.StaySpot}");
+
+        foreach (var apart in new[] { 1.5f, 3f })
+        {
+            scene = new Scene(At(-60), Area(0, 0));
+            scene.ToCentre = [At(-60), At(0)];
+            var mate = new Agent { Squad = scene.Squad, Bot = new Bot { ProfileId = "mate" }, Position = At(-60, 3) };
+            scene.Squad.Members.Add(mate);
+            mate.Avoid.WaitHold = mate.Objective.Location = new Waypoint { Position = At(-60, 3) };
+            scene.Cover(At(-60, 3), At(1));
+            scene.Cover(At(-60, 3 + apart), At(1));
+            Check(AvoidAreas.Any(scene.Squad), check);
+            (mate.Avoid.InCover, mate.Avoid.StaySpot, mate.Avoid.StayRevision) = (true, At(-60, 3), scene.Squad.Avoid.Revision);
+            Drive(scene, check);
+            // Both covers within 2 m of the mate's are his.
+            check((scene.Agent.Avoid.StaySpot - (apart < 2f ? At(-60) : At(-60, 3 + apart))).sqrMagnitude < .01f,
+                $"a mate's cover is left to the mate, {apart} m apart: got {scene.Agent.Avoid.StaySpot}");
+        }
     }
 }

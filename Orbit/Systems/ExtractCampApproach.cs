@@ -51,7 +51,7 @@ internal sealed class ExtractCampApproach(MainObjective main) : IObjectiveWork
             return Fail(squad, waypoints, "target unavailable");
         if (!AmbushDirector.Available(squad) || WaypointSystem.SiteAvoided(squad, main.CampSite.Position))
         { Release(squad, waypoints); return false; }
-        if (WaypointSystem.CampWaits(squad, main.CampSite.Position)) return true;
+        if (WaypointSystem.CampWaits(squad, main.CampSite.Position, _actor)) return true;
         if (_actor == null || !squad.Members.Contains(_actor) || !_actor.IsActive || _actor.SoloExtractRequested)
         {
             Release(squad, waypoints);

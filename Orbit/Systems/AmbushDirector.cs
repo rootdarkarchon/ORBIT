@@ -141,7 +141,7 @@ internal sealed partial class AmbushDirector(WaypointSystem waypoints)
             return false;
         }
         squad.Camp.ResumeAirdrop(squad);
-        if (WaypointSystem.CampWaits(squad, site.Position))
+        if (WaypointSystem.CampWaits(squad, site.Position, actor: null, everybody: true))
         {
             // The approach gives no orders meanwhile and starts its clocks anew.
             squad.Camp.Approach?.Release();

@@ -191,12 +191,12 @@ This fork (branch `ink`) also runs without SAIN, next to [INK](https://github.co
 
 A waiting squad takes cover where it stands (a bot inside the area first walks out of it) until the areas change, it wants to extract, or INK takes a bot; then it looks for something free again.
 
-A bot that walks out takes the way that keeps it farthest from the danger, even if that leads towards it for a few metres. It stays inside only when every way leads within a few metres of the place. A bot that stays, or waits outside, takes cover on the side the enemy would come from, crouches and watches that way; it does not try again until the areas change or INK takes it.
+A bot that walks out takes the way that keeps it farthest from the danger, even if that leads towards it for a few metres. It stays inside only when every way leads within a few metres of the place. A bot that stays, or waits outside, takes cover on the side the enemy would come from, crouches and watches that way, each at its own spot; it does not try again until the areas change or INK takes it. A walk out that fails on the way is chosen anew from there.
 
 Walks keep out of the areas too. A way that crosses one goes round it; a bot standing inside first walks out when its way would lead closer to the centre. Without a way round, the goal is dropped, without counting as a failure. Cover, surgery and loot-approach walks just don't start.
 
 - **Exits** are never refused. A bot heading for one (or on an extraction mission) goes round if it can and otherwise walks straight on. An area that holds the exit itself doesn't count.
-- **Missions, rushes, sniper spots and main-objective approaches** whose next step lies inside pause, unless the leader walks through for a quest spot (see the table); they go on when the areas change. While one of the squad walks out of an area, they and body collections wait for it. Extraction missions never pause.
+- **Missions, rushes, sniper spots and main-objective approaches** whose next step lies inside pause, unless the leader walks through for a quest spot (see the table); they go on when the areas change. While one of the squad walks out of an area, they and body collections wait for it; for one that stays inside they wait only where the step can't go on without it, and nothing times out meanwhile. Extraction missions never pause.
 - **Camps and ambushes** inside an area, or found without a way there, are not started, and a running one ends (an airdrop is set aside and picked up again); this counts against no objective. They are considered again when the areas change. A leader who walks through for a quest spot does so for these too.
 
 An INK without avoided areas logs one line and ORBIT behaves as before.

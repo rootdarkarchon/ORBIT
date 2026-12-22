@@ -228,9 +228,9 @@ namespace Orbit.Systems
     public partial class WaypointSystem
     {
         internal static bool SiteAvoided(Squad squad, Vector3 site) => false;
-        internal static bool CampWaits(Squad squad, Vector3 site) => false;
+        internal static bool CampWaits(Squad squad, Vector3 site, Agent actor, bool everybody = false) => false;
         internal static bool AvoidsPlace(Squad squad, Vector3 place) => false;
-        internal static bool PlanPausesForAreas(Squad squad, Vector3? step, bool extraction = false) => false;
+        internal static bool PlanPausesForAreas(Squad squad, Vector3? step, bool extraction = false, Agent actor = null, bool everybody = false) => false;
         private readonly HashSet<SpatialAudioRoom> _mappedLootRooms = new();
         internal void RegisterUnlockedRoom(Agent agent, EFT.Interactive.Door door) { }
         internal Orbit.Sain.QuestMainPool BuildQuestDraw(Squad squad, List<Waypoint> points, ISet<int> reachable)

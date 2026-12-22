@@ -92,6 +92,7 @@ static class InkSquadHoldTests
         InkBridge.Controlled.Clear();
         RunningGoal(check);
         CollectorInside(check);
+        WalksOutFirst(check);
         Waiting(check);
         LaterWaits(check);
         RefusedSources(check);
@@ -134,6 +135,33 @@ static class InkSquadHoldTests
             check(a.LootExtractSweep==null,"the collection ends when the bot has to walk out");
             Tick(st,s);
             check(a.Objective.Location==exit,"and the bot heads off the map "+a.Objective.Location?.Name);
+        }
+    }
+
+    // A bot that has to walk out first gets its goal back once it is out; INK taking it on the way changes nothing.
+    static void WalksOutFirst(Action<bool,string> check)
+    {
+        foreach(var lone in new[]{true,false})
+        foreach(var taken in new[]{false,true})
+        {
+            var row=$"lone={lone} taken={taken}: ";
+            var(s,wp,st,anchor)=Patrol();if(lone)s.Members.RemoveAt(1);
+            InkBridge.Areas["p0"]=Area(0);AvoidAreas.Any(s);
+            foreach(var m in s.Members)m.Avoid.LeaveFirst=s.Avoid.Revision;
+            for(var i=0;i<4;i++)Tick(st,s);
+            var a=s.Members[0];
+            check(s.Members.All(m=>m.Objective.Location.Name=="AvoidExit"),row+"walks out first");
+            if(taken)
+            {
+                var old=a.Objective.Location;a.IsActive=false;InkBridge.Controlled.Add("p0");Tick(st,s);
+                a.Position=new(-8,0,0);a.IsActive=true;InkBridge.Controlled.Clear();
+                for(var i=0;i<4;i++)Tick(st,s);
+                check(a.Objective.Location.Name=="AvoidExit" && a.Objective.Location!=old && a.Objective.Location.Position.x<-30f,
+                    row+"after the hand-back judged anew from its place "+a.Objective.Location.Position.x);
+            }
+            Arrive(s);Tick(st,s);Tick(st,s);
+            check(s.Members.All(m=>m.Objective.Location==anchor) && s.Objective.Location==anchor && wp.Requests==0 && Uncounted(s),
+                row+"and then walks to its goal, which was never refused: "+a.Objective.Location?.Name);
         }
     }
 

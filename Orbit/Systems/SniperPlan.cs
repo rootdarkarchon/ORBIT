@@ -101,7 +101,8 @@ internal sealed partial class SniperPlan : IObjectiveWork
             }
         }
         var avoided = !_departing
-            && WaypointSystem.PlanPausesForAreas(squad, _resolved || _arrived ? _post : new Vector3(_site.X, _site.Y, _site.Z));
+            && WaypointSystem.PlanPausesForAreas(squad, _resolved || _arrived ? _post : new Vector3(_site.X, _site.Y, _site.Z),
+                actor: _actor);
         if (combat || now < squad.GhostFightUntil || _actor != null && !_actor.IsActive || avoided)
         {
             _recorded.Suspend();
