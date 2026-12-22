@@ -16,8 +16,11 @@ internal sealed class AgentAvoidState
     internal float[] Areas;
     /// <summary>The virtual goal this bot waits at; current only while it is the bot's goal and hold waypoint.</summary>
     internal Waypoint WaitHold;
-    /// <summary>Next way out to try while waiting inside an area; -1 once settled.</summary>
+    /// <summary>Next way out to try while standing inside an area; -1 once settled.</summary>
     internal int ExitCandidate = -1;
+    /// <summary>The squad's wait, set of areas and goal <see cref="WaitHold"/> was chosen under.</summary>
+    internal int HoldWait, HoldRevision;
+    internal int? HoldGoal;
 }
 
 /// <summary>A squad's view of its members' avoided areas and what it decided about them.</summary>
@@ -40,6 +43,8 @@ internal sealed class SquadAvoidState
     /// <summary>Goals without a way past the areas, with the revision that was found under.</summary>
     internal readonly Dictionary<int, int> NoWayRound = new();
     internal int WaitRevision = -1;
+    /// <summary>Counts the waits, so that each one chooses its places anew.</summary>
+    internal int WaitId;
     internal bool WaitSawInk;
     internal bool WaitBeganLeaving;
     internal Agent PersonalityOf;
@@ -235,6 +240,19 @@ internal static class AvoidAreas
         return !inside;
     }
 
+    /// <summary>
+    /// True where no bot of the squad should stand or be sent to stand: inside an area, unless the squad walks through
+    /// to its goal or leaves the map.
+    /// </summary>
+    internal static bool MustLeave(Squad squad, Vector3 position)
+    {
+        if (!Holds(squad, position)) return false;
+        var goal = squad.Objective.Location;
+        if (goal == null) return true;
+        var state = squad.Avoid;
+        return goal.Category != WaypointCategory.Exfil && !(state.WalkGoalId == goal.Id && state.WalkRevision == state.Revision);
+    }
+
     /// <summary>True when the squad must not be sent to this goal.</summary>
     internal static bool Refuses(Squad squad, Waypoint goal)
     {
@@ -262,6 +280,7 @@ internal static class AvoidAreas
     internal static void Wait(Squad squad)
     {
         if (!Any(squad)) return;
+        squad.Avoid.WaitId++;
         squad.Avoid.WaitRevision = squad.Avoid.Revision;
         squad.Avoid.WaitSawInk = false;
         squad.Avoid.WaitBeganLeaving = squad.ExtractRequested;

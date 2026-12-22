@@ -189,7 +189,7 @@ This fork (branch `ink`) also runs without SAIN, next to [INK](https://github.co
 | Body, airdrop, the squad's rich loot area | as for a quest spot | as for a quest spot |
 | Any other crate or patrol spot | GigaChad walks through; the others go there | Chad, Wreckless, GigaChad walk through; the others wait |
 
-A waiting squad stands where it is (a bot inside the area first walks out of it) until the areas change, it wants to extract, or INK takes a bot. Extraction, rush and multi-step missions do not ask about avoided areas yet. An INK without avoided areas logs one line and ORBIT behaves as before.
+A waiting squad stands where it is (a bot inside the area first walks out of it) until the areas change, it wants to extract, or INK takes a bot; then it looks for something free again. Extraction, camps, ambushes, sniper spots, rushes and multi-step missions do not ask about avoided areas yet. An INK without avoided areas logs one line and ORBIT behaves as before.
 
 **Unavailable without SAIN:**
 

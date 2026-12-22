@@ -202,7 +202,8 @@ namespace Orbit.Systems
         public bool ReadyUnlockedRoom(Agent agent) => agent.UnlockedRooms != null;
         public bool TickUnlockedRoom(Agent agent) => ReadyUnlockedRoom(agent);
         public void CancelUnlockedRooms(Agent agent) => agent.UnlockedRooms = null;
-        public bool IsLocalKillRoam(Agent a,MainObjective m)=>false;
+        public bool KillRoam;
+        public bool IsLocalKillRoam(Agent a,MainObjective m)=>KillRoam;
         public Waypoint FindKillPatrolForMember(Agent a,MainObjective m,out bool pending){pending=false;return null;}
         public Waypoint Roam,Next,OwnKill,Exfil,Follower,EscortPick;
         public void CancelMemberAccess(Agent member) => PendingPick=null;

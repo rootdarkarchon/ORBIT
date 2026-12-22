@@ -191,6 +191,18 @@ internal static class RewindCottage
         check(!w.TickUnlockedRoom(actor) && squad.Objective.RepickRequested && w._claims.Count==0,
             "Solo completion releases the anchor immediately");
         LootVisibility.Occluded=null;
+        // An item in an avoided area is skipped, not forgotten; a job with only those left ends.
+        w.RegisterUnlockedRoom(actor,bank);
+        Orbit.Interop.AvoidAreas.Refused = point => point == reachable;
+        check(w.TickUnlockedRoom(actor) && actor.Objective.Location!=reachable
+            && actor.UnlockedRooms.Peek().Remaining.Contains(reachable), "an avoided item stays on the room's list");
+        for (var visit=0; visit<5 && actor.UnlockedRooms!=null; visit++)
+        {
+            actor.Objective.Status=ObjectiveStatus.Finished;
+            w.TickUnlockedRoom(actor);
+        }
+        check(actor.UnlockedRooms==null && w._claims.Count==0, "only avoided items left ends the room search");
+        Orbit.Interop.AvoidAreas.Refused = null;
         check(LootProximity.IsFallbackStand(new(13,0,3.5f),reachable.Position)
             && !LootProximity.IsFallbackStand(new(13,0,3.4f),reachable.Position)
             && !LootProximity.IsFallbackStand(new(13,3,6),reachable.Position), "Short furniture reach stays on the same floor");

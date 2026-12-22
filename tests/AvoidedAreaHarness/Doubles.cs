@@ -1,6 +1,7 @@
 using Orbit.Entities;
 using Orbit.Navigation;
 using UnityEngine;
+using Orbit.Helpers;
 
 namespace UnityEngine
 {
@@ -9,6 +10,7 @@ namespace UnityEngine
         public float x = x, y = y, z = z;
         public float sqrMagnitude => x * x + y * y + z * z;
         public static Vector3 operator -(Vector3 a, Vector3 b) => new(a.x - b.x, a.y - b.y, a.z - b.z);
+        public static Vector3 operator +(Vector3 a, Vector3 b) => new(a.x + b.x, a.y + b.y, a.z + b.z);
     }
     public record struct Vector2(float x, float y)
     {
@@ -27,6 +29,9 @@ namespace UnityEngine
     public static class Random { public static Vector2 insideUnitCircle => default; }
     public static class Mathf
     {
+        public const float PI = MathF.PI;
+        public static float Cos(float v) => MathF.Cos(v);
+        public static float Sin(float v) => MathF.Sin(v);
         public static float Abs(float v) => MathF.Abs(v);
         public static float Sqrt(float v) => MathF.Sqrt(v);
         public static float Min(float a, float b) => MathF.Min(a, b);
@@ -36,6 +41,20 @@ namespace UnityEngine
         public static int Max(int a, int b) => Math.Max(a, b);
     }
     public static class Time { public static float time; public static int frameCount; }
+}
+namespace UnityEngine.AI
+{
+    public enum NavMeshPathStatus { PathComplete, PathPartial }
+    public class NavMeshPath { public UnityEngine.Vector3[] corners; public NavMeshPathStatus status; }
+    public struct NavMeshHit { public UnityEngine.Vector3 position; }
+    // An open floor: every sample is on it and every walk is straight.
+    public static class NavMesh
+    {
+        public const int AllAreas = -1;
+        public static readonly List<UnityEngine.Vector3> PathTargets = new();
+        public static bool SamplePosition(UnityEngine.Vector3 v, out NavMeshHit hit, float distance, int area)
+        { hit = new() { position = v }; return true; }
+    }
 }
 namespace EFT.Interactive
 {
@@ -86,7 +105,7 @@ namespace Orbit
 }
 namespace Orbit.Helpers
 {
-    public enum TransitionPhase { WaypointSearch }
+    public enum TransitionPhase { WaypointSearch, WaypointPath }
     public static class PerformanceJournal
     {
         public static bool Enabled;
@@ -95,8 +114,11 @@ namespace Orbit.Helpers
         private class Scope : IDisposable { public void Dispose() { } }
     }
     // Defaults of the client's personality section.
+    public static class PathHelper { public static float TotalLength(Vector3[] corners) => 0f; }
     public static class ServerConfig
     {
+        public static MainObjectivesSection MainObjectives = new();
+        public class MainObjectivesSection { public float RoamSplinterRadius = 50f; }
         public static PersonalitiesSection Personalities = new();
         public class PersonalitiesSection
         {
@@ -121,6 +143,7 @@ namespace Orbit.Entities
     public enum SquadObjectiveState { None, Moving }
     public class Entity { }
     public class Bot { public bool IsDead; public string ProfileId; }
+    public class LootHandler { public bool LootTaskRunning; }
     public class Objective { public Waypoint Location; public SquadObjectiveState Status; }
     public class AgentObjective { public Waypoint Location; }
     public class Agent : Entity
@@ -128,6 +151,8 @@ namespace Orbit.Entities
         internal readonly Orbit.Interop.AgentAvoidState Avoid = new();
         public int Id; public Vector3 Position; public Bot Bot = new(); public Squad Squad;
         public AgentObjective Objective = new();
+        public bool IsActive = true, SoloExtractRequested;
+        public LootHandler LootHandler;
         public HashSet<int> ValueSkippedPoiIds = new();
         public Rejections AccessRejectedPoiIds = new();
     }
@@ -139,6 +164,12 @@ namespace Orbit.Entities
         public bool Completed, AreaReturnDeferred;
         public float AreaStartedAt, LootValueEnteredAt;
         public Vector2Int CellCoords;
+        public Vector3 Position;
+        public bool KillAmbush;
+        public float KillsRoamStartedAt;
+        public string ZoneFloorId;
+        public bool HasAreaAnchor => true;
+        public bool CanPursue(List<MainObjective> mains) => !Completed;
     }
     public class Squad : Entity
     {
@@ -149,6 +180,8 @@ namespace Orbit.Entities
         public List<MainObjective> MainObjectives = new();
         public Objective Objective = new();
         public bool ExtractRequested, PendingDispatchCompletedCurrent;
+        public int CombatCallerMemberIdx = -1;
+        public float GhostFightUntil = -1f;
         public HashSet<int> CompletedPoiIds = new();
         public Dictionary<int, float> RecentlyVisitedPoiCooldowns = new();
         public int ConsecutiveDispatchFailures;
@@ -164,12 +197,17 @@ namespace Orbit.Navigation
         public bool IsAirdrop;
         public List<EFT.Interactive.Door> LockedDoorsOnPath;
         public override string ToString() => "Waypoint(" + Id + ")";
+        public Waypoint() { }
+        public Waypoint(int id, WaypointCategory category, string name, Vector3 position, float radius, List<int> cover, List<int> doors, object target)
+        { Id = id; Category = category; Name = name; Position = position; }
     }
     public struct PartialPathChain { public bool Pending; }
     public class Cell { public List<Waypoint> Waypoints = new(); public bool HasWaypoints => Waypoints.Count > 0; }
 }
 namespace Orbit.Systems
 {
+    public static class GhostNoiseInvestigation { public static bool Committed(Squad squad) => false; }
+    public static class LockedDoorPath { public static bool Crosses(EFT.Interactive.Door door, Vector3[] corners) => false; }
     public static class MultiStepAccess { public static bool CanForceUnlock(EFT.Interactive.Door d) => false; }
     public partial class WaypointSystem
     {
@@ -183,6 +221,20 @@ namespace Orbit.Systems
         private readonly Queue<Vector2Int> _validCellQueue = new();
         public bool Roams = true;
         public int Queries;
+        private int _runtimeId = 5000;
+        private int NewRuntimeWaypointId() => ++_runtimeId;
+        public static float XzDistanceSqr(Vector3 a, Vector3 b) => (a.x - b.x) * (a.x - b.x) + (a.z - b.z) * (a.z - b.z);
+        private bool MatchesZoneFloor(string floor, Vector3 point) => true;
+        private bool MatchesZoneFloorAtTarget(string floor, Vector3 target, Vector3 point) => true;
+        private List<EFT.Interactive.Door> CollectNearbyLockedDoors(Vector3 origin, float radius) => null;
+        private static bool CalculateTimedPath(Vector3 from, Vector3 to, UnityEngine.AI.NavMeshPath path, TransitionPhase phase, string label, int squad)
+        {
+            UnityEngine.AI.NavMesh.PathTargets.Add(to);
+            path.status = UnityEngine.AI.NavMeshPathStatus.PathComplete;
+            path.corners = [from, to];
+            return true;
+        }
+        public void CorpseOfSquad(int id, int squad) => _corpseKillerSquadId.Add(id, squad);
         public MainObjective Sweep;
 
         public WaypointSystem()

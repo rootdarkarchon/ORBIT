@@ -64,7 +64,8 @@ namespace EFT {
  public class NativePoint { public Vector3 Position,WallDirection;public CoverType CoverType;public CoverLevel CoverLevel; }
 }
 namespace EFT.Interactive {public class Door {}}
-namespace Orbit.Entities {public class Agent {public int Id;public Vector3 Position;}}
+namespace Orbit.Entities {public class Squad {} public class Agent {public int Id;public Vector3 Position;public Squad Squad;}}
+namespace Orbit.Interop {public static class AvoidAreas {public static bool MustLeave(Orbit.Entities.Squad s,UnityEngine.Vector3 p)=>false;}}
 namespace Orbit.Helpers {public static class PathHelper {public static float TotalLength(Vector3[] a)=>0;}}
 namespace Orbit.Navigation {
  public enum WaypointCategory { Synthetic }

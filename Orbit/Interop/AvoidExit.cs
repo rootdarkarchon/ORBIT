@@ -15,7 +15,8 @@ internal static class AvoidExit
     private static int _queryFrame = -1;
 
     /// <summary>
-    /// Tries the next point outside the areas, straight out first. At most one path query per frame for all bots.
+    /// Tries the next point outside the areas, straight out first, then the same bearings farther out for a neighbouring
+    /// area. At most one path query per frame for all bots.
     /// Leaves <see cref="AgentAvoidState.ExitCandidate"/> at -1 once a way is found or none is left to try.
     /// </summary>
     internal static bool TryFind(Squad squad, Agent agent, out Vector3 exit)
@@ -32,12 +33,13 @@ internal static class AvoidExit
         var away = position - centre;
         away.y = 0f;
         away = away.sqrMagnitude > .01f ? away.normalized : Vector3.right;
-        while (state.ExitCandidate < Bearings.Length)
+        while (state.ExitCandidate < Bearings.Length * 2)
         {
-            var bearing = Bearings[state.ExitCandidate++] * Mathf.Deg2Rad;
+            var candidate = state.ExitCandidate++;
+            var bearing = Bearings[candidate % Bearings.Length] * Mathf.Deg2Rad;
             var cos = Mathf.Cos(bearing);
             var sin = Mathf.Sin(bearing);
-            var reach = radius + Clearance;
+            var reach = radius * (1 + candidate / Bearings.Length) + Clearance;
             var point = new Vector3(centre.x + (away.x * cos - away.z * sin) * reach, position.y,
                 centre.z + (away.x * sin + away.z * cos) * reach);
             if (!NavMesh.SamplePosition(point, out var hit, Clearance, NavMesh.AllAreas)

@@ -14,9 +14,21 @@ public partial class WaypointSystem
     /// <summary>The step after the near search: farther away, or the table when a goal inside an area is what is left.</summary>
     private IEnumerable<Waypoint> SearchBeyond(DispatchSearch search, Entity entity, Vector2Int center, bool roams, bool exhausted)
     {
-        if (search.Avoided != null) return SearchPastAvoided(search, entity, center, roams);
-        if (roams) return SearchFar(search, entity);
-        return exhausted ? SearchOutward(search, entity, center) : [];
+        search.Avoided ??= search.AvoidedKill;
+        if (search.Avoided != null)
+        {
+            foreach (var point in SearchPastAvoided(search, entity, center, roams)) yield return point;
+            yield break;
+        }
+        foreach (var point in roams ? SearchFar(search, entity) : exhausted ? SearchOutward(search, entity, center) : [])
+        { yield return point; if (point != null) yield break; }
+        if (search.Avoided == null) yield break;
+        // The farther search met only goals inside an area: nothing free is left anywhere it looked.
+        var squad = search.Squad;
+        var kind = AvoidedKind(squad, search.Avoided);
+        var leader = LeaderPersonality(squad);
+        foreach (var step in SettleAvoided(search, search.Avoided, kind, leader, AvoidChoice.Of(leader, kind, freeFarther: false)))
+            yield return step;
     }
 
     // A squad that keeps to its corner looks outward at once, not after three failures.
@@ -40,6 +52,14 @@ public partial class WaypointSystem
                 yield return point;
                 yield break;
             }
+        foreach (var step in SettleAvoided(search, goal, kind, leader, decision)) yield return step;
+    }
+
+    /// <summary>Nothing free is taken instead of the avoided goal: the squad waits for it or walks through to it.</summary>
+    private IEnumerable<Waypoint> SettleAvoided(DispatchSearch search, Waypoint goal, AvoidedGoalKind kind,
+        PersonalityArchetype leader, AvoidDecision decision)
+    {
+        var squad = search.Squad;
         if (decision == AvoidDecision.Wait)
         {
             AvoidAreas.Wait(squad);

@@ -9,6 +9,7 @@ using Orbit.Navigation;
 using Orbit.Sain;
 using Orbit.Systems;
 using UnityEngine;
+using UnityEngine.AI;
 
 var checks = 0;
 void Check(bool ok, string message) { checks++; if (!ok) throw new Exception(message); }
@@ -197,6 +198,77 @@ foreach (var (kind, cells) in table)
     var near = wp.Add(2, 150, 150);
     InkTelemetry.Areas.Clear();
     Check(Run(wp, squad) == behind, "without areas the preferred neighbour is picked as before");
+}
+
+// ---- The squad's own kill is what is left.
+foreach (var (personality, goes) in new[] { ("Normal", false), ("GigaChad", true) })
+{
+    ResetBridge(ink: true);
+    var (squad, _, _) = Pair();
+    InkTelemetry.Personalities["bot0"] = personality;
+    InkTelemetry.Areas["bot0"] = [350, 0, 150, 30, 3];
+    var wp = new WaypointSystem { Roams = false };
+    var body = wp.Add(5, 350, 150, WaypointCategory.Corpse);
+    wp.CorpseOfSquad(body.Id, squad.Id);
+    var picked = Run(wp, squad);
+    if (goes) Check(picked == body, "a bold leader walks through to an own kill two cells away");
+    else Check(picked == null && AvoidAreas.Waiting(squad) && squad.ConsecutiveDispatchFailures == 0,
+        "an own kill two cells away, inside an area, is waited for, not starvation");
+}
+// ---- Nothing near, and only avoided goals farther away.
+{
+    ResetBridge(ink: true);
+    var (squad, _, _) = Pair();
+    InkTelemetry.Personalities["bot0"] = "Normal";
+    InkTelemetry.Areas["bot0"] = [450, 0, 450, 30, 3];
+    var wp = new WaypointSystem();
+    wp.Add(1, 450, 450);
+    Check(Run(wp, squad) == null && AvoidAreas.Waiting(squad), "the far search met only an avoided goal: the squad waits for it");
+}
+
+// ---- The kill patrol offers no point in an area.
+{
+    ResetBridge(ink: true);
+    var (squad, leader, _) = Pair();
+    var main = new MainObjective { Type = MainObjectiveType.Kills, CellCoords = new(1, 1), Position = new(150, 0, 150), KillsRoamStartedAt = 1 };
+    squad.MainObjectives.Add(main);
+    var wp = new WaypointSystem();
+    Waypoint Patrol()
+    {
+        for (var i = 0; i < 200; i++)
+        {
+            Time.frameCount++;
+            var point = wp.FindKillPatrolForMember(leader, main, out var pending);
+            if (!pending) return point;
+        }
+        throw new Exception("patrol did not finish");
+    }
+    Time.time += 10;
+    InkTelemetry.Areas["bot0"] = [150, 0, 150, 60, 3];
+    NavMesh.PathTargets.Clear();
+    Check(Patrol() == null && NavMesh.PathTargets.Count == 0, "deep inside an area no point is offered and no path asked");
+    Time.time += 10;
+    InkTelemetry.Areas["bot0"] = [170, 0, 150, 25, 3];
+    Time.frameCount++;
+    var found = Patrol();
+    Check(found != null && !AvoidAreas.Holds(squad, found.Position), "at its edge only points outside are offered");
+}
+
+// ---- The main approach pauses where the area holds every place it could travel to.
+{
+    ResetBridge(ink: true);
+    var (squad, _, _) = Pair();
+    var main = new MainObjective { Type = MainObjectiveType.LootValue, CellCoords = new(4, 4), Position = new(450, 0, 450) };
+    var wp = new WaypointSystem();
+    wp.Add(1, 450, 450);
+    wp.Add(2, 410, 410, WaypointCategory.Quest);
+    Time.frameCount++;
+    Check(!wp.MainApproachAvoided(squad, main), "no area, no pause");
+    InkTelemetry.Areas["bot0"] = [450, 0, 450, 30, 3];
+    Time.frameCount++;
+    Check(wp.MainApproachAvoided(squad, main) && !wp.TryMainApproachDestination(squad, main, out _), "every place avoided pauses it");
+    wp.Add(3, 405, 405);
+    Check(!wp.MainApproachAvoided(squad, main) && wp.TryMainApproachDestination(squad, main, out var spot) && spot.x == 405, "one free place keeps it going");
 }
 
 Console.WriteLine($"PASS {checks} avoided area checks (real bridge, squad areas, table and dispatcher)");

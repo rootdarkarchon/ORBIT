@@ -786,6 +786,8 @@ public partial class WaypointSystem
         }
         if (corpse == null || corpse.Category != WaypointCategory.Corpse
             || (corpse.Position - agent.Position).sqrMagnitude >= maxDistanceSquared) return null;
+        // The kill credit stays for when the area is gone.
+        if (AvoidAreas.Refuses(squad, corpse)) return null;
         if (!IsWaypointReachable(corpse, squad)) return null;
         return corpse;
     }

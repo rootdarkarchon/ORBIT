@@ -56,7 +56,7 @@ if 'private static bool IsInkHeld(' in source:
     parts += [method(s) for s in ['    private static bool AnyInkHeldMember(', '    private void HoldForInkSquadmate(',
                                   '    private static void ResumeAfterInkHold(']]
 if not baseline:
-    parts += [method(s) for s in ['    private void RefuseAvoidedSquadGoal(', '    private void DropAvoidedMemberGoals(',
+    parts += [method(s) for s in ['    private static bool HoldIsCurrent(', '    private void RefuseAvoidedSquadGoal(', '    private void DropAvoidedMemberGoals(',
                                   '    private bool WaitsOutsideAvoidedArea(', '    private void HoldOutsideAvoidedArea(', '    private Waypoint HoldAt(']]
 header = '''using System;
 using System.Collections.Generic;
@@ -106,7 +106,7 @@ print('Prepared actual strategy methods and post-dispatch update block:', 'HEAD 
 
 source = (root/'Orbit/Systems/WaypointSystem.cs').read_text(encoding='utf-8-sig')
 parts = [method(s) for s in ['    internal Waypoint TryGetOwnKillCorpseForAgent(', '    internal Waypoint TryGetNextOwnKillCorpseForAgent(']]
-(out/'OwnKill.Generated.cs').write_text('using Orbit.Entities;using Orbit.Navigation;using UnityEngine;namespace Orbit.Systems;public partial class WaypointSystem {\n'+ '\n'.join(parts)+'\n}', encoding='utf-8')
+(out/'OwnKill.Generated.cs').write_text('using Orbit.Entities;using Orbit.Interop;using Orbit.Navigation;using UnityEngine;namespace Orbit.Systems;public partial class WaypointSystem {\n'+ '\n'.join(parts)+'\n}', encoding='utf-8')
 
 source=(root/'Orbit/Navigation/ExfilArrival.cs').read_text(encoding='utf-8-sig')
 (out/'Abandon.Generated.cs').write_text('using Orbit.Entities;using UnityEngine;namespace Orbit.Navigation;public static partial class ExfilArrival {\n'+method('    internal static void Abandon(')+'\n}',encoding='utf-8')

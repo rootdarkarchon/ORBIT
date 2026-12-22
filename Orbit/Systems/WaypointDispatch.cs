@@ -36,6 +36,8 @@ public partial class WaypointSystem
         internal Waypoint Result;
         /// <summary>The first goal left out only because it lies in an avoided area.</summary>
         internal Waypoint Avoided;
+        /// <summary>The squad's own kill left out for the same reason.</summary>
+        internal Waypoint AvoidedKill;
         /// <summary>The avoided goal the squad walks to after all.</summary>
         internal Waypoint WalkThrough;
         internal bool WentFarther, LeftSweep;
@@ -190,7 +192,13 @@ public partial class WaypointSystem
             var delta = cell - leaderCell;
             if (Mathf.Abs(delta.x) > OwnKillCorpseMaxCellDistance || Mathf.Abs(delta.y) > OwnKillCorpseMaxCellDistance) continue;
             foreach (var point in _cells[cell.x, cell.y].Waypoints)
-                if (point.Id == pair.Key && NeedsDispatchPath(point, squad)) { corpses.Add(point); break; }
+            {
+                if (point.Id != pair.Key) continue;
+                if (AvoidAreas.Refuses(squad, point))
+                    _dispatchSearches[squad].AvoidedKill ??= EligibleButForAreas(squad, point) ? point : null;
+                else if (NeedsDispatchPath(point, squad)) corpses.Add(point);
+                break;
+            }
         }
         foreach (var point in corpses)
         {

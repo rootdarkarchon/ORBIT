@@ -7,6 +7,8 @@
     <Compile Include="../../Orbit/Sain/PersonalityArchetype.cs" Link="PersonalityArchetype.cs" />
     <Compile Include="../../Orbit/Systems/WaypointAvoid.cs" Link="WaypointAvoid.cs" />
     <Compile Include="../../Orbit/Systems/WaypointDispatch.cs" Link="WaypointDispatch.cs" />
+    <Compile Include="../../Orbit/Systems/WaypointKillPatrol.cs" Link="WaypointKillPatrol.cs" />
+    <Compile Include="../../Orbit/Systems/WaypointMainApproach.cs" Link="WaypointMainApproach.cs" />
     <Compile Include="../../Orbit/Systems/FrameSearchQueue.cs" Link="FrameSearchQueue.cs" />
   </ItemGroup>
   <ItemGroup>

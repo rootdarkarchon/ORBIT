@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using Orbit.Entities;
 using Orbit.Helpers;
+using Orbit.Interop;
 using Orbit.Navigation;
 using Orbit.Sain;
 using Orbit.Settings;
@@ -93,6 +94,12 @@ internal sealed class CorpseEscort
                 End(squad, waypoints, "owner or mission changed");
                 return false;
             }
+            // A loot session in progress finishes.
+            if (!InFlight(Looter) && AvoidAreas.Refuses(squad, Returning ? _returnWaypoint : Target))
+            {
+                End(squad, waypoints, "avoided area");
+                return false;
+            }
 
             if (Returning)
             {
@@ -154,6 +161,7 @@ internal sealed class CorpseEscort
                 if ((!waitingForOtherLoot && candidate?.Category != WaypointCategory.Corpse) || candidate.Target == null
                     || !GotoObjectiveAction.IsLootableForAgent(member, candidate)) continue;
                 if (pass == 0 && !InFlight(member)) continue;
+                if (!InFlight(member) && AvoidAreas.Refuses(squad, candidate)) continue;
                 if (pass is 1 or 2 && (InFlight(member) || squad.CompletedPoiIds.Contains(candidate.Id)
                     || member.ValueSkippedPoiIds.Contains(candidate.Id)
                     || waypoints.IsClaimedByOther(candidate.Id, member.Id)
@@ -270,7 +278,7 @@ internal sealed class CorpseEscort
                 _occupied.Add(pair.Value.Assigned.Position);
         if (!waypoints.TryPickCorpseEscortPosition(agent, holding ? _holdAnchor : Looter.Position,
                 anchor, useCover ? _covers : null,
-                _occupied, slot.Rejected, slot.Layout, out var cover, maxPaths: 6))
+                _occupied, slot.Rejected, slot.Layout, out var cover, maxPaths: 6, keepOut: true))
         {
             // Do not send an escort to an unvalidated point or keep pathfinding every tick.
             slot.NextUpdate = Time.time + 4f;

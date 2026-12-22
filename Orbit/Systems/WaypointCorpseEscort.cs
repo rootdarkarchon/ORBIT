@@ -3,6 +3,7 @@ using EFT;
 using EFT.Interactive;
 using Orbit.Entities;
 using Orbit.Helpers;
+using Orbit.Interop;
 using Orbit.Navigation;
 using UnityEngine;
 using UnityEngine.AI;
@@ -69,7 +70,8 @@ public partial class WaypointSystem
     }
 
     internal bool TryPickCorpseEscortPosition(Agent agent, Vector3 looterPosition, Vector3 anchor,
-        List<CoverPoint> covers, List<Vector3> occupied, List<Vector3> rejected, int slot, out CoverPoint chosen, int maxPaths = 12)
+        List<CoverPoint> covers, List<Vector3> occupied, List<Vector3> rejected, int slot, out CoverPoint chosen, int maxPaths = 12,
+        bool keepOut = false)
     {
         // Local path validation prevents "nearby" guards on another floor or behind a long detour.
         // Native cover is preferred, with a strict budget per member instead of pathing every voxel.
@@ -83,7 +85,7 @@ public partial class WaypointSystem
                     var candidate = covers[(c + slot * 7) % covers.Count];
                     if (candidate.Category != category) continue;
                     if (ValidateEscortPosition(agent, looterPosition, anchor, candidate.Position, occupied,
-                            rejected, ref pathBudget, out var position))
+                            rejected, keepOut, ref pathBudget, out var position))
                     {
                         chosen = new CoverPoint(position, candidate.Direction, candidate.Category, candidate.Level);
                         return true;
@@ -101,7 +103,7 @@ public partial class WaypointSystem
             var radius = sample < 8 ? 6f : 10f;
             var candidate = anchor + new Vector3(Mathf.Cos(angle), 0f, Mathf.Sin(angle)) * radius;
             if (!ValidateEscortPosition(agent, looterPosition, anchor, candidate, occupied,
-                    rejected, ref pathBudget, out var position)) continue;
+                    rejected, keepOut, ref pathBudget, out var position)) continue;
             chosen = new CoverPoint(position, (position - anchor).normalized, CoverCategory.None, CoverLevel.Stay);
             return true;
         }
@@ -110,14 +112,14 @@ public partial class WaypointSystem
     }
 
     private bool ValidateEscortPosition(Agent agent, Vector3 looter, Vector3 anchor, Vector3 candidate,
-        List<Vector3> occupied, List<Vector3> rejected, ref int pathBudget, out Vector3 position)
+        List<Vector3> occupied, List<Vector3> rejected, bool keepOut, ref int pathBudget, out Vector3 position)
     {
         position = default;
         if (!NavMesh.SamplePosition(candidate, out var hit, .75f, NavMesh.AllAreas)) return false;
         position = hit.position;
         var delta = position - anchor;
         if (Mathf.Abs(delta.y) > 2f || delta.sqrMagnitude < 9f || delta.sqrMagnitude > 225f
-            || (position - looter).sqrMagnitude < 9f) return false;
+            || (position - looter).sqrMagnitude < 9f || keepOut && AvoidAreas.MustLeave(agent.Squad, position)) return false;
         foreach (var other in occupied)
             if ((position - other).sqrMagnitude < 9f) return false;
         foreach (var bad in rejected)
