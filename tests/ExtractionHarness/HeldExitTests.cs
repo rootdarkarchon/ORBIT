@@ -47,6 +47,7 @@ static class HeldExitTests
     static void Reset()
     {
         InkBridge.Held.Clear();
+        Orbit.Tasks.RaidTimeExtraction.Low.Clear();
         Errands.Pushes.Clear();
         NoBackpackExfil.Drops = NoBackpackExfil.Bag = NoBackpackExfil.Recover = false;
         NoBackpackExfil.Prepares = 0;
@@ -343,6 +344,28 @@ static class HeldExitTests
             fighter.IsActive = true;
             s.Tick(Duration(kind) + 31);
             check(Left(bot), $"{cell}: the fight over, he goes");
+        }
+        foreach (var kind in new[] { Kind.Foot, Kind.Gate, Kind.Conditional, Kind.NoBackpack })
+        {
+            // Both in the exit, both fighting from inside it: neither waits for the other.
+            var (s, bot) = Setup(kind, held: true);
+            var second = s.Add(false, default, ObjectiveStatus.None);
+            Take(s, second, 0);
+            Enter(s);
+            s.Tick(Duration(kind));
+            check(Left(bot) && Left(second), $"{kind}, two mates leaving together: both go when their time is up");
+        }
+        foreach (var held in new[] { false, true })
+        {
+            var (s, bot) = Setup(Kind.Foot, held);
+            var fighter = s.Add(false, new(10, 0, 0), ObjectiveStatus.None);
+            Take(s, fighter, 0);
+            Enter(s);
+            s.Tick(5);
+            check(!Left(bot), "he waits while the mate fights and there is time");
+            Orbit.Tasks.RaidTimeExtraction.Low.Add(s.Squad);
+            s.Tick(5.1f);
+            check(Left(bot), $"raid time low, {(held ? "INK holds" : "ORBIT steers")}: he goes");
         }
         foreach (var why in new[] { "badly hurt", "mate far away", "mate gone" })
         foreach (var held in new[] { false, true })

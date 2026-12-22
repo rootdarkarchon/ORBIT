@@ -257,15 +257,17 @@ public class ExtractAction(AgentData dataset, float hysteresis) : Task<Agent>(hy
     }
 
     // Everybody helps a mate under fire: while INK holds one near it, a bot that isn't badly hurt stays in its exit on
-    // foot, and goes when the fight is over. A car doesn't wait.
+    // foot, and goes when the fight is over. A car doesn't wait, a mate who is leaving himself needs nobody, and once the
+    // raid's time is low everybody goes.
     private static bool StaysForMate(Agent agent)
     {
-        if (agent.SoloExtractIsEmergency || agent.Squad == null) return false;
+        if (agent.SoloExtractIsEmergency || agent.Squad == null
+            || RaidTimeExtraction.SecondsUntilDeparture(agent.Squad) == 0f) return false;
         var members = agent.Squad.Members;
         for (var i = 0; i < members.Count; i++)
         {
             var mate = members[i];
-            if (mate != null && mate != agent
+            if (mate != null && mate != agent && mate.LeavingAt == null
                 && (mate.Position - agent.Position).sqrMagnitude <= MateFightDistanceSqr && InkBridge.IsInkHeld(mate))
                 return true;
         }

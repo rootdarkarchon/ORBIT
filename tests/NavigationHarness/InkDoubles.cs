@@ -2,6 +2,16 @@ using System.Collections.Generic;
 using Orbit.Entities;
 
 // INK as the exit sees it: who it holds, and what it is told about each bot's exit.
+namespace Orbit.Tasks
+{
+    // The squads whose time to leave for the raid's end has come.
+    internal static class RaidTimeExtraction
+    {
+        internal static readonly HashSet<Squad> Low = new();
+        internal static float? SecondsUntilDeparture(Squad squad) => Low.Contains(squad) ? 0f : 100f;
+    }
+}
+
 namespace Orbit.Interop
 {
     internal static class InkBridge
