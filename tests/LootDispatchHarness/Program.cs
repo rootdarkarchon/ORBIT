@@ -56,6 +56,7 @@ static class Program
         if(args.Contains("--boss-loot")){BossEscortTests.Run(Check);Console.WriteLine($"Boss loot integration: {checks} checks passed.");return;}
         if(args.Contains("--squad-loot-wait")){SquadLootWaitTests.Run(Check);Console.WriteLine($"Squad loot wait: {checks} checks passed.");return;}
         if(args.Contains("--lowich")){LowichTests.Run(Check);Console.WriteLine($"Lowich: {checks} checks passed.");return;}
+        if(args.Contains("--errands")){ErrandTests.Run(Check);Console.WriteLine($"Errands: {checks} checks passed.");return;}
         if(args.Contains("--corpse-escort")){CorpseEscortTests.Run(Check);Console.WriteLine($"Corpse escort: {checks} checks passed.");return;}
         if(args.Contains("--dispatch-backoff")){DispatchBackoffTests.Run(Check);Console.WriteLine($"Dispatch backoff: {checks} checks passed.");return;}
         if(args.Contains("--marked-room")){MarkedRoomDispatchTests.Run(Check);Console.WriteLine($"Marked room dispatch: {checks} checks passed.");return;}
@@ -190,6 +191,7 @@ static class Program
         // Exfil selection is covered by the dedicated current harness.
         DispatchBackoffTests.Run(Check);
         InkSquadHoldTests.Run(Check);
+        ErrandTests.Run(Check);
         {
             var (s,wp,strategy,anchor)=Setup(size:2);
             foreach(var a in s.Members)a.SoloExtractRequested=true;

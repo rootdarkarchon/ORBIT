@@ -58,6 +58,13 @@ internal sealed partial class SniperPlan : IObjectiveWork
         && _squad != null && !_squad.ExtractRequested && Near(_actor.Position, _post, 4f)
             ? _actor : null;
 
+    internal bool TryPost(Agent agent, Waypoint goal, out Vector3 post, out bool there)
+    {
+        post = _post;
+        there = _arrived && !_returningToPost;
+        return agent == _actor && !_departing && _orders.TryGetValue(agent, out var order) && order == goal;
+    }
+
     internal SniperPlan(RushPoint site, RushStyle style)
     { _site = site; _duration = Random.Range(style.SniperHoldMin, style.SniperHoldMax); }
 
@@ -633,7 +640,7 @@ internal sealed partial class SniperPlan : IObjectiveWork
         foreach (var pair in _orders)
         {
             var member = pair.Key;
-            if (member.Objective.Location == pair.Value)
+            if (!member.InkHeld && member.Objective.Location == pair.Value)
             {
                 member.Objective.Location = null; member.Objective.SplinterParent = null; member.Objective.Status = ObjectiveStatus.None;
                 member.Guard.CoverPoint = null; member.Look.Target = null;

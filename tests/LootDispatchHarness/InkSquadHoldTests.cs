@@ -14,7 +14,7 @@ using UnityEngine;
 /// </summary>
 static class InkSquadHoldTests
 {
-    static Waypoint Point(int id,WaypointCategory category,float x)=>new(id,category,"fixture",new(x,0,0),25,new(),new(),null);
+    static Waypoint Point(int id,WaypointCategory category,float x)=>new(id,category,"fixture",new(x,0,0),25,new(),new(),category==WaypointCategory.LooseLoot?new MonoBehaviour():null);
     static bool Same(Vector3 a,Vector3 b)=>(a-b).sqrMagnitude<.01f;
 
     static (Squad s,WaypointSystem wp,GotoObjectiveStrategy st,Waypoint anchor,Waypoint splinter) Setup(float mateDistance)

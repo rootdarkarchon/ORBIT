@@ -8,6 +8,8 @@ namespace UnityEngine
 {
     public static class Time { public static float time; public static int frameCount; }
     public class MonoBehaviour { }
+    public struct Bounds { public Vector3 min,max; public Vector3 size=>max-min; }
+    public class Collider { public Bounds bounds; }
     public struct Vector3(float x,float y,float z)
     {
         public float x=x,y=y,z=z;
@@ -56,7 +58,7 @@ namespace EFT.Interactive
 {
     public enum EDoorState { Locked, Open }
     public class Door { public EDoorState DoorState; }
-    public class ExfiltrationPoint : MonoBehaviour { public string name="car"; }
+    public class ExfiltrationPoint : MonoBehaviour { public string name="car"; public Collider Trigger; }
 }
 namespace Orbit.Navigation
 {
@@ -73,6 +75,8 @@ namespace Orbit.Navigation
     {
         public static bool IsSharedTimer(EFT.Interactive.ExfiltrationPoint e)=>false;
         public static bool IsUnavailable(EFT.Interactive.ExfiltrationPoint e)=>false;
+        internal const float NoTriggerRadius=15f;
+        internal static Collider BunkerVolume(EFT.Interactive.ExfiltrationPoint e)=>e.Trigger;
 
     }
 }
@@ -122,6 +126,18 @@ namespace Orbit.Interop
     {
         public static HashSet<string> Controlled=new();
         public static bool IsControlled(string profileId)=>profileId!=null && Controlled.Contains(profileId);
+        internal static bool IsInkHeld(Orbit.Entities.Agent agent)
+            => agent.Player?.HealthController is { IsAlive: true } && IsControlled(agent.Bot.ProfileId);
+        /// <summary>INK's errand API: off as with no INK or an old one.</summary>
+        public static bool TakesErrands,RefusesErrands;
+        public static readonly List<(string Bot,byte Kind,Vector3 Point,float Radius,float Weight,bool Running,bool Alone)> Errands=new();
+        public static int ErrandTries;
+        internal static bool TryPushErrand(string profileId,byte kind,Vector3 point,float radius,float weight,bool running,bool alone)
+        {
+            ErrandTries++;
+            if(RefusesErrands) return false;
+            Errands.Add((profileId,kind,point,radius,weight,running,alone));return true;
+        }
         /// <summary>INK's avoided areas per bot: five floats each.</summary>
         public static Dictionary<string,float[]> Areas=new();
         public static int AvoidAreaStride=>6;
@@ -134,7 +150,7 @@ namespace Orbit.Interop
 }
 namespace Orbit.Entities
 {
-    public class CampPort { public object PendingAirdrop,RetryMain; public bool AirdropPaused; public bool ReservesPendingAirdrop => PendingAirdrop != null && !AirdropPaused; public bool Owns(Agent agent) => false; public CampPort Approach; }
+    public class CampPort { public object PendingAirdrop,RetryMain; public bool AirdropPaused; public bool ReservesPendingAirdrop => PendingAirdrop != null && !AirdropPaused; public Waypoint Slot; public bool Owns(Agent agent) => Slot != null && agent.Objective.Location == Slot; public CampPort Approach; }
     public enum MovementStatus { Failed, Moving, Stopped }
     public class Movement { public MovementStatus Status; }
     public class Agent
@@ -158,6 +174,8 @@ namespace Orbit.Entities
         public readonly Orbit.Navigation.MemberWaypointRejections AccessRejectedPoiIds=new();
         public Orbit.Looting.OrbitLootHandler LootHandler;
         internal Waypoint InkHoldWaypoint;internal bool InkHoldRejoin;
+        internal bool InkHeld;public bool IsLeader;
+        internal readonly Orbit.Interop.AgentErrandState Errand=new();
         internal readonly Orbit.Interop.AgentAvoidState Avoid=new();
         public Vector3 Position { get=>Bot.Position;set=>Bot.Position=value; }
         public override string ToString()=>$"Agent(Id: {Id}, BsgId: {Id}, Name: test{Id})";
@@ -178,7 +196,7 @@ namespace Orbit.Entities
         public readonly CampPort Camp=new();
         public SquadObjective Objective=new();
         public List<Agent> Members=new();
-        public int Size=>Members.Count;public Agent Leader=>Members[0];public int TargetMembersCount=3;
+        public int Size=>Members.Count;private Agent _leader;public Agent Leader { get=>_leader??Members[0]; set=>_leader=value; }public int TargetMembersCount=3;
         public List<MainObjective> MainObjectives=new();
         public int CombatCallerMemberIdx=-1,ConsecutiveFailedDispatches,ConsecutiveDispatchFailures;
         public void ReleaseIslandPin(){ConsecutiveDispatchFailures=0;NextDispatchAttemptAt=0f;}

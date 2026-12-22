@@ -46,6 +46,25 @@ ResetBridge(ink: true);
 InkTelemetry.Stride = 3;
 Check(InkBridge.AvoidAreaStride == 0 && Log.Always_.Count == 2, "a stride too short to hold an area is as good as none");
 
+// ---- Errands: INK's write API, bound on its own.
+ResetBridge(ink: false);
+Check(!InkBridge.TakesErrands && !InkBridge.TryPushErrand("a", 1, default, 2, .5f, false, false) && Log.Always_.Count == 0,
+    "without INK nothing takes an errand, without a log line");
+ResetBridge(ink: true);
+InkErrands.Pushed.Clear();
+Check(InkBridge.TakesErrands && InkBridge.TryPushErrand("bot0", 3, new(1, 2, 3), 4, .8f, false, true), "INK takes the errand");
+Check(InkErrands.Pushed.Single() == ("bot0", InkErrandKind.Extract, 1f, 2f, 3f, 4f, .8f, false, true), "as INK's own kind, unchanged");
+InkErrands.Accept = false;
+Check(!InkBridge.TryPushErrand("bot0", 0, default, 0, 0, false, false), "a refusal is passed on");
+InkErrands.Accept = true;
+ResetBridge(ink: true);
+Check(InkBridge.Loaded, "INK resolved");
+Log.Always_.Clear();
+typeof(InkBridge).GetField("_pushErrand", BindingFlags.Static | BindingFlags.NonPublic)!.SetValue(null, null);
+typeof(InkBridge).GetMethod("BindErrands", BindingFlags.Static | BindingFlags.NonPublic)!.Invoke(null, [typeof(string).Assembly]);
+Check(!InkBridge.TakesErrands && InkBridge.Loaded && InkBridge.AvoidAreaStride == 6 && Log.Always_.Count == 1,
+    "an INK without errands keeps the rest of the bridge and says so once");
+
 // ---- The squad's areas.
 (Squad squad, Agent leader, Agent mate) Pair()
 {

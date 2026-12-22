@@ -196,6 +196,7 @@ namespace Orbit.Entities
     }
     public class Agent
     {
+        internal bool InkHeld;
         public int Id;public Waypoint SoloExtractTarget;
         public float LastHpDropTime=-999;public EFT.InventoryLogic.Weapon GhostBestWeapon;
         public Squad Squad;

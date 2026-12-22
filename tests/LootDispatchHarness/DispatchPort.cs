@@ -1,6 +1,6 @@
 namespace Orbit.Systems {
 public class OperationPlan {public bool Owns(Orbit.Entities.Agent a)=>false;}
-public class RushPlan {public bool Owns(Orbit.Entities.Agent a)=>false;}
+public class RushPlan {public bool Owns(Orbit.Entities.Agent a)=>false;public Orbit.Navigation.Waypoint PostOrder;public UnityEngine.Vector3 Post;public bool There;internal bool TryPost(Orbit.Entities.Agent a,Orbit.Navigation.Waypoint goal,out UnityEngine.Vector3 post,out bool there){post=Post;there=There;return goal==PostOrder;}}
 public class MainApproachPort {public bool Owns(Orbit.Entities.Agent a)=>false;public bool Tick(Orbit.Entities.Squad s,WaypointSystem w,bool combat)=>false;}
 public class AmbushSite {}
 public class ExtractCampApproach {public static bool Owns(Orbit.Entities.Squad s,Orbit.Entities.Agent a)=>false;}

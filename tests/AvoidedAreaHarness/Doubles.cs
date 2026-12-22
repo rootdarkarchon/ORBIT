@@ -69,6 +69,11 @@ namespace EFT.Interactive
     public enum EDoorState { Locked, Open }
     public class Door { public EDoorState DoorState; }
 }
+namespace EFT
+{
+    public class Health { public bool IsAlive; }
+    public class Player { public Health HealthController; }
+}
 namespace BepInEx.Bootstrap
 {
     public class PluginInfo { public object Instance; }
@@ -96,6 +101,19 @@ namespace INK.Api
             if (!Areas.TryGetValue(id, out var areas)) return 0;
             areas.CopyTo(buffer, 0);
             return areas.Length / Stride;
+        }
+    }
+    public enum InkErrandKind : byte { None = 0, Travel = 1, Guard = 2, Extract = 3, Unknown = 255 }
+    // INK's write API for errands as ORBIT sees it by reflection.
+    public static class InkErrands
+    {
+        public static bool Accept = true;
+        public static readonly List<(string Bot, InkErrandKind Kind, float X, float Y, float Z, float Radius, float Weight, bool Running, bool Alone)> Pushed = new();
+        public static bool TryPush(string profileId, InkErrandKind kind, float x, float y, float z, float radius, float weight,
+            bool extractionRunning, bool alone)
+        {
+            if (Accept) Pushed.Add((profileId, kind, x, y, z, radius, weight, extractionRunning, alone));
+            return Accept;
         }
     }
     // An INK from before the avoided areas.
@@ -157,6 +175,7 @@ namespace Orbit.Entities
     public class Agent : Entity
     {
         internal readonly Orbit.Interop.AgentAvoidState Avoid = new();
+        public EFT.Player Player;
         public int Id; public Vector3 Position; public Bot Bot = new(); public Squad Squad;
         public AgentObjective Objective = new();
         public bool IsActive = true, SoloExtractRequested;

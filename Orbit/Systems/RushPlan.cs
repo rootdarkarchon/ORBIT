@@ -76,6 +76,16 @@ internal sealed partial class RushPlan : IObjectiveWork
         if (kind == "Marked") _roomProgress = new();
         if (kind == "Sniper") Sniper = new SniperPlan(sites[0], style ?? new()); }
 
+    /// <summary>True when the goal is the order to a sniper post: <paramref name="post"/> the post, <paramref
+    /// name="there"/> once it is occupied.</summary>
+    internal bool TryPost(Agent agent, Waypoint goal, out Vector3 post, out bool there)
+    {
+        if (Sniper != null) return Sniper.TryPost(agent, goal, out post, out there);
+        post = default;
+        there = false;
+        return false;
+    }
+
     internal bool Owns(Agent agent) => Sniper != null ? Sniper.Owns(agent) : !Main.Completed && !_paused && !agent.SoloExtractRequested
         && (!_orders.TryGetValue(agent, out var point) || agent.Objective.Location == point);
     internal bool CollectingMarkedRoom => Kind == "Marked" && !Main.Completed && _inside;
@@ -858,7 +868,7 @@ internal sealed partial class RushPlan : IObjectiveWork
         _preview = Preview.None;
         foreach (var pair in _orders)
         {
-            if (pair.Key.Objective.Location == pair.Value)
+            if (!pair.Key.InkHeld && pair.Key.Objective.Location == pair.Value)
             { pair.Key.Objective.Location = null; pair.Key.Objective.SplinterParent = null; pair.Key.Objective.Status = ObjectiveStatus.None; pair.Key.Guard.CoverPoint = null; pair.Key.Look.Target = null; }
             if (squad.Objective.Location == pair.Value) squad.Objective.Location = null;
             w.ReleaseClaim(pair.Value.Id, pair.Key.Id);

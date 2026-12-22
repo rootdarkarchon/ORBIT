@@ -25,6 +25,8 @@
     <Compile Include="../../Orbit/Navigation/Detour.cs" />
     <Compile Include="../../Orbit/Interop/AvoidAreas.cs" />
     <Compile Include="../../Orbit/Interop/AvoidExit.cs" />
+    <Compile Include="../../Orbit/Interop/Errands.cs" />
+    <Compile Include="../../Orbit/Tasks/SquadLead.cs" />
   </ItemGroup>
   <ItemGroup>
     <DispatchSources Include="StrategyMethods.cs;OwnKill.Generated.cs;Abandon.Generated.cs;StalledWatchdog.Generated.cs" />

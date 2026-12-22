@@ -29,6 +29,9 @@ public class Agent(int id, BotOwner bot, float[] taskScores) : Entity(id, taskSc
     /// GotoObjectiveStrategy; <see cref="InkHoldRejoin"/> tells which of the two it is.
     /// </summary>
     internal Waypoint InkHoldWaypoint;
+    /// <summary>INK held the bot at this strategy tick: nothing gives it a new goal or takes its goal away.</summary>
+    internal bool InkHeld;
+    internal readonly Orbit.Interop.AgentErrandState Errand = new();
     internal readonly Orbit.Interop.AgentAvoidState Avoid = new();
 
     /// <summary>True when <see cref="InkHoldWaypoint"/> is at the INK-held squadmate (rejoin), false when it is at the

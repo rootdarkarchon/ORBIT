@@ -50,15 +50,16 @@ if not baseline:
     parts.append(method('    private bool TryContinueLootExtractSweep('))
     parts.append(method('    private void TickMainObjectives('))
     parts.append('public void CheckMains(Squad s) => TickMainObjectives(s); private void CheckMainCompletion(Squad s,MainObjective m,float now) { }')
-if 'private static bool IsInkHeld(' in source:
-    # Constants and the expression-bodied IsInkHeld up to the first block-bodied INK hold helper.
+if 'private const float InkRejoinStartDistance' in source:
+    # Constants up to the first block-bodied INK hold helper.
     parts.append(source[source.index('    private const float InkRejoinStartDistance'):source.index('    private static bool AnyInkHeldMember(')])
     parts += [method(s) for s in ['    private static bool AnyInkHeldMember(', '    private void HoldForInkSquadmate(',
                                   '    private static void ResumeAfterInkHold(']]
 if not baseline:
     parts += [method(s) for s in ['    private static bool MustHold(', '    private static bool HoldIsCurrent(', '    private void RefuseAvoidedSquadGoal(', '    private void DropAvoidedMemberGoals(',
                                   '    private bool WaitsOutsideAvoidedArea(', '    private void HoldOutsideAvoidedArea(', '    private Waypoint HoldAt(',
-                                  '    private void SendOutFirst(', '    private void LeaveAvoidedArea(', '    private void ResumeAfterLeaving(']]
+                                  '    private void SendOutFirst(', '    private void LeaveAvoidedArea(', '    private void ResumeAfterLeaving(',
+                                  '    private void NoteInkHolds(', '    private static void DropEndedGoal(', '    private static void TakeSquadExit(']]
 header = '''using System;
 using System.Collections.Generic;
 using Orbit.Entities;
@@ -83,6 +84,7 @@ public class GotoObjectiveStrategy(WaypointSystem waypointSystem)
     private Range _scavSyntheticIdleDuration = new(65,65);
     private const int UnreachableBlacklistThreshold = 5;
     private void UpdateEmergencyExtract(Agent a) { }
+    public bool UpdateFinished(Squad squad, out int finished) { finished = UpdateAgents(squad, out _); return true; }
     public void Tick(Squad squad)
     {
         for (var pass = 0; pass < 1; pass++)
@@ -90,7 +92,7 @@ public class GotoObjectiveStrategy(WaypointSystem waypointSystem)
             var squadObjective = squad.Objective;
 '''
 if not baseline:
-    header += '            SendOutFirst(squad);\n'
+    header += '            NoteInkHolds(squad);\n            SendOutFirst(squad);\n'
     header += '            var escortingCorpse = squad.CorpseEscort.Maintain(squad, waypointSystem, SquadAnyMemberInCombat(squad));\n            if (TryContinueLootExtractSweep(squad)) return;\n'
     extract_start=source.index('            if (squad.ExtractRequested\n')
     extract_end=source.index('            // Opportunistic corpse interrupt:',extract_start)

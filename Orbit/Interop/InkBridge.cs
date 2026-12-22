@@ -1,11 +1,14 @@
 using System;
 using System.Reflection;
 using BepInEx.Bootstrap;
+using Orbit.Entities;
+using UnityEngine;
 
 namespace Orbit.Interop;
 
 /// <summary>
-/// Reads INK's public read API (<c>INK.Api.InkTelemetry</c> in INK.dll) by reflection, without a compile reference.
+/// Reads INK's public read API (<c>INK.Api.InkTelemetry</c> in INK.dll) by reflection, without a compile reference, and
+/// tells INK the goal of a bot (<c>INK.Api.InkErrands</c>).
 /// INK is resolved only once its plugin GUID is in <see cref="Chainloader.PluginInfos"/>. Every failure to resolve the
 /// API is logged once and the bridge then answers as if INK were absent. INK disables itself when SAIN is installed,
 /// and its API then answers false for every bot. Main thread only, queried after boot (never from a static constructor).
@@ -15,6 +18,13 @@ public static class InkBridge
     private const string InkGuid = "com.rootdarkarchon.ink";
     private const string TelemetryTypeName = "INK.Api.InkTelemetry";
     private const string UnassignedPersonality = "Unassigned";
+    private const string ErrandsTypeName = "INK.Api.InkErrands";
+    private const int ErrandKinds = 4;
+
+    private delegate bool InkPush<TKind>(string profileId, TKind kind, float x, float y, float z, float radius, float weight,
+        bool extractionRunning, bool alone);
+    private delegate bool ErrandPush(string profileId, byte kind, float x, float y, float z, float radius, float weight,
+        bool extractionRunning, bool alone);
 
     private static bool _resolved;
     private static Func<string, bool> _isInkBot;
@@ -24,6 +34,7 @@ public static class InkBridge
     private static bool _snapshotFaulted;
     private static Func<string, float[], int> _copyAvoidAreas;
     private static int _avoidAreaStride;
+    private static ErrandPush _pushErrand;
 
     /// <summary>True when the INK plugin is loaded and its API resolved.</summary>
     public static bool Loaded
@@ -43,6 +54,25 @@ public static class InkBridge
     {
         Resolve();
         return _isControlled != null && _isControlled(profileId);
+    }
+
+    /// <summary>True when the member is alive and INK steers it (INK's combat layer holds the bot).</summary>
+    internal static bool IsInkHeld(Agent agent)
+        => agent.Player?.HealthController is { IsAlive: true } && IsControlled(agent.Bot.ProfileId);
+
+    /// <summary>True when INK takes a bot's goal; false when INK is absent or has no such API.</summary>
+    internal static bool TakesErrands
+    {
+        get { Resolve(); return _pushErrand != null; }
+    }
+
+    /// <summary>Hands INK the goal of a bot (<c>InkErrandKind</c> as its byte). False when INK refused it.</summary>
+    internal static bool TryPushErrand(string profileId, byte kind, Vector3 point, float radius, float weight,
+        bool extractionRunning, bool alone)
+    {
+        Resolve();
+        return _pushErrand != null
+            && _pushErrand(profileId, kind, point.x, point.y, point.z, radius, weight, extractionRunning, alone);
     }
 
     /// <summary>
@@ -105,6 +135,7 @@ public static class InkBridge
             _personality = personality;
             Log.Always("INK detected - bot identification, combat layer and personality come from INK's read API");
             BindAvoidAreas(telemetry);
+            BindErrands(telemetry.Assembly);
         }
         catch (Exception ex)
         {
@@ -130,6 +161,32 @@ public static class InkBridge
         {
             Log.Always($"INK has no readable avoided areas, patrol goals are not kept out of them: {ex.GetType().Name}: {ex.Message}");
         }
+    }
+
+    // Bound on its own too: an INK without it keeps the rest of the bridge.
+    private static void BindErrands(Assembly ink)
+    {
+        try
+        {
+            var method = ink.GetType(ErrandsTypeName, true).GetMethod("TryPush", BindingFlags.Public | BindingFlags.Static)
+                ?? throw new MissingMethodException(ErrandsTypeName, "TryPush");
+            var adapt = typeof(InkBridge).GetMethod(nameof(Adapt), BindingFlags.NonPublic | BindingFlags.Static);
+            _pushErrand = (ErrandPush)adapt.MakeGenericMethod(method.GetParameters()[1].ParameterType)
+                .Invoke(null, new object[] { method });
+        }
+        catch (Exception ex)
+        {
+            Log.Always($"INK takes no goals, it does not learn where patrol was sending a bot: {ex.GetType().Name}: {ex.Message}");
+        }
+    }
+
+    // The kind is INK's own enum: its values are made once, so that a push allocates nothing.
+    private static ErrandPush Adapt<TKind>(MethodInfo method)
+    {
+        var push = (InkPush<TKind>)method.CreateDelegate(typeof(InkPush<TKind>));
+        var kinds = new TKind[ErrandKinds];
+        for (var i = 0; i < kinds.Length; i++) kinds[i] = (TKind)Enum.ToObject(typeof(TKind), i);
+        return (id, kind, x, y, z, radius, weight, running, alone) => push(id, kinds[kind], x, y, z, radius, weight, running, alone);
     }
 
     private static Func<string, bool> Bind(Type telemetry, string name)

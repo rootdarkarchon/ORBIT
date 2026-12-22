@@ -201,6 +201,12 @@ Walks keep out of the areas too. A way that crosses one goes round it; a bot sta
 
 An INK without avoided areas logs one line and ORBIT behaves as before.
 
+**The bot's goal.** ORBIT tells INK where it was sending each bot (on the way, on a post, or leaving the map) through `INK.Api.InkErrands`, whenever that changes and again when INK hands a bot back. A squadmate's position is never reported as a goal. An INK without it logs one line; everything below works either way.
+
+- While INK fights with a bot, ORBIT gives it no new goal, so it goes on where it was heading afterwards. A goal that someone else completed meanwhile is dropped. A squad that decides to extract gives that bot the exit as well, and its own emergency extraction still applies.
+- A bot that wants to extract for its own reasons (full of loot) helps a squadmate INK is fighting with first, and leaves once INK has handed everyone back. An emergency extraction leaves at once; a bot already counting down in an exit stays there.
+- A leader who leaves on its own hands the lead to a squadmate who stays.
+
 **Unavailable without SAIN:**
 
 - SAIN personalities (INK's replace them, see above).

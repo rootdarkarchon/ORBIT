@@ -341,7 +341,7 @@ internal sealed partial class CampPlan
         foreach (var pair in Slots)
         {
             var agent = pair.Key;
-            if (agent.Objective.Location == pair.Value)
+            if (!agent.InkHeld && agent.Objective.Location == pair.Value)
             {
                 agent.Objective.Location = null;
                 agent.Objective.SplinterParent = null;

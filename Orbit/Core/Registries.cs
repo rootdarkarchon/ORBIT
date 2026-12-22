@@ -143,9 +143,7 @@ public class SquadRegistry(SquadData squadData, StrategyManager strategyManager,
             // Reassign leader if we just removed it.
             if (agent != squad.Leader) return;
 
-            squad.Leader = squad.Members[^1];
-            squad.Leader.IsLeader = true;
-            Log.Debug($"{squad} assigned new leader {squad.Leader}");
+            Orbit.Tasks.SquadLead.Give(squad, Orbit.Tasks.SquadLead.Next(squad) ?? squad.Members[^1]);
             return;
         }
 

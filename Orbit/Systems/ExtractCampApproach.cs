@@ -183,7 +183,7 @@ internal sealed class ExtractCampApproach(MainObjective main) : IObjectiveWork
         foreach (var pair in _orders)
         {
             var member = pair.Key;
-            if (member.Objective.Location == pair.Value)
+            if (!member.InkHeld && member.Objective.Location == pair.Value)
             {
                 member.Objective.Location = null; member.Objective.SplinterParent = null;
                 member.Objective.Status = ObjectiveStatus.None; member.Guard.CoverPoint = null; member.Look.Target = null;

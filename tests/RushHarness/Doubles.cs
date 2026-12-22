@@ -200,6 +200,7 @@ namespace Orbit.Entities
     }
     public class Agent
     {
+        internal bool InkHeld;
         internal Queue<Orbit.Systems.UnlockedRoomSearch> UnlockedRooms;
         internal Orbit.Systems.SniperReturnRecovery SniperReturn;
         internal float NextSniperRelocationDiagnosticAt;

@@ -89,6 +89,7 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
             using var timing = PerformanceJournal.Measure(TransitionPhase.StrategySquad, "strategy-squad", this, squad.Id);
             var squadObjective = squad.Objective;
             squad.Avoid.Tick++;
+            NoteInkHolds(squad);
             SendOutFirst(squad);
             GhostNoiseInvestigation.Revalidate(squad, waypointSystem);
 
@@ -746,17 +747,13 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
     /// <summary>A rejoin waypoint is moved once the INK-held squadmate has moved this far from it.</summary>
     private const float InkRejoinRetargetDistanceSqr = 10f * 10f;
 
-    /// <summary>True when the member is alive and INK steers it (INK's combat layer holds the bot).</summary>
-    private static bool IsInkHeld(Agent agent)
-        => agent.Player?.HealthController is { IsAlive: true } && InkBridge.IsControlled(agent.Bot.ProfileId);
-
     private static bool AnyInkHeldMember(Squad squad)
     {
         if (squad.Size < 2) return false;
         for (var i = 0; i < squad.Members.Count; i++)
         {
             var m = squad.Members[i];
-            if (m != null && IsInkHeld(m)) return true;
+            if (m != null && InkBridge.IsInkHeld(m)) return true;
         }
         return false;
     }
@@ -774,7 +771,7 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
         for (var i = 0; i < squad.Members.Count; i++)
         {
             var m = squad.Members[i];
-            if (m == null || m == agent || !IsInkHeld(m)) continue;
+            if (m == null || m == agent || !InkBridge.IsInkHeld(m)) continue;
             var d = (m.Position - agent.Position).sqrMagnitude;
             if (d >= mateDistSqr) continue;
             mate = m;
@@ -867,7 +864,7 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
             var agent = squad.Members[i];
             var objective = agent.Objective;
             var goal = objective.Location;
-            if (!agent.IsActive || squad.CombatCallerMemberIdx == i || CorpseEscort.InFlight(agent)
+            if (!agent.IsActive || agent.InkHeld || squad.CombatCallerMemberIdx == i || CorpseEscort.InFlight(agent)
                 || squad.CorpseEscort.Owns(agent) || squad.BossLoot.Owns(agent) || squad.Camp.Owns(agent)
                 || squad.Camp.Approach?.Owns(agent) == true
                 || squad.Operation?.Owns(agent) == true || squad.Rush?.Owns(agent) == true
@@ -898,7 +895,7 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
         var objective = squad.Objective;
         if (objective.Location != null && AvoidAreas.Refuses(squad, objective.Location)) objective.Location = null;
         for (var i = 0; i < squad.Members.Count; i++)
-            if (IsInkHeld(squad.Members[i]))
+            if (InkBridge.IsInkHeld(squad.Members[i]))
             {
                 state.WaitSawInk = true;
                 return true;
@@ -958,6 +955,45 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
         Log.Debug($"{agent} avoided area: {(name == "AvoidExit" ? "leaving it to wait at" : "waiting at")} {state.StaySpot}, replaced {stored}");
     }
 
+    // Which members INK holds this tick: their goal is left alone by the dispatch and by every plan. A goal that ended
+    // meanwhile (somebody else took the loot) is dropped at the hand-back.
+    private void NoteInkHolds(Squad squad)
+    {
+        for (var i = 0; i < squad.Members.Count; i++)
+        {
+            var agent = squad.Members[i];
+            var held = InkBridge.IsInkHeld(agent);
+            if (agent.InkHeld && !held) DropEndedGoal(squad, agent);
+            agent.InkHeld = held;
+        }
+    }
+
+    private static void DropEndedGoal(Squad squad, Agent agent)
+    {
+        var objective = agent.Objective;
+        var goal = objective.Location;
+        // The squad's running goal is where he is wanted, done or not.
+        if (goal == null || goal == squad.Objective.Location || !Errands.Ended(squad, goal)) return;
+        objective.Location = null;
+        objective.SplinterParent = null;
+        objective.Status = ObjectiveStatus.None;
+        Log.Debug($"{agent} INK hand-back: dropped {goal}, it ended while he was held");
+    }
+
+    // The squad leaves the map: a member INK holds gets the exit too, so that he walks there once handed back.
+    private static void TakeSquadExit(Agent agent, Waypoint exit)
+    {
+        var objective = agent.Objective;
+        if (objective.Location == exit) return;
+        objective.Location = exit;
+        objective.SplinterParent = null;
+        objective.ArrivalPath = null;
+        objective.Status = ObjectiveStatus.None;
+        objective.ExfilOutsideTriggerSince = -1f;
+        objective.DispatchTime = Time.time;
+        agent.Guard.CoverPoint = null;
+    }
+
     // A bot inside an area whose goal has no free way from there walks out first, whoever gave it the goal. This is the
     // one step that sends it out and gives the goal back, before any plan, camp or sweep of the tick: those only ask.
     private void SendOutFirst(Squad squad)
@@ -966,14 +1002,14 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
         {
             var agent = squad.Members[i];
             // Where INK moved it, its stay is judged anew.
-            if (IsInkHeld(agent)) agent.Avoid.StayRevision = -1;
+            if (agent.InkHeld) agent.Avoid.StayRevision = -1;
             if (!AvoidAreas.LeavingFirst(squad, agent))
             {
-                if (agent.Avoid.LeftGoal != null) ResumeAfterLeaving(agent);
+                if (agent.Avoid.LeftGoal != null && !agent.InkHeld) ResumeAfterLeaving(agent);
                 continue;
             }
             // A fighting member keeps its own sequence, as in UpdateAgents.
-            if (!agent.IsActive || IsInkHeld(agent) || CorpseEscort.InFlight(agent) || squad.CombatCallerMemberIdx == i
+            if (!agent.IsActive || agent.InkHeld || CorpseEscort.InFlight(agent) || squad.CombatCallerMemberIdx == i
                 || squad.CombatCallerMemberIdx >= 0 && agent.Bot?.Memory is { HaveEnemy: true } or { IsUnderFire: true })
                 continue;
             LeaveAvoidedArea(squad, agent);
@@ -1160,15 +1196,17 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
             // A member ORBIT steers while a squadmate is INK-held. It is held below even when it is the combat
             // caller or still remembers an enemy: INK just handed it back, and the caller rule would otherwise
             // leave it on its stored objective.
-            var holdForInk = inkHeld && agent.IsActive && !IsInkHeld(agent);
+            var held = InkBridge.IsInkHeld(agent);
+            var holdForInk = inkHeld && agent.IsActive && !held;
 
             // Skip every member who is themselves engaged. The caller's objective is a virtual waypoint at his
             // own feet (realigning would "reach" it instantly then reassign forever), and any other in-combat
             // member has a live SAIN sequence we'd queue a stale destination behind. Only non-combat members
             // are eligible supporters.
-            if (squad.CombatCallerMemberIdx == i && !holdForInk) continue;
+            // One INK holds goes on: his emergency check and his own exit still run.
+            if (squad.CombatCallerMemberIdx == i && !holdForInk && !held) continue;
             var memberBot = agent.Bot;
-            if (squad.CombatCallerMemberIdx >= 0 && !holdForInk
+            if (squad.CombatCallerMemberIdx >= 0 && !holdForInk && !held
                 && memberBot?.Memory != null
                 && (memberBot.Memory.HaveEnemy || memberBot.Memory.IsUnderFire))
             {
@@ -1197,6 +1235,13 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
                 }
                 if (agent.SoloExtractTarget == null)
                     agent.SoloExtractTarget = waypointSystem.FindNearestEligibleExfil(squad, agent);
+                // A wish that can wait stays behind a mate INK holds; one already in the exit stays there.
+                if (holdForInk && !agent.SoloExtractIsEmergency && agentObjective.Status != ObjectiveStatus.Extracting
+                    && (agent.SoloExtractTarget != null || waypointSystem.ExfilSearchPending(squad, agent)))
+                {
+                    if (!CorpseEscort.InFlight(agent)) HoldForInkSquadmate(squad, agent);
+                    continue;
+                }
                 if (agent.SoloExtractTarget != null)
                 {
                     // Re-arm the move order rather than issuing it once: a SAIN-combat detour drops the
@@ -1217,8 +1262,17 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
                         agentObjective.SplinterParent = null;
                         agentObjective.Status = ObjectiveStatus.None;
                         agentObjective.DispatchTime = Time.time;
+                        if (agent.InkHoldWaypoint != null)
+                        {
+                            agent.InkHoldWaypoint = null;
+                            agent.Guard.CoverPoint = null;
+                        }
                         if (firstDispatch)
+                        {
                             Log.Info($"{agent} solo extract ({agent.SoloExtractReason}) → bee-lining to {agent.SoloExtractTarget}");
+                            // He goes: somebody who stays leads from now on.
+                            if (agent == squad.Leader && SquadLead.Next(squad) is { } next) SquadLead.Give(squad, next);
+                        }
                         else
                             Log.Debug($"{agent} solo extract re-arming bee-line to {agent.SoloExtractTarget} (was {prevStatus} — lost its move order)");
                     }
@@ -1230,6 +1284,14 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
                 // No eligible exfil, so drop the solo extract and rejoin the squad.
                 agent.SoloExtractRequested = false;
                 agent.SoloExtractReason = null;
+            }
+
+            // INK holds him: goal, claims and loot stay as they are, and he isn't finished.
+            if (held)
+            {
+                if (squad.ExtractRequested && squadObjective.Location is { Category: WaypointCategory.Exfil } exit)
+                    TakeSquadExit(agent, exit);
+                continue;
             }
 
             if (AvoidAreas.LeavingFirst(squad, agent)) continue; // it walks out first (SendOutFirst)
@@ -1250,7 +1312,7 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
             if (avoidWait)
             {
                 // No squad goal to align with; a loot session in progress finishes.
-                if (agent.IsActive && !IsInkHeld(agent) && !CorpseEscort.InFlight(agent)) HoldOutsideAvoidedArea(squad, agent);
+                if (agent.IsActive && !CorpseEscort.InFlight(agent)) HoldOutsideAvoidedArea(squad, agent);
                 continue;
             }
             // A bot walking out of an avoided area, or waiting for a refused squad goal to be replaced, keeps its hold
@@ -1713,6 +1775,8 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
             }
         }
 
+        // INK reads where each bot is being sent, after everything that could change it this tick.
+        for (var i = 0; i < squad.Members.Count; i++) Errands.Push(squad.Members[i]);
         return finishedCount;
     }
 

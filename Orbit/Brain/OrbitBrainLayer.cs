@@ -327,6 +327,8 @@ public class OrbitBrainLayer : CustomLayer
                 Log.Debug($"{_agent} stopping builtin bot mover");
                 mover.Stop();
                 _agent.IsActive = true;
+                // Handed back: INK reads the goal that counts from now on at once.
+                Orbit.Interop.Errands.Push(_agent);
             }
             else
             {

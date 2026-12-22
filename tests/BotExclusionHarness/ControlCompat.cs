@@ -15,6 +15,8 @@ namespace Orbit
 namespace Orbit.Interop
 {
     internal enum HandoffCapabilities { Recovery = 1 }
+    // The goal push at a hand-back; the errands themselves are covered by LootDispatchHarness.
+    internal static class Errands { internal static void Push(Orbit.Entities.Agent agent) { } }
     internal static class InkBridge
     {
         internal static readonly HashSet<string> InkBots = new();

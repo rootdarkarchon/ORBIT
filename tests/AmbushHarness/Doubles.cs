@@ -151,6 +151,7 @@ namespace Orbit.Entities
     }
     public class Agent
     {
+        internal bool InkHeld;
         public readonly List<int> OwnKillCorpseIds = new();
         public int Id;
         public Squad Squad;
