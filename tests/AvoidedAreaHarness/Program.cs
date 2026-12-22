@@ -298,6 +298,25 @@ foreach (var name in names)
             Check(!Pauses() && !AvoidAreas.WalkingThrough(squad), $"{row}: the area ends, the plan resumes");
         }
 
+// ---- Camps and ambushes ask one question, and the answer holds while the set of areas stays.
+foreach (var name in names)
+{
+    ResetBridge(ink: true);
+    var (squad, _, _) = Pair();
+    InkTelemetry.Personalities["bot0"] = name;
+    InkTelemetry.Areas["bot1"] = [250, 0, 150, 30, 3];
+    var bold = name is "Chad" or "GigaChad";
+    Vector3 inside = new(250, 0, 150), outside = new(350, 0, 150);
+    bool Avoided(Vector3 site) { Time.frameCount++; return WaypointSystem.SiteAvoided(squad, site); }
+    Check(Avoided(inside) == !bold && Avoided(inside) == !bold && !Avoided(outside), $"{name}: a site inside is not offered");
+    AvoidAreas.NoteNoWaySite(squad, outside);
+    Check(Avoided(outside) && Avoided(outside), $"{name}: a site no walk got to stays out");
+    InkTelemetry.Areas["bot1"] = [250, 0, 150, 31, 3];
+    Check(!Avoided(outside), $"{name}: a new set asks again");
+    InkTelemetry.Areas.Clear();
+    Check(!Avoided(inside), $"{name}: without areas every site is offered");
+}
+
 Console.WriteLine($"PASS {checks} avoided area checks (real bridge, squad areas, table and dispatcher)");
 
 // The harness assembly stands in for INK's: the bridge looks its API type up in the plugin's assembly.

@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using Orbit.Entities;
+using Orbit.Interop;
 using Orbit.Helpers;
 using Orbit.Navigation;
 using UnityEngine;
@@ -48,7 +49,7 @@ internal sealed class ExtractCampApproach(MainObjective main) : IObjectiveWork
         if (!ServerConfig.Ambush.Allows(squad.Leader?.BotCategory) || !ServerConfig.Ambush.Extracts.Enabled
             || !waypoints.IsAmbushSiteAvailable(main.CampSite, squad.Leader?.BotCategory))
             return Fail(squad, waypoints, "target unavailable");
-        if (!AmbushDirector.Available(squad))
+        if (!AmbushDirector.Available(squad) || WaypointSystem.SiteAvoided(squad, main.CampSite.Position))
         { Release(squad, waypoints); return false; }
         if (_actor == null || !squad.Members.Contains(_actor) || !_actor.IsActive || _actor.SoloExtractRequested)
         {
@@ -102,6 +103,12 @@ internal sealed class ExtractCampApproach(MainObjective main) : IObjectiveWork
             }
             if (_actor.Objective.Status == ObjectiveStatus.Failed)
             {
+                // No way past an avoided area is no failed leg.
+                if (AvoidAreas.Refuses(squad, _actor.Objective.Location))
+                {
+                    AvoidAreas.NoteNoWaySite(squad, main.CampSite.Position);
+                    Release(squad, waypoints); return false;
+                }
                 OperationRouteSearch.Remember(_approachHistory, _anchor);
                 ClearLeg(squad, waypoints); return Retry(squad, waypoints, "leg failed");
             }

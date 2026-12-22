@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Orbit.Entities;
+using Orbit.Interop;
 using Orbit.Helpers;
 using Orbit.Navigation;
 using Orbit.Settings;
@@ -99,7 +100,7 @@ internal sealed class CampFormationSearch : IFrameSearch, IDisposable
         {
             foreach (var cover in _waypoints.SearchAmbushCover(member, Site, rule, _occupied, _budget, _distanceMax))
             {
-                if (!cover.HasValue) { yield return true; continue; }
+                if (!cover.HasValue || AvoidAreas.MustLeave(Squad, cover.Value.Position)) { yield return true; continue; }
                 Positions.Add(member, cover.Value); _occupied.Add(cover.Value.Position);
                 hasCover |= cover.Value.Category != CoverCategory.None;
                 break;
@@ -118,7 +119,7 @@ internal sealed class CampFormationSearch : IFrameSearch, IDisposable
         {
             foreach (var cover in _waypoints.SearchAirdropApproach(member, Site, _occupied, budget))
             {
-                if (!cover.HasValue) { yield return true; continue; }
+                if (!cover.HasValue || AvoidAreas.MustLeave(Squad, cover.Value.Position)) { yield return true; continue; }
                 Positions.Add(member, cover.Value); canApproach = true; break;
             }
             if (!Positions.ContainsKey(member))

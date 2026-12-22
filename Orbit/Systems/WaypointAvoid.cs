@@ -82,6 +82,13 @@ public partial class WaypointSystem
     }
 
     /// <summary>
+    /// The one question a camp or ambush asks before it is offered and while it lasts. The answer holds until the set of
+    /// areas changes: its place lies inside and the leader doesn't walk through, or no walk got there.
+    /// </summary>
+    internal static bool SiteAvoided(Squad squad, Vector3 site)
+        => PlanPausesForAreas(squad, site) || AvoidAreas.NoWaySite(squad, site);
+
+    /// <summary>
     /// A plan pauses while a walk of its orders finds no way round, and while its step lies in an avoided area that the
     /// leader doesn't walk through. Asked of the step's own place: a paused plan has given its orders back. A mission
     /// that leaves the map never pauses.

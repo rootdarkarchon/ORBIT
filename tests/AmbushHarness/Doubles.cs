@@ -180,6 +180,8 @@ namespace Orbit.Systems
     public struct Cell { public List<Waypoint> Waypoints; public bool HasWaypoints => Waypoints.Count > 0; }
     public partial class WaypointSystem
     {
+        internal static System.Func<Vector3, bool> Avoided;
+        internal static bool SiteAvoided(Squad squad, Vector3 site) => Avoided?.Invoke(site) == true;
         internal Orbit.Sain.QuestMainPool BuildQuestDraw(Squad squad, List<Waypoint> points, ISet<int> reachable)
         {
             var pool = new Orbit.Sain.QuestMainPool(activeMultiplier: 4f);

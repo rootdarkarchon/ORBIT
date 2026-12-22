@@ -195,7 +195,7 @@ Walks keep out of the areas too. A way that crosses one goes round it; a bot sta
 
 - **Exits** are never refused. A bot heading for one (or on an extraction mission) goes round if it can and otherwise walks straight on. An area that holds the exit itself doesn't count.
 - **Missions, rushes, sniper spots and main-objective approaches** whose next step lies inside pause, unless the leader walks through for a quest spot (see the table); they go on when the areas change. Extraction missions never pause.
-- **Camps and ambushes** only ask about the way there: if the spot itself lies inside, the walk fails and the camp ends without counting against its objective, which may try again while the area lasts.
+- **Camps and ambushes** inside an area, or found without a way there, are not started, and a running one ends; this counts against no objective. They are considered again when the areas change. A leader who walks through for a quest spot does so for these too.
 
 An INK without avoided areas logs one line and ORBIT behaves as before.
 

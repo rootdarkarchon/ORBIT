@@ -11,6 +11,7 @@ namespace Orbit.Interop
     {
         internal static System.Func<Orbit.Navigation.Waypoint, bool> Refused;
         internal static bool StubWaiting;
+        internal static void NoteNoWaySite(Orbit.Entities.Squad squad, UnityEngine.Vector3 site) { }
         internal static bool Refuses(Orbit.Entities.Squad squad, Orbit.Navigation.Waypoint goal) => Refused?.Invoke(goal) == true;
         internal static bool IsWaitGoal(Orbit.Entities.Agent agent) => false;
         internal static bool Any(Orbit.Entities.Squad squad) => false;

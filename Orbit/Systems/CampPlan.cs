@@ -129,6 +129,7 @@ internal sealed partial class CampPlan
     internal bool Tick(Squad squad, WaypointSystem waypoints)
     {
         if (!Active) return false;
+        if (WaypointSystem.SiteAvoided(squad, Site.Position)) { End(squad, "avoided area"); return false; }
         PauseMission(squad);
         if (Site.Kind == CampSiteKind.Airdrop)
         {
@@ -166,7 +167,9 @@ internal sealed partial class CampPlan
             if (agent.Objective.Status == ObjectiveStatus.Failed)
             {
                 // A walk an avoided area leaves no way for is no failed route of the camp.
-                End(squad, AvoidAreas.Refuses(squad, agent.Objective.Location) ? "avoided area"
+                var avoided = AvoidAreas.Refuses(squad, agent.Objective.Location);
+                if (avoided) AvoidAreas.NoteNoWaySite(squad, Site.Position);
+                End(squad, avoided ? "avoided area"
                     : agent == Looter ? "airdrop loot failed" : "route failed or assignment changed");
                 return false;
             }

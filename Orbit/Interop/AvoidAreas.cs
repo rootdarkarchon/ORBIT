@@ -55,6 +55,9 @@ internal sealed class SquadAvoidState
     internal int? SweepLeftGoalId;
     /// <summary>Goals without a way past the areas, with the revision that was found under.</summary>
     internal readonly Dictionary<int, int> NoWayRound = new();
+    // Camp sites found without a way, for the set of areas they were found under.
+    internal readonly List<UnityEngine.Vector3> NoWaySites = new();
+    internal int NoWaySitesRevision = -1;
     internal int WaitRevision = -1;
     /// <summary>Counts the waits, so that each one chooses its places anew.</summary>
     internal int WaitId;
@@ -323,6 +326,23 @@ internal static class AvoidAreas
     internal static void NoteNoWayRound(Squad squad, int goalId)
     {
         if (Any(squad)) squad.Avoid.NoWayRound[goalId] = squad.Avoid.Revision;
+    }
+
+    internal static void NoteNoWaySite(Squad squad, Vector3 site)
+    {
+        if (!Any(squad)) return;
+        var state = squad.Avoid;
+        if (state.NoWaySitesRevision != state.Revision) state.NoWaySites.Clear();
+        state.NoWaySitesRevision = state.Revision;
+        state.NoWaySites.Add(site);
+    }
+
+    internal static bool NoWaySite(Squad squad, Vector3 site)
+    {
+        if (!Any(squad) || squad.Avoid.NoWaySitesRevision != squad.Avoid.Revision) return false;
+        for (var i = 0; i < squad.Avoid.NoWaySites.Count; i++)
+            if ((squad.Avoid.NoWaySites[i] - site).sqrMagnitude < 1f) return true;
+        return false;
     }
 
     /// <summary>Frees the goal for the whole squad until the set of areas changes.</summary>
