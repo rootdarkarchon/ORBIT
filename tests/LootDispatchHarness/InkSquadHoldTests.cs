@@ -396,8 +396,8 @@ static class InkSquadHoldTests
                     {
                         var m=s.Members[i];var goal=m.Objective.Location;
                         var where=$"run {run} phase {phase} tick {t}: {m} ";
-                        // A body a mate is owed is left to him: the others stand by without a goal, areas or not.
-                        var forMate=s.Objective.Location is { Category: WaypointCategory.Corpse } body && s.Members.Any(o=>o!=m && o.OwnKillCorpseIds.Contains(body.Id));
+                        // While the killer is at his own kill, the others stand by without a goal, areas or not.
+                        var forMate=s.Objective.Location is { Category: WaypointCategory.Corpse } body && s.Members.Any(o=>o!=m && o.OwnKillCorpseIds.Contains(body.Id) && o.Objective.Location==body);
                         noGoal[i]=goal!=null?0:forMate?noGoal[i]:noGoal[i]+1;
                         check(noGoal[i]<=PickTicks,where+$"has no goal and no wait; at {m.Position.x},{m.Position.z} holds={AvoidAreas.Holds(s,m.Position)} must={AvoidAreas.MustLeave(s,m.Position)} squad={s.Objective.Location}@{s.Objective.Location?.Position.x},{s.Objective.Location?.Position.z} refused={s.Objective.Location!=null&&AvoidAreas.Refuses(s,s.Objective.Location)} walk={s.Avoid.WalkGoalId} patrol={wp.Patrol?.Invoke(m)} status={s.Objective.Status}"+trace+" LOG "+string.Join("\n  ",Log.Messages.TakeLast(12))+$"\nescort={s.CorpseEscort.Active} looter={s.CorpseEscort.Looter} {s.CorpseEscort.Looter?.Objective.Status} mode={s.CorpseEscort.Mode}");
                         check(goal==null || m.InkHoldWaypoint==goal || m.Objective.Status==ObjectiveStatus.Looting || !AvoidAreas.Refuses(s,goal),where+$"is sent into an area, {goal} {m.Objective.Status} at {m.Position.x},{m.Position.z} squad={s.Objective.Location}@{s.Objective.Location?.Position.x},{s.Objective.Location?.Position.z} walk={s.Avoid.WalkGoalId} goalAt={goal?.Position.x},{goal?.Position.z} parent={m.Objective.SplinterParent}"+trace+" LOG "+string.Join("\n  ",Log.Messages.TakeLast(14))+$"\nescort={s.CorpseEscort.Active} looter={s.CorpseEscort.Looter} {s.CorpseEscort.Looter?.Objective.Status}");
