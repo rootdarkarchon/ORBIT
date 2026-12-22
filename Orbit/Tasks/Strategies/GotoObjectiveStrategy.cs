@@ -930,29 +930,31 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
     }
 
     /// <summary>
-    /// Keeps a member with nothing to walk to (a waiting squad's, or one without a goal of its own) where it is, on the
-    /// same kind of virtual goal as the INK squad hold. One that stands inside an avoided area first walks to the nearest
-    /// point outside that has a free way; without one it holds.
+    /// Keeps a member with nothing to walk to (a waiting squad's, or one without a goal of its own) on the same kind of
+    /// virtual goal as the INK squad hold. One inside an avoided area walks the way out that keeps it farthest from the
+    /// danger; where every way leads past the man, or it stands outside already, it takes cover and watches
+    /// (<see cref="AvoidExit"/>).
     /// </summary>
     private void HoldOutsideAvoidedArea(Squad squad, Agent agent)
     {
         var state = agent.Avoid;
         var held = HoldIsCurrent(squad, agent);
-        if (held && state.ExitCandidate < 0) return;
-        // A way out still being looked for is looked for on: a new squad goal doesn't start it over.
-        if (!held && !(state.ExitCandidate >= 0 && state.HoldRevision == squad.Avoid.Revision))
-            state.ExitCandidate = AvoidAreas.Holds(squad, agent.Position) ? 0 : -1;
-        var found = AvoidExit.TryFind(squad, agent, out var spot);
-        if (held && !found) return;
+        // Judged anew when the set of areas changes, or when the bot was elsewhere meanwhile.
+        var anew = state.StayRevision != squad.Avoid.Revision
+                   || agent.Objective.Location != state.WaitHold && (agent.Position - state.StayFrom).sqrMagnitude > 9f;
+        if (anew) AvoidExit.Begin(squad, agent);
+        var moved = AvoidExit.Step(squad, agent, held && agent.Objective.Status == ObjectiveStatus.Finished, waypointSystem);
+        if (held && !moved && !anew) return;
+        var name = state.Stay == StayPhase.WalkingOut ? "AvoidExit" : "AvoidWait";
         var stored = agent.Objective.Location;
         if (stored != null) waypointSystem.ReleaseClaim(stored.Id, agent.Id);
         waypointSystem.CancelMemberAccess(agent);
-        state.WaitHold = HoldAt(agent, spot, found ? "AvoidExit" : "AvoidWait");
+        state.WaitHold = HoldAt(agent, state.StaySpot, name);
         state.HoldWait = squad.Avoid.WaitId;
         state.HoldRevision = squad.Avoid.Revision;
         state.HoldGoal = squad.Objective.Location?.Id;
         agent.InkHoldRejoin = false;
-        Log.Debug($"{agent} avoided area: {(found ? "leaving it to wait at" : "waiting at")} {spot}, replaced {stored}");
+        Log.Debug($"{agent} avoided area: {(name == "AvoidExit" ? "leaving it to wait at" : "waiting at")} {state.StaySpot}, replaced {stored}");
     }
 
     // A bot inside an area whose goal has no free way from there walks out first, whoever gave it the goal. This is the
@@ -962,6 +964,8 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
         for (var i = 0; i < squad.Members.Count; i++)
         {
             var agent = squad.Members[i];
+            // Where INK moved it, its stay is judged anew.
+            if (IsInkHeld(agent)) agent.Avoid.StayRevision = -1;
             if (!AvoidAreas.LeavingFirst(squad, agent))
             {
                 if (agent.Avoid.LeftGoal != null) ResumeAfterLeaving(agent);
@@ -998,7 +1002,7 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
         var goal = state.LeftGoal;
         state.LeftGoal = null;
         // Out is out: a later step back inside is judged by its own walk.
-        state.LeaveFirst = -1;
+        state.LeaveFirst = state.StayRevision = -1;
         var objective = agent.Objective;
         // Someone else chose meanwhile.
         if (objective.Location != state.WaitHold)

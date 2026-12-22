@@ -16,8 +16,19 @@ internal sealed class AgentAvoidState
     internal float[] Areas;
     /// <summary>The virtual goal this bot waits at; current only while it is the bot's goal and hold waypoint.</summary>
     internal Waypoint WaitHold;
-    /// <summary>Next way out to try while standing inside an area; -1 once settled.</summary>
-    internal int ExitCandidate = -1;
+    // The stay (AvoidExit): judged once from StayFrom for the set of StayRevision.
+    internal StayPhase Stay;
+    internal int StayRevision = -1;
+    internal Vector3 StayFrom, StaySpot;
+    /// <summary>Next way out to ask.</summary>
+    internal int ExitCandidate;
+    internal Vector3 BestWay;
+    internal bool HasBestWay, InCover;
+    internal int BestDepth, WaysTried, CoverNext;
+    internal float BestLength, ClosestPass;
+    internal List<CoverPoint> Covers;
+    /// <summary>Where the man would come from.</summary>
+    internal Vector3? Watch;
     /// <summary>The squad's wait, set of areas and goal <see cref="WaitHold"/> was chosen under.</summary>
     internal int HoldWait, HoldRevision;
     internal int? HoldGoal;
@@ -34,6 +45,34 @@ internal sealed class AgentAvoidState
     internal Waypoint LeftGoal, LeftSplinterParent;
     /// <summary>Set of areas under which no way to the INK-held mate keeps out.</summary>
     internal int NoRejoin = -1;
+}
+
+/// <summary>Where the stay of a bot stands that has to wait, or has to leave an area first.</summary>
+internal enum StayPhase
+{
+    /// <summary>Inside: asking the ways out.</summary>
+    WaysOut,
+    WalkingOut,
+    /// <summary>No way out, or outside already: asking where the man would come from.</summary>
+    ComeFrom,
+    Cover,
+    ToCover,
+    /// <summary>In cover: asking once more where he would come from.</summary>
+    LookAgain,
+    Stands,
+}
+
+/// <summary>What a way out of the areas is worth.</summary>
+internal struct WayOut
+{
+    /// <summary>How far it gets into the areas: the greatest radius less nearest pass.</summary>
+    internal float Depth;
+    /// <summary>It passes a centre nearer than INK allows, and nearer than the bot stands now.</summary>
+    internal bool PastTheMan;
+    /// <summary>The nearest it passes such a centre.</summary>
+    internal float Nearest;
+    /// <summary>It comes nowhere nearer than the bot stands and enters no other area: no better one is looked for.</summary>
+    internal bool AtOnce;
 }
 
 /// <summary>A squad's view of its members' avoided areas and what it decided about them.</summary>
@@ -89,8 +128,10 @@ internal sealed class SquadAvoidState
 /// </summary>
 internal static class AvoidAreas
 {
-    /// <summary>Floats ORBIT keeps per area: x, y, z, radius, storey half height.</summary>
-    internal const int Floats = 5;
+    /// <summary>
+    /// Floats ORBIT keeps per area: x, y, z, radius, storey half height, and how near its centre a way out may pass.
+    /// </summary>
+    internal const int Floats = 6;
     private const int MaxAreas = 16;
 
     private static float[] _copy = [];
@@ -211,6 +252,98 @@ internal static class AvoidAreas
             }
         }
         return deepest >= 0f;
+    }
+
+    /// <summary>The centre of the area whose edge is nearest, or that the position is deepest in.</summary>
+    internal static bool Nearest(Squad squad, Vector3 position, out Vector3 centre)
+    {
+        centre = default;
+        if (!Any(squad)) return false;
+        var deepest = float.NegativeInfinity;
+        for (var i = 0; i < squad.Members.Count; i++)
+        {
+            var member = squad.Members[i];
+            if (!Living(member)) continue;
+            var areas = member.Avoid.Areas;
+            for (var a = 0; a < member.Avoid.Count; a++)
+            {
+                var at = a * Floats;
+                var x = position.x - areas[at];
+                var z = position.z - areas[at + 2];
+                var depth = areas[at + 3] - Mathf.Sqrt(x * x + z * z);
+                if (depth <= deepest) continue;
+                deepest = depth;
+                centre = new Vector3(areas[at], areas[at + 1], areas[at + 2]);
+            }
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// A way out of the areas, judged over the parts of it that lie within an area's storey.
+    /// </summary>
+    internal static WayOut JudgeWay(Squad squad, Vector3 start, Vector3[] corners)
+    {
+        var way = new WayOut { AtOnce = true, Nearest = float.PositiveInfinity };
+        for (var i = 0; i < squad.Members.Count; i++)
+        {
+            var member = squad.Members[i];
+            if (!Living(member)) continue;
+            var areas = member.Avoid.Areas;
+            for (var a = 0; a < member.Avoid.Count; a++)
+            {
+                var at = a * Floats;
+                var nearest = PassDistance(start, corners, areas, at);
+                if (float.IsPositiveInfinity(nearest)) continue;
+                var x = start.x - areas[at];
+                var z = start.z - areas[at + 2];
+                var stands = Mathf.Sqrt(x * x + z * z);
+                way.Depth = Mathf.Max(way.Depth, areas[at + 3] - nearest);
+                // A bot that stands this near already is at the place itself: any way is better than staying.
+                if (nearest < areas[at + 5] && stands >= areas[at + 5])
+                {
+                    way.PastTheMan = true;
+                    way.Nearest = Mathf.Min(way.Nearest, nearest);
+                }
+                // A metre of give, as INK has when it leaves a grenade.
+                if (Inside(areas, at, start, 0f) ? nearest < stands - 1f : areas[at + 3] - nearest > 1f) way.AtOnce = false;
+            }
+        }
+        return way;
+    }
+
+    // The smallest flat distance to the area's centre over the parts of the way within its storey.
+    private static float PassDistance(Vector3 start, Vector3[] corners, float[] areas, int at)
+    {
+        var centre = new Vector3(areas[at], areas[at + 1], areas[at + 2]);
+        var half = areas[at + 4];
+        var best = float.PositiveInfinity;
+        var from = start - centre;
+        foreach (var corner in corners)
+        {
+            var to = corner - centre;
+            var segment = to - from;
+            float enter = 0f, leave = 1f;
+            if (Mathf.Abs(segment.y) > .001f)
+            {
+                var low = (-half - from.y) / segment.y;
+                var high = (half - from.y) / segment.y;
+                enter = Mathf.Max(0f, Mathf.Min(low, high));
+                leave = Mathf.Min(1f, Mathf.Max(low, high));
+            }
+            else if (Mathf.Abs(from.y) > half) leave = -1f;
+            if (enter <= leave)
+            {
+                var length = segment.x * segment.x + segment.z * segment.z;
+                var t = length > .000001f ? -(from.x * segment.x + from.z * segment.z) / length : 0f;
+                t = Mathf.Max(enter, Mathf.Min(leave, t));
+                var x = from.x + segment.x * t;
+                var z = from.z + segment.z * t;
+                best = Mathf.Min(best, Mathf.Sqrt(x * x + z * z));
+            }
+            from = to;
+        }
+        return best;
     }
 
     /// <summary>
@@ -397,6 +530,13 @@ internal static class AvoidAreas
     internal static bool IsWaitGoal(Agent agent)
         => agent.Avoid.WaitHold != null && agent.Objective.Location == agent.Avoid.WaitHold;
 
+    /// <summary>Where a waiting bot looks for the man, once that is known.</summary>
+    internal static Vector3? WatchPoint(Agent agent) => IsWaitGoal(agent) ? agent.Avoid.Watch : null;
+
+    // No way led out: the bot stays in the area.
+    private static bool WaitsInside(Agent agent)
+        => IsWaitGoal(agent) && agent.Avoid.Stay > StayPhase.WalkingOut && Holds(agent.Squad, agent.Position);
+
     /// <summary>What the areas did to this bot's goal, for telemetry; empty for nothing.</summary>
     internal static string Effect(Agent agent)
     {
@@ -405,6 +545,7 @@ internal static class AvoidAreas
         var state = squad.Avoid;
         var goal = agent.Objective.Location;
         if (goal?.Category == WaypointCategory.Exfil) return Holds(squad, goal.Position) ? "LeavesMap" : "";
+        if (WaitsInside(agent)) return "WaitsInside";
         if (state.WaitRevision == state.Revision) return "Waits";
         if (goal == null) return "";
         if (state.WalkGoalId == goal.Id && state.WalkRevision == state.Revision) return "WalksThrough";

@@ -272,7 +272,9 @@ public class GotoObjectiveAction(AgentData dataset, MovementSystem movementSyste
                     var destination = objective.Location.Category == WaypointCategory.Exfil
                         ? objective.Location.ExfilInteriorPosition ?? objective.Location.Position
                         : goalPosition;
-                    movementSystem.MoveToByPath(agent, destination, sprint: shouldSprint, styledTravel: true);
+                    // A wait's way out was judged: a plain walk to the same point, not one that picks another route.
+                    movementSystem.MoveToByPath(agent, destination, sprint: shouldSprint,
+                        styledTravel: !Orbit.Interop.AvoidAreas.IsWaitGoal(agent));
                     objective.Status = ObjectiveStatus.Moving;
                     break;
                 case ObjectiveStatus.Moving:

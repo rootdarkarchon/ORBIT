@@ -189,7 +189,9 @@ This fork (branch `ink`) also runs without SAIN, next to [INK](https://github.co
 | Body, airdrop, the squad's rich loot area | as for a quest spot | as for a quest spot |
 | Any other crate or patrol spot | GigaChad walks through; the others go there | Chad, Wreckless, GigaChad walk through; the others wait |
 
-A waiting squad stands where it is (a bot inside the area first walks out of it) until the areas change, it wants to extract, or INK takes a bot; then it looks for something free again.
+A waiting squad takes cover where it stands (a bot inside the area first walks out of it) until the areas change, it wants to extract, or INK takes a bot; then it looks for something free again.
+
+A bot that walks out takes the way that keeps it farthest from the danger, even if that leads towards it for a few metres. It stays inside only when every way leads within a few metres of the place. A bot that stays, or waits outside, takes cover on the side the enemy would come from, crouches and watches that way; it does not try again until the areas change or INK takes it.
 
 Walks keep out of the areas too. A way that crosses one goes round it; a bot standing inside first walks out when its way would lead closer to the centre. Without a way round, the goal is dropped, without counting as a failure. Cover, surgery and loot-approach walks just don't start.
 

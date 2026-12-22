@@ -80,7 +80,7 @@ namespace INK.Api
     // INK's read API as ORBIT sees it by reflection.
     public static class InkTelemetry
     {
-        public static int Stride = 5;
+        public static int Stride = 6;
         public static readonly Dictionary<string, float[]> Areas = new();
         public static readonly Dictionary<string, string> Personalities = new();
         public static bool IsInkBot(string id) => Personalities.ContainsKey(id);
@@ -328,3 +328,5 @@ namespace Orbit.Interop
         }
     }
 }
+
+namespace Orbit.Navigation { public struct CoverPoint { } }

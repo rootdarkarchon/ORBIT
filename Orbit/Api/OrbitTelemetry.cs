@@ -166,7 +166,8 @@ public static class OrbitTelemetry
             category = agent.Squad?.ConsecutiveDispatchFailures > 0 ? "NoReachableObjective" :
                 Orbit.Systems.WaypointSystem.EngagedLootSweep(agent.Squad) != null ? "SelectingLoot" : "AwaitingObjective";
         var avoidChoice = Orbit.Interop.AvoidAreas.Effect(agent);
-        if (Orbit.Interop.AvoidAreas.IsWaitGoal(agent) && avoidChoice == "Waits") category = "WaitingOutsideAvoidedArea";
+        if (avoidChoice == "WaitsInside") category = "WaitingInsideAvoidedArea";
+        else if (Orbit.Interop.AvoidAreas.IsWaitGoal(agent) && avoidChoice == "Waits") category = "WaitingOutsideAvoidedArea";
         var x = loc?.Position.x ?? 0f;
         var y = loc?.Position.y ?? 0f;
         var z = loc?.Position.z ?? 0f;
@@ -354,7 +355,7 @@ public class OrbitBotObjective
     public float ObjectiveZ;
     /// <summary>Non-empty only when the squad has flipped ExtractRequested.</summary>
     public string ExtractReason;
-    /// <summary>What an avoided area (INK) did to the goal: empty, "Waits", "WalksThrough", "GoesFarther" or
+    /// <summary>What an avoided area (INK) did to the goal: empty, "Waits", "WaitsInside", "WalksThrough", "GoesFarther" or
     /// "LeavesMap" (the goal is an exit inside one).</summary>
     public string AvoidChoice;
 }

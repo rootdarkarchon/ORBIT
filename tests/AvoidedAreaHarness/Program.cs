@@ -21,7 +21,7 @@ void ResetBridge(bool ink)
         if (!field.IsLiteral && !field.IsInitOnly) field.SetValue(null, field.FieldType.IsValueType ? Activator.CreateInstance(field.FieldType) : null);
     Chainloader.PluginInfos.Clear();
     if (ink) Chainloader.PluginInfos["com.rootdarkarchon.ink"] = new PluginInfo { Instance = new InkTelemetryMarker() };
-    InkTelemetry.Stride = 5;
+    InkTelemetry.Stride = 6;
     InkTelemetry.Areas.Clear();
     InkTelemetry.Personalities.Clear();
     Log.Always_.Clear();
@@ -32,7 +32,7 @@ ResetBridge(ink: false);
 Check(InkBridge.AvoidAreaStride == 0 && InkBridge.CopyAvoidAreas("a", new float[5]) == 0 && Log.Always_.Count == 0,
     "without INK there are no areas and no log line");
 ResetBridge(ink: true);
-Check(InkBridge.AvoidAreaStride == 5, "INK with the members is read");
+Check(InkBridge.AvoidAreaStride == 6, "INK with the members is read");
 ResetBridge(ink: true);
 Check(InkBridge.Loaded, "INK resolved");
 Log.Always_.Clear();
@@ -58,20 +58,20 @@ InkTelemetry.Stride = 7;
 {
     var (squad, leader, mate) = Pair();
     Time.frameCount++;
-    InkTelemetry.Areas["bot0"] = [0, 0, 0, 30, 3, 99, 99, 100, 0, 0, 10, 3, 99, 99];
+    InkTelemetry.Areas["bot0"] = [0, 0, 0, 30, 3, 6, 99, 100, 0, 0, 10, 3, 6, 99];
     Check(AvoidAreas.Holds(squad, new(10, 0, 0)) && AvoidAreas.Holds(squad, new(105, 0, 0)), "both areas hold, extra floats skipped");
     Check(AvoidAreas.Holds(squad, new(30, 0, 0)) && !AvoidAreas.Holds(squad, new(30.1f, 0, 0)), "the radius is the edge");
     Check(AvoidAreas.Holds(squad, new(0, -3, 0)) && !AvoidAreas.Holds(squad, new(0, 3.1f, 0)), "a storey above is not held");
     var revision = squad.Avoid.Revision;
     Time.frameCount++;
-    InkTelemetry.Areas["bot0"] = [100, 0, 0, 10, 3, 1, 1, 0, 0, 0, 30, 3, 1, 1];
+    InkTelemetry.Areas["bot0"] = [100, 0, 0, 10, 3, 6, 1, 0, 0, 0, 30, 3, 6, 1];
     Check(AvoidAreas.Any(squad) && squad.Avoid.Revision == revision, "the same areas in another order are the same set");
     Time.frameCount++;
-    InkTelemetry.Areas["bot0"] = [0, 0, 0, 30, 3, 1, 1];
+    InkTelemetry.Areas["bot0"] = [0, 0, 0, 30, 3, 6, 1];
     Check(AvoidAreas.Any(squad) && squad.Avoid.Revision == revision + 1 && !AvoidAreas.Holds(squad, new(105, 0, 0)), "a set that shrank changes");
     Time.frameCount++;
     InkTelemetry.Areas.Clear();
-    InkTelemetry.Areas["bot1"] = [200, 0, 0, 30, 3, 0, 0];
+    InkTelemetry.Areas["bot1"] = [200, 0, 0, 30, 3, 6, 0];
     Check(AvoidAreas.Holds(squad, new(200, 0, 0)), "a mate's area holds for the squad");
     mate.Bot.IsDead = true;
     Time.frameCount++;
@@ -105,7 +105,7 @@ foreach (var (kind, cells) in table)
     ResetBridge(ink: true);
     var (squad, _, _) = Pair();
     InkTelemetry.Personalities["bot0"] = personality;
-    InkTelemetry.Areas["bot1"] = [250, 0, 150, 30, 3];
+    InkTelemetry.Areas["bot1"] = [250, 0, 150, 30, 3, 6];
     var wp = new WaypointSystem { Roams = roams };
     return (wp, squad, wp.Add(1, 250, 150, category));
 }
@@ -156,7 +156,7 @@ foreach (var (kind, cells) in table)
 {
     var (wp, squad, behind) = Search("GigaChad");
     Check(Run(wp, squad) == behind, "walks through");
-    InkTelemetry.Areas["bot0"] = [800, 0, 800, 30, 3];
+    InkTelemetry.Areas["bot0"] = [800, 0, 800, 30, 3, 6];
     Time.frameCount++;
     Check(AvoidAreas.Refuses(squad, behind), "a new area asks again");
 }
@@ -206,7 +206,7 @@ foreach (var (personality, goes) in new[] { ("Normal", false), ("GigaChad", true
     ResetBridge(ink: true);
     var (squad, _, _) = Pair();
     InkTelemetry.Personalities["bot0"] = personality;
-    InkTelemetry.Areas["bot0"] = [350, 0, 150, 30, 3];
+    InkTelemetry.Areas["bot0"] = [350, 0, 150, 30, 3, 6];
     var wp = new WaypointSystem { Roams = false };
     var body = wp.Add(5, 350, 150, WaypointCategory.Corpse);
     wp.CorpseOfSquad(body.Id, squad.Id);
@@ -220,7 +220,7 @@ foreach (var (personality, goes) in new[] { ("Normal", false), ("GigaChad", true
     ResetBridge(ink: true);
     var (squad, _, _) = Pair();
     InkTelemetry.Personalities["bot0"] = "Normal";
-    InkTelemetry.Areas["bot0"] = [450, 0, 450, 30, 3];
+    InkTelemetry.Areas["bot0"] = [450, 0, 450, 30, 3, 6];
     var wp = new WaypointSystem();
     wp.Add(1, 450, 450);
     Check(Run(wp, squad) == null && AvoidAreas.Waiting(squad), "the far search met only an avoided goal: the squad waits for it");
@@ -244,11 +244,11 @@ foreach (var (personality, goes) in new[] { ("Normal", false), ("GigaChad", true
         throw new Exception("patrol did not finish");
     }
     Time.time += 10;
-    InkTelemetry.Areas["bot0"] = [150, 0, 150, 60, 3];
+    InkTelemetry.Areas["bot0"] = [150, 0, 150, 60, 3, 6];
     NavMesh.PathTargets.Clear();
     Check(Patrol() == null && NavMesh.PathTargets.Count == 0, "deep inside an area no point is offered and no path asked");
     Time.time += 10;
-    InkTelemetry.Areas["bot0"] = [170, 0, 150, 25, 3];
+    InkTelemetry.Areas["bot0"] = [170, 0, 150, 25, 3, 6];
     Time.frameCount++;
     var found = Patrol();
     Check(found != null && !AvoidAreas.Holds(squad, found.Position), "at its edge only points outside are offered");
@@ -264,7 +264,7 @@ foreach (var (personality, goes) in new[] { ("Normal", false), ("GigaChad", true
     wp.Add(2, 410, 410, WaypointCategory.Quest);
     Time.frameCount++;
     Check(!wp.MainApproachAvoided(squad, main), "no area, no pause");
-    InkTelemetry.Areas["bot0"] = [450, 0, 450, 30, 3];
+    InkTelemetry.Areas["bot0"] = [450, 0, 450, 30, 3, 6];
     Time.frameCount++;
     Check(wp.MainApproachAvoided(squad, main) && !wp.TryMainApproachDestination(squad, main, out _), "every place avoided pauses it");
     wp.Add(3, 405, 405);
@@ -279,7 +279,7 @@ foreach (var name in names)
             ResetBridge(ink: true);
             var (squad, _, _) = Pair();
             InkTelemetry.Personalities["bot0"] = name;
-            InkTelemetry.Areas["bot1"] = [250, 0, 150, 30, 3];
+            InkTelemetry.Areas["bot1"] = [250, 0, 150, 30, 3, 6];
             var step = new Vector3(inside ? 250 : 350, 0, 150);
             var bold = name is "Chad" or "GigaChad";
             bool Pauses()
@@ -311,7 +311,7 @@ foreach (var name in new[] { "Average", "Chad" })
     ResetBridge(ink: true);
     var (squad, leader, mate) = Pair();
     InkTelemetry.Personalities["bot0"] = name;
-    InkTelemetry.Areas["bot1"] = [250, 0, 150, 30, 3];
+    InkTelemetry.Areas["bot1"] = [250, 0, 150, 30, 3, 6];
     var bold = name == "Chad";
     Vector3 outside = new(350, 0, 150);
     Time.frameCount++;
@@ -350,14 +350,14 @@ foreach (var name in names)
     ResetBridge(ink: true);
     var (squad, _, _) = Pair();
     InkTelemetry.Personalities["bot0"] = name;
-    InkTelemetry.Areas["bot1"] = [250, 0, 150, 30, 3];
+    InkTelemetry.Areas["bot1"] = [250, 0, 150, 30, 3, 6];
     var bold = name is "Chad" or "GigaChad";
     Vector3 inside = new(250, 0, 150), outside = new(350, 0, 150);
     bool Avoided(Vector3 site) { Time.frameCount++; return WaypointSystem.SiteAvoided(squad, site); }
     Check(Avoided(inside) == !bold && Avoided(inside) == !bold && !Avoided(outside), $"{name}: a site inside is not offered");
     AvoidAreas.NoteNoWaySite(squad, outside);
     Check(Avoided(outside) && Avoided(outside), $"{name}: a site no walk got to stays out");
-    InkTelemetry.Areas["bot1"] = [250, 0, 150, 31, 3];
+    InkTelemetry.Areas["bot1"] = [250, 0, 150, 31, 3, 6];
     Check(!Avoided(outside), $"{name}: a new set asks again");
     InkTelemetry.Areas.Clear();
     Check(!Avoided(inside), $"{name}: without areas every site is offered");

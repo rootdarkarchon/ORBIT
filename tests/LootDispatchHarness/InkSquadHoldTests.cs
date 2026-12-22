@@ -294,9 +294,9 @@ static class InkSquadHoldTests
     // One pick interval: the tick that drops a goal and the tick that picks the next.
     const int ExitWays=16; // eight bearings on two rings
     const int PickTicks=2;
-    // Ten ways per bot and one path query per frame for all: with a tick per bot and way, the longest a bot may stand
+    // Sixteen ways per bot and one path query per frame for all: with a tick per bot and way, the longest a bot may stand
     // inside without walking out while ways are still being tried.
-    const int WaysPerBot=10;
+    const int WaysPerBot=ExitWays+1; // and where the man would come from
 
     // In a phase of 60 ticks (30 s of test time): how often a bot may be given another goal, and how many path
     // queries the squad may make for each of its bots.
@@ -402,7 +402,7 @@ static class InkSquadHoldTests
                         check(noGoal[i]<=PickTicks,where+$"has no goal and no wait; at {m.Position.x},{m.Position.z} holds={AvoidAreas.Holds(s,m.Position)} must={AvoidAreas.MustLeave(s,m.Position)} squad={s.Objective.Location}@{s.Objective.Location?.Position.x},{s.Objective.Location?.Position.z} refused={s.Objective.Location!=null&&AvoidAreas.Refuses(s,s.Objective.Location)} walk={s.Avoid.WalkGoalId} patrol={wp.Patrol?.Invoke(m)} status={s.Objective.Status}"+trace+" LOG "+string.Join("\n  ",Log.Messages.TakeLast(12))+$"\nescort={s.CorpseEscort.Active} looter={s.CorpseEscort.Looter} {s.CorpseEscort.Looter?.Objective.Status} mode={s.CorpseEscort.Mode}");
                         check(goal==null || m.InkHoldWaypoint==goal || m.Objective.Status==ObjectiveStatus.Looting || !AvoidAreas.Refuses(s,goal),where+$"is sent into an area, {goal} {m.Objective.Status} at {m.Position.x},{m.Position.z} squad={s.Objective.Location}@{s.Objective.Location?.Position.x},{s.Objective.Location?.Position.z} walk={s.Avoid.WalkGoalId} goalAt={goal?.Position.x},{goal?.Position.z} parent={m.Objective.SplinterParent}"+trace+" LOG "+string.Join("\n  ",Log.Messages.TakeLast(14))+$"\nescort={s.CorpseEscort.Active} looter={s.CorpseEscort.Looter} {s.CorpseEscort.Looter?.Objective.Status}");
                         var walks=goal!=null && m.Objective.Status!=ObjectiveStatus.Finished && !AvoidAreas.Holds(s,goal.Position);
-                        var tried=goal!=null && goal==m.Avoid.WaitHold && m.Avoid.ExitCandidate<0;
+                        var tried=goal!=null && goal==m.Avoid.WaitHold && m.Avoid.Stay>StayPhase.WalkingOut;
                         // A loot session finishes where it is.
                         var must=m.Objective.Status!=ObjectiveStatus.Looting && AvoidAreas.MustLeave(s,m.Position);
                         if(goal!=last[i]){if(t>0)changes[i]++;last[i]=goal;}
@@ -495,7 +495,7 @@ static class InkSquadHoldTests
             var hold=s.Members[0].Objective.Location;
             for(var i=0;i<20;i++)Tick(st,s);
             check(wp.Requests==1 && s.Members[0].Objective.Location==hold && Uncounted(s),"the wait is kept without asking again and counts nothing");
-            check(UnityEngine.AI.NavMesh.PathCalls==0,"holding outside asks for no path");
+            check(UnityEngine.AI.NavMesh.PathCalls==2,"outside, each bot asks once where the man would come from");
 
             InkBridge.Areas["p1"]=Area(-200);var next=Point(706,WaypointCategory.ContainerLoot,50);
             wp.OnRequest=squad=>next;Tick(st,s);
@@ -522,9 +522,21 @@ static class InkSquadHoldTests
         }
         {
             var(s,wp,st,anchor)=Waits(10);UnityEngine.AI.NavMesh.Reachable=(a,b)=>false;
-            for(var i=0;i<30;i++)Tick(st,s);
+            for(var i=0;i<40;i++)Tick(st,s);
             check(s.Members.All(m=>m.Objective.Location.Name=="AvoidWait" && Same(m.Objective.Location.Position,m.Position))
-                && UnityEngine.AI.NavMesh.PathCalls==20 && Uncounted(s),"without a way out the bot holds in place after trying each bearing and reach once");
+                && UnityEngine.AI.NavMesh.PathCalls==2*(ExitWays+1) && Uncounted(s),"without a way out the bot holds in place after trying each bearing and reach once, and where the man would come from once");
+        }
+        {
+            // A bot that stays is judged anew when the set changes, not before.
+            var(s,wp,st,anchor)=Waits(10);UnityEngine.AI.NavMesh.Reachable=(a,b)=>false;
+            for(var i=0;i<40;i++)Tick(st,s);
+            var asked=UnityEngine.AI.NavMesh.PathCalls;
+            UnityEngine.AI.NavMesh.Reachable=(a,b)=>true;
+            for(var i=0;i<20;i++)Tick(st,s);
+            check(UnityEngine.AI.NavMesh.PathCalls==asked && s.Members.All(m=>m.Objective.Location.Name=="AvoidWait"),"a bot that stays does not try again");
+            InkBridge.Areas["p1"]=Area(10);
+            for(var i=0;i<4;i++)Tick(st,s);
+            check(s.Members.All(m=>m.Objective.Location.Name=="AvoidExit") && Uncounted(s),"a changed set judges it anew from its place");
         }
         {
             var(s,wp,st,anchor)=Waits(100);Tick(st,s);

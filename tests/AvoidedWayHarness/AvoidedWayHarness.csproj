@@ -5,6 +5,8 @@
     <Compile Include="../../Orbit/Navigation/GrenadeDetour.cs" Link="GrenadeDetour.cs" />
     <Compile Include="../../Orbit/Interop/AvoidAreas.cs" Link="AvoidAreas.cs" />
     <Compile Include="../../Orbit/Interop/AvoidWalk.cs" Link="AvoidWalk.cs" />
+    <Compile Include="../../Orbit/Interop/AvoidExit.cs" Link="AvoidExit.cs" />
+    <Compile Include="../../Orbit/Navigation/CoverPoint.cs" Link="CoverPoint.cs" />
     <Compile Include="../../Orbit/Systems/MovementSystem.GrenadeDetour.cs" Link="MovementSystem.GrenadeDetour.cs" />
     <Compile Include="../../Orbit/Systems/MovementSystem.AvoidedRoute.cs" Link="MovementSystem.AvoidedRoute.cs" />
   </ItemGroup>

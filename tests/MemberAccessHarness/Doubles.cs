@@ -30,8 +30,8 @@ namespace Orbit.Entities {
  }
  public class Agent{internal readonly Orbit.Interop.AgentAvoidState Avoid=new();public TestStuckState Stuck=new();public Orbit.Navigation.MemberWaypointRejections AccessRejectedPoiIds=new();public int Id;public bool SoloExtractRequested;public Vector3 Position=>Bot.Position;public EFT.Player Player=new();public bool IsActive=true,IsDormant;public Objective Objective=new();public EFT.BotOwner Bot=new();public Squad Squad;public HashSet<int> ValueSkippedPoiIds=new();}
 }
-namespace Orbit.Interop{public static class InkBridge{public static Dictionary<string,float[]> Areas=new();public static int AvoidAreaStride=>5;
- public static int CopyAvoidAreas(string id,float[] buffer){if(!Areas.TryGetValue(id,out var a))return 0;a.CopyTo(buffer,0);return a.Length/5;}}}
+namespace Orbit.Interop{public static class InkBridge{public static Dictionary<string,float[]> Areas=new();public static int AvoidAreaStride=>6;
+ public static int CopyAvoidAreas(string id,float[] buffer){if(!Areas.TryGetValue(id,out var a))return 0;for(var i=0;i<a.Length/5;i++){System.Array.Copy(a,i*5,buffer,i*6,5);buffer[i*6+5]=6f;}return a.Length/5;}}}
 namespace Orbit.Interop{internal static class AvoidWalk{internal static UnityEngine.Vector3? Exit(Orbit.Entities.Agent agent,out int key){key=-1;return null;}}}
 namespace Orbit.Sain{public static class PersonalityFallback{public const float LockedDoorUnlockProba=.45f;}}
 namespace Orbit.Tasks{public static class QuestObjectiveRecovery{public static void Retire(Squad s,Waypoint p,string reason){}}}
@@ -87,3 +87,5 @@ namespace Orbit.Systems {
 }
 
 namespace EFT {public class Health {public bool IsAlive=true;}public class Player {public Health HealthController=new();}public enum WildSpawnType {Pmc,Scav} public class BotOwner{public bool IsDead;public string ProfileId="bot";public Vector3 Position;public Profile Profile=new();} public class Profile{public Info Info=new();}public class Info{public Settings Settings=new();}public class Settings{public WildSpawnType Role=WildSpawnType.Pmc;} public static class Roles{public static bool IsPMC(this WildSpawnType r)=>r==WildSpawnType.Pmc;}}
+
+namespace Orbit.Navigation { public struct CoverPoint { } }

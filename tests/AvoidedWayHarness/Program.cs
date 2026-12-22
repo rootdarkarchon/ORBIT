@@ -298,4 +298,5 @@ foreach (var mission in new[] { false, true })
     movement.Rejudge(agent);
     Check(movement.Orders == orders + 1, "once per set of areas");
 }
-Console.WriteLine($"PASS {checks} avoided way checks (real walk rule, search and resolve)");
+AvoidStayTests.Run(Check);
+Console.WriteLine($"PASS {checks} avoided way checks (real walk rule, search, resolve and stay)");

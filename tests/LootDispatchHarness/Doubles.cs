@@ -17,9 +17,13 @@ namespace UnityEngine
         public static Vector3 operator +(Vector3 a,Vector3 b)=>new(a.x+b.x,a.y+b.y,a.z+b.z);
         public static Vector3 operator *(Vector3 a,float b)=>new(a.x*b,a.y*b,a.z*b);
         public static Vector3 zero=>new();
+        public static Vector3 up=>new(0,1,0);
+        public static float Dot(Vector3 a,Vector3 b)=>a.x*b.x+a.y*b.y+a.z*b.z;
+        public static float Distance(Vector3 a,Vector3 b)=>(a-b).magnitude;
         public static Vector3 right=>new(1,0,0);
         public static Vector3 operator -(Vector3 a,Vector3 b)=>new(a.x-b.x,a.y-b.y,a.z-b.z);
     }
+    public static class Physics { public static Func<Vector3,Vector3,bool> Blocked=(a,b)=>false; public static bool Linecast(Vector3 a,Vector3 b,int mask)=>Blocked(a,b); }
     public record struct Vector2Int(int x,int y) { public static Vector2Int operator -(Vector2Int a,Vector2Int b)=>new(a.x-b.x,a.y-b.y); }
     public static class Mathf {
         public static float Min(float a, float b)=>Math.Min(a,b);
@@ -81,6 +85,7 @@ namespace Orbit.Helpers
         public static bool WillBeAPlayerScav(this EFT.Profile p)=>p.PlayerScav;
     }
 }
+public static class LayersMaskController { public const int HighPolyWithTerrainMask = 0; }
 namespace Orbit.Config { public class Range(float a,float b) { public float SampleGaussian()=>(a+b)/2; } }
 namespace Orbit.Sain
 {
@@ -119,11 +124,11 @@ namespace Orbit.Interop
         public static bool IsControlled(string profileId)=>profileId!=null && Controlled.Contains(profileId);
         /// <summary>INK's avoided areas per bot: five floats each.</summary>
         public static Dictionary<string,float[]> Areas=new();
-        public static int AvoidAreaStride=>5;
+        public static int AvoidAreaStride=>6;
         public static int CopyAvoidAreas(string profileId,float[] buffer)
         {
             if(profileId==null || !Areas.TryGetValue(profileId,out var areas)) return 0;
-            areas.CopyTo(buffer,0);return areas.Length/5;
+            for(var i=0;i<areas.Length/5;i++){Array.Copy(areas,i*5,buffer,i*6,5);buffer[i*6+5]=6f;}return areas.Length/5;
         }
     }
 }
@@ -204,6 +209,8 @@ namespace Orbit.Systems
         internal string DescribeDispatchStarvation(Squad squad, Vector3 requestPos) => "starvation-double";
         public bool ReadyUnlockedRoom(Agent agent) => agent.UnlockedRooms != null;
         public bool TickUnlockedRoom(Agent agent) => ReadyUnlockedRoom(agent);
+        public List<CoverPoint> TravelCover = new();
+        public void CollectTravelCover(Vector3 center, List<CoverPoint> result) { result.Clear(); result.AddRange(TravelCover); }
         public void CancelUnlockedRooms(Agent agent) => agent.UnlockedRooms = null;
         public bool KillRoam;
         public bool IsLocalKillRoam(Agent a,MainObjective m)=>KillRoam;
