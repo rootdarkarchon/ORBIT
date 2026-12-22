@@ -130,9 +130,12 @@ namespace Orbit.Interop
 namespace Orbit.Entities
 {
     public class CampPort { public object PendingAirdrop,RetryMain; public bool AirdropPaused; public bool ReservesPendingAirdrop => PendingAirdrop != null && !AirdropPaused; public bool Owns(Agent agent) => false; public CampPort Approach; }
+    public enum MovementStatus { Failed, Moving, Stopped }
+    public class Movement { public MovementStatus Status; }
     public class Agent
     {
         public object UnlockedRooms;
+        public Movement Movement=new();
         public int Id;public Squad Squad;
         public int LoSBlockedPoiId=-1; public float LoSBlockedSinceTime=-1;
         public string BotCategory="PMC"; public Look Look=new();

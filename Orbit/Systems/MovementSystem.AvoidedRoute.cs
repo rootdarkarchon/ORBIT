@@ -17,6 +17,9 @@ public partial class MovementSystem
         Refused,
     }
 
+    // A walk ending this near the exit is the walk to it: exits are walked to their interior point.
+    private const float ExitReachSqr = 400f;
+
     // Runs on every finished path job, awake or dormant: the areas are memory, not a reaction.
     private AvoidedRoute ResolveAvoidedRoute(Agent agent, NavJob job, int revision)
     {
@@ -72,16 +75,19 @@ public partial class MovementSystem
             }
             if (!plan.Exhausted) return Held(agent, revision);
         }
-        return NoWayRound(agent, revision, exit != null, key, shifting);
+        return NoWayRound(agent, revision, exit != null, key, shifting,
+            exit is { } end && (job.Target - end).sqrMagnitude <= ExitReachSqr);
     }
 
-    private static AvoidedRoute NoWayRound(Agent agent, int revision, bool toExit, int exitKey, bool shifting)
+    private static AvoidedRoute NoWayRound(Agent agent, int revision, bool toExit, int exitKey, bool shifting, bool wholeWay)
     {
         var squad = agent.Squad;
         var state = squad.Avoid;
         var goal = agent.Objective.Location;
         if (toExit)
         {
+            // Only the search for the exit itself settles it for the set: a leg is walked, and the next one asks again.
+            if (!wholeWay) return AvoidedRoute.Walk;
             state.StraightOn = state.Revision;
             state.StraightOnExit = exitKey;
             Log.Debug($"{agent} avoided area: no way round to the exit, walks straight on");
@@ -89,7 +95,8 @@ public partial class MovementSystem
         }
         if (agent.Movement.Errand || goal == null || shifting) return AvoidedRoute.Refused;
         // A plan's orders are new places on every leg: the plan pauses, not the order.
-        if (squad.Operation?.Owns(agent) == true || squad.Rush?.Owns(agent) == true || squad.MainApproach.Owns(agent))
+        if (squad.Operation?.Owns(agent) == true || squad.Rush?.Owns(agent) == true || squad.MainApproach.Owns(agent)
+            || squad.BossLoot.Owns(agent))
         {
             state.OrdersBlocked = state.Revision;
             return Held(agent, revision);
@@ -102,7 +109,7 @@ public partial class MovementSystem
         AvoidAreas.NoteNoWayRound(squad, goal.Id);
         Log.Debug($"{agent} avoided area: no way round to {goal}");
         // These keep a goal without asking again; the others give it up on the next update.
-        return squad.BossLoot.Owns(agent) || squad.Camp.Owns(agent) || squad.Camp.Approach?.Owns(agent) == true
+        return squad.Camp.Owns(agent) || squad.Camp.Approach?.Owns(agent) == true
             || ExtractCampApproach.Owns(squad, agent) || CorpseEscort.InFlight(agent) && !squad.CorpseEscort.Owns(agent)
             ? AvoidedRoute.Refused : Held(agent, revision);
     }

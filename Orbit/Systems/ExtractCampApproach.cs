@@ -123,6 +123,7 @@ internal sealed class ExtractCampApproach(MainObjective main) : IObjectiveWork
         if (guide.HasValue && Vector3.Distance(guide.Value, main.Position) <= near) guide = null;
         // Retry navigation around obstacles, without enlarging the destination's cover ring.
         OperationRouteSearch.Remember(_approachHistory, _actor.Position);
+        _route.LeftOut = AvoidAreas.LegsOf(squad);
         if (!_route.Find(_actor.Position, guide ?? target, out _anchor, out var final, _failures, _approachHistory,
                 floorAware: guide.HasValue, onwardDestination: guide.HasValue ? target : null,
                 avoidRetracing: guide.HasValue && _failures < 2))

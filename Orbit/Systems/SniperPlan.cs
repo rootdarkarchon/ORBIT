@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using EFT;
+using Orbit.Interop;
 using Orbit.Entities;
 using Orbit.Helpers;
 using Orbit.Navigation;
@@ -500,6 +501,7 @@ internal sealed partial class SniperPlan : IObjectiveWork
     {
         final = false;
         if (_recorded.Active && !_recorded.Complete) return _recorded.Find(_actor.Position, out _leg);
+        _route.LeftOut = AvoidAreas.LegsOf(_squad);
         return _route.Find(_actor.Position, target, out _leg, out final, _retries, _approachHistory,
             floorAware: true, finalHeightTolerance: 1.25f);
     }

@@ -64,7 +64,7 @@ internal sealed class BossRushLoot
         { _holding = !combat; return true; }
         if (squad.ExtractRequested || !ServerConfig.Rush.Allows(squad.Leader?.BotCategory))
         { Cancel(squad, waypoints, "extraction or settings"); return false; }
-        if (combat || Time.time < squad.GhostFightUntil)
+        if (combat || Time.time < squad.GhostFightUntil || WaypointSystem.PlanPausesForAreas(squad, corpse.Position))
         {
             Release(squad, waypoints);
             _holding = false;

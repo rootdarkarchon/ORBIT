@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using EFT;
 using EFT.Interactive;
+using Orbit.Interop;
 using Orbit.Entities;
 using Orbit.Helpers;
 using Orbit.Navigation;
@@ -254,6 +255,7 @@ internal sealed partial class RushPlan : IObjectiveWork
                 ReportInvalidDestination(squad, site, target);
                 return Skip(squad, waypoints, "no NavMesh near configured point");
             }
+            _route.LeftOut = AvoidAreas.LegsOf(squad);
             var found = !_searchingRecorded && FindLeg(waypoints, site, door, _actor.Position, target,
                 _retries, staging, out _anchor, out final);
             if (_route.InvalidDestination)

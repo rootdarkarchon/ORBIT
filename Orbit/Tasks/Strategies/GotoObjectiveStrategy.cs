@@ -88,6 +88,7 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
             var squad = ActiveEntities[i];
             using var timing = PerformanceJournal.Measure(TransitionPhase.StrategySquad, "strategy-squad", this, squad.Id);
             var squadObjective = squad.Objective;
+            squad.Avoid.Tick++;
             GhostNoiseInvestigation.Revalidate(squad, waypointSystem);
 
             if (squad.Camp.Active)
@@ -784,7 +785,7 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
         var current = agent.InkHoldWaypoint;
         var owned = current != null && objective.Location == current && current != agent.Avoid.WaitHold;
         var limit = owned && agent.InkHoldRejoin ? InkRejoinStopDistance : InkRejoinStartDistance;
-        var rejoin = mateDistSqr > limit * limit && !AvoidAreas.Holds(squad, mate.Position);
+        var rejoin = mateDistSqr > limit * limit && !AvoidAreas.Holds(squad, mate.Position) && agent.Avoid.NoRejoin != squad.Avoid.Revision;
         if (!rejoin && AvoidAreas.MustLeave(squad, agent.Position))
         {
             HoldOutsideAvoidedArea(squad, agent);
@@ -937,7 +938,9 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
         var state = agent.Avoid;
         var held = HoldIsCurrent(squad, agent);
         if (held && state.ExitCandidate < 0) return;
-        if (!held) state.ExitCandidate = AvoidAreas.Holds(squad, agent.Position) ? 0 : -1;
+        // A way out still being looked for is looked for on: a new squad goal doesn't start it over.
+        if (!held && !(state.ExitCandidate >= 0 && state.HoldRevision == squad.Avoid.Revision))
+            state.ExitCandidate = AvoidAreas.Holds(squad, agent.Position) ? 0 : -1;
         var found = AvoidExit.TryFind(squad, agent, out var spot);
         if (held && !found) return;
         var stored = agent.Objective.Location;
@@ -962,6 +965,8 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
             state.LeftGoal = objective.Location;
             state.LeftSplinterParent = objective.SplinterParent;
             objective.Location = agent.InkHoldWaypoint == state.WaitHold ? state.WaitHold : null;
+            if (objective.Location != null && agent.Movement.Status == MovementStatus.Moving)
+                objective.Status = ObjectiveStatus.Moving;
         }
         HoldOutsideAvoidedArea(squad, agent);
     }

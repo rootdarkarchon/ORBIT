@@ -68,7 +68,12 @@ internal sealed class SquadAvoidState
     /// <summary>A plan's walk found no way round: the plan pauses.</summary>
     internal int OrdersBlocked = -1;
     /// <summary>The squad's plan walks through to its step.</summary>
-    internal int PlanWalk = -1;
+    // Counted by the strategy. What a running plan wrote lasts while it goes on writing it: nothing outlives its plan.
+    internal int Tick;
+    internal int PlanWalk = -1, PlanWalkTick, PlanPausedTick, WayRefused = -1;
+    internal System.Func<Vector3, Vector3, bool> LegLeftOut;
+    internal bool PlanWalks => PlanWalk == Revision && Tick - PlanWalkTick <= 1;
+    internal bool PlanIsPaused => PlanPaused == Revision && Tick - PlanPausedTick <= 1;
     internal Vector3 PlanWalkStep;
     /// <summary>A plan pauses for an area: its step is a task that is left.</summary>
     internal int PlanPaused = -1;
@@ -249,8 +254,11 @@ internal static class AvoidAreas
         var state = squad.Avoid;
         var goal = squad.Objective.Location;
         return goal != null && state.WalkGoalId == goal.Id && state.WalkRevision == state.Revision
-            || state.PlanWalk == state.Revision;
+            || state.PlanWalks;
     }
+
+    /// <summary>True once a walk of this squad found no way round under these areas: goals are then asked for their way.</summary>
+    internal static bool WayOnceRefused(Squad squad) => Any(squad) && squad.Avoid.WayRefused == squad.Avoid.Revision;
 
     /// <summary>The walk rule for whoever offers a place and has the way to it: what the walk itself asks later.</summary>
     internal static bool FreeWalk(Squad squad, Vector3 start, Vector3[] corners)
@@ -290,7 +298,22 @@ internal static class AvoidAreas
     /// granted since the mark ends it.
     /// </summary>
     internal static bool LeavingFirst(Squad squad, Agent agent)
-        => Any(squad) && agent.Avoid.LeaveFirst == squad.Avoid.Revision && MustLeave(squad, agent.Position);
+        => Any(squad) && agent.Avoid.LeaveFirst == squad.Avoid.Revision && MustLeave(squad, agent.Position)
+            && AvoidWalk.Exit(agent, out _) == null;
+
+    /// <summary>True while a bot of the squad walks out first: its plan stands still and gives no orders.</summary>
+    internal static bool AnyLeavingFirst(Squad squad)
+    {
+        for (var i = 0; i < squad.Members.Count; i++)
+            if (Living(squad.Members[i]) && LeavingFirst(squad, squad.Members[i])) return true;
+        return false;
+    }
+
+    /// <summary>
+    /// The legs a route search of this squad leaves out: those ending in an area that doesn't hold what it heads for.
+    /// </summary>
+    internal static System.Func<Vector3, Vector3, bool> LegsOf(Squad squad)
+        => squad.Avoid.LegLeftOut ??= (end, target) => !WalkingThrough(squad) && HoldsBesides(squad, end, target);
 
     /// <summary>
     /// True where no bot of the squad should stand or be sent to stand: inside an area, unless the squad walks through
@@ -318,14 +341,16 @@ internal static class AvoidAreas
         // A plan that walks through has its step, its loot and its orders there.
         if (goal.IsStandSpot ? MustLeave(squad, goal.Position)
             : Holds(squad, goal.Position)
-                && !(state.PlanWalk == state.Revision && OneAreaHolds(squad, goal.Position, state.PlanWalkStep))) return true;
+                && !(state.PlanWalks && OneAreaHolds(squad, goal.Position, state.PlanWalkStep))) return true;
         return state.NoWayRound.TryGetValue(goal.Id, out var found) && found == state.Revision;
     }
 
     /// <summary>Refuses the goal while the current set of areas stands: no walk to it keeps out.</summary>
     internal static void NoteNoWayRound(Squad squad, int goalId)
     {
-        if (Any(squad)) squad.Avoid.NoWayRound[goalId] = squad.Avoid.Revision;
+        if (!Any(squad)) return;
+        squad.Avoid.NoWayRound[goalId] = squad.Avoid.Revision;
+        squad.Avoid.WayRefused = squad.Avoid.Revision;
     }
 
     internal static void NoteNoWaySite(Squad squad, Vector3 site)

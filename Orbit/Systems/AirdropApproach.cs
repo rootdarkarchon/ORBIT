@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using Orbit.Interop;
 using Orbit.Entities;
 using Orbit.Helpers;
 using Orbit.Navigation;
@@ -110,6 +111,9 @@ internal sealed class AirdropApproach(Squad squad, AmbushSite site, WaypointSyst
                 }
                 else if (agent.Objective.Status is ObjectiveStatus.Failed or ObjectiveStatus.Finished)
                 {
+                    // A walk an avoided area leaves no way for is no failed leg: the drop waits until the areas change.
+                    if (AvoidAreas.Refuses(squad, agent.Objective.Location))
+                    { AvoidAreas.NoteNoWaySite(squad, site.Position); return true; }
                     OperationRouteSearch.Remember(member.History, member.Order.Position);
                     if (!Retry(agent, member, "leg failed or stopped outside arrival")) return false;
                 }
@@ -128,6 +132,7 @@ internal sealed class AirdropApproach(Squad squad, AmbushSite site, WaypointSyst
             if (member.Travelling || Time.time < member.RetryAt
                 || offset.x * offset.x + offset.z * offset.z <= near * near && Mathf.Abs(offset.y) <= 2.5f) continue;
             if (!waypoints.TryOperationWork(this)) return true;
+            member.Route.LeftOut = AvoidAreas.LegsOf(squad);
             if (!member.Route.Find(agent.Position, site.Position, out var anchor, out var final,
                     member.Failures, member.History, floorAware: true))
             {

@@ -129,7 +129,18 @@ internal sealed partial class CampPlan
     internal bool Tick(Squad squad, WaypointSystem waypoints)
     {
         if (!Active) return false;
-        if (WaypointSystem.SiteAvoided(squad, Site.Position)) { End(squad, "avoided area"); return false; }
+        if (WaypointSystem.SiteAvoided(squad, Site.Position)) { LeaveForAreas(squad); return false; }
+        // A bot walking out first holds the camp where it is: no order, no clock.
+        WaypointSystem.PlanPausesForAreas(squad, Site.Position); // notes a walk-through
+        if (AvoidAreas.AnyLeavingFirst(squad))
+        {
+            var gap = Mathf.Max(0f, Time.time - _lastTick);
+            PauseMission(squad);
+            _startedAt += gap;
+            _lootStartedAt += gap;
+            _holdTick = Time.time;
+            return true;
+        }
         PauseMission(squad);
         if (Site.Kind == CampSiteKind.Airdrop)
         {
@@ -169,8 +180,8 @@ internal sealed partial class CampPlan
                 // A walk an avoided area leaves no way for is no failed route of the camp.
                 var avoided = AvoidAreas.Refuses(squad, agent.Objective.Location);
                 if (avoided) AvoidAreas.NoteNoWaySite(squad, Site.Position);
-                End(squad, avoided ? "avoided area"
-                    : agent == Looter ? "airdrop loot failed" : "route failed or assignment changed");
+                if (avoided) LeaveForAreas(squad);
+                else End(squad, agent == Looter ? "airdrop loot failed" : "route failed or assignment changed");
                 return false;
             }
             if (agent == Looter)
@@ -270,6 +281,13 @@ internal sealed partial class CampPlan
             main.KillsFloorLastTick = 0;
             main.LootValueLastEngagedAt = 0;
         }
+    }
+
+    // An airdrop is kept for when the areas change; any other camp is offered again then.
+    private void LeaveForAreas(Squad squad)
+    {
+        if (AirdropTarget != null) SuspendAirdrop(squad, "avoided area");
+        else End(squad, "avoided area");
     }
 
     internal void End(Squad squad, string reason)

@@ -272,6 +272,7 @@ static class InkSquadHoldTests
 
     // Named bounds of the main test, in strategy ticks (one per frame).
     // One pick interval: the tick that drops a goal and the tick that picks the next.
+    const int ExitWays=16; // eight bearings on two rings
     const int PickTicks=2;
     // Ten ways per bot and one path query per frame for all: with a tick per bot and way, the longest a bot may stand
     // inside without walking out while ways are still being tried.
@@ -337,7 +338,7 @@ static class InkSquadHoldTests
                 AvoidAreas.Wait(squad);return null;
             };
             var trace="";
-            var noGoal=new int[3];var stalled=new int[3];var wait=(s.Avoid.WaitId,s.Objective.Location);var changes=new int[3];var last=new Waypoint[3];
+            var noGoal=new int[3];var stalled=new int[3];var changes=new int[3];var last=new Waypoint[3];
             for(var phase=0;phase<4;phase++)
             {
                 InkBridge.Areas.Clear();
@@ -371,14 +372,13 @@ static class InkSquadHoldTests
                 {
                     wp.Claims.Clear();Tick(st,s);s.CompletedPoiIds.Clear();
                     var inside=0;
-                    // A wait that begins, or another squad goal, has every hold chosen anew (the ways are tried again), and members
-                    // take a new squad goal up at their next update.
-                    if(wait!=(s.Avoid.WaitId,s.Objective.Location)){wait=(s.Avoid.WaitId,s.Objective.Location);Array.Clear(stalled);Array.Clear(noGoal);}
                     for(var i=0;i<s.Members.Count;i++)
                     {
                         var m=s.Members[i];var goal=m.Objective.Location;
                         var where=$"run {run} phase {phase} tick {t}: {m} ";
-                        noGoal[i]=goal==null?noGoal[i]+1:0;
+                        // A body a mate is owed is left to him: the others stand by without a goal, areas or not.
+                        var forMate=s.Objective.Location is { Category: WaypointCategory.Corpse } body && s.Members.Any(o=>o!=m && o.OwnKillCorpseIds.Contains(body.Id));
+                        noGoal[i]=goal!=null?0:forMate?noGoal[i]:noGoal[i]+1;
                         check(noGoal[i]<=PickTicks,where+$"has no goal and no wait; at {m.Position.x},{m.Position.z} holds={AvoidAreas.Holds(s,m.Position)} must={AvoidAreas.MustLeave(s,m.Position)} squad={s.Objective.Location}@{s.Objective.Location?.Position.x},{s.Objective.Location?.Position.z} refused={s.Objective.Location!=null&&AvoidAreas.Refuses(s,s.Objective.Location)} walk={s.Avoid.WalkGoalId} patrol={wp.Patrol?.Invoke(m)} status={s.Objective.Status}"+trace+" LOG "+string.Join("\n  ",Log.Messages.TakeLast(12))+$"\nescort={s.CorpseEscort.Active} looter={s.CorpseEscort.Looter} {s.CorpseEscort.Looter?.Objective.Status} mode={s.CorpseEscort.Mode}");
                         check(goal==null || m.InkHoldWaypoint==goal || m.Objective.Status==ObjectiveStatus.Looting || !AvoidAreas.Refuses(s,goal),where+$"is sent into an area, {goal} {m.Objective.Status} at {m.Position.x},{m.Position.z} squad={s.Objective.Location}@{s.Objective.Location?.Position.x},{s.Objective.Location?.Position.z} walk={s.Avoid.WalkGoalId} goalAt={goal?.Position.x},{goal?.Position.z} parent={m.Objective.SplinterParent}"+trace+" LOG "+string.Join("\n  ",Log.Messages.TakeLast(14))+$"\nescort={s.CorpseEscort.Active} looter={s.CorpseEscort.Looter} {s.CorpseEscort.Looter?.Objective.Status}");
                         var walks=goal!=null && m.Objective.Status!=ObjectiveStatus.Finished && !AvoidAreas.Holds(s,goal.Position);
@@ -394,7 +394,7 @@ static class InkSquadHoldTests
                         }
                         mostChanges=Math.Max(mostChanges,changes[i]);
                         stalled[i]=must && !walks && !tried?stalled[i]+1:0;
-                        check(stalled[i]<=s.Members.Count*WaysPerBot+PickTicks,where+$"stands inside an area without walking out, at {goal?.Name}, next way {m.Avoid.ExitCandidate}"+trace);
+                        check(stalled[i]<=s.Members.Count*ExitWays+PickTicks,where+$"stands inside an area without walking out, at {goal?.Name}, next way {m.Avoid.ExitCandidate}"+trace);
                         if(must){inside++;if(tried && !walks)seen["no way out"]++;}
                         if(AvoidAreas.Waiting(s))seen["waited"]++;
                         if(goal?.Name=="AvoidExit" && walks)seen["walked out"]++;

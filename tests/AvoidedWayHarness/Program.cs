@@ -240,6 +240,17 @@ foreach (var mission in new[] { false, true })
         Check(walk.Result == Route.Walk && walk.Queries > 0 && Clear(walk.Job, centre), $"{name}: a second area on the way still counts");
     }
     {
+        // A leg that heads for the exit settles nothing for the whole way.
+        var (squad, agent, goal) = Exit(At(-60), At(160), centre);
+        movement._travelWorld.CompletePath = Walled;
+        var leg = Walk(agent, At(60));
+        Check(leg.Result == Route.Walk && !Noted(squad, goal), $"{name}: a leg without a way round is walked and not noted");
+        movement._travelWorld.CompletePath = (a, b) => [a, b];
+        Time.frameCount++;
+        var whole = Walk(agent, goal.Position);
+        Check(whole.Queries > 0 && Clear(whole.Job, centre), $"{name}: the exit itself still searches its way round");
+    }
+    {
         var (squad, agent, goal) = Exit(At(10), At(-60), centre);
         var walk = Walk(agent, goal.Position);
         Check(walk.Result == Route.Walk && !AvoidAreas.LeavingFirst(squad, agent) && !Noted(squad, goal), $"{name}: from inside it does not walk out first");

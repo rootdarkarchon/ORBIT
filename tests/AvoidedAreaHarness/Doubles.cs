@@ -53,6 +53,12 @@ namespace UnityEngine.AI
     public static class NavMesh
     {
         public const int AllAreas = -1;
+        public static bool CalculatePath(UnityEngine.Vector3 from, UnityEngine.Vector3 to, int area, NavMeshPath path)
+        {
+            path.status = NavMeshPathStatus.PathComplete;
+            path.corners = [from, to];
+            return true;
+        }
         public static readonly List<UnityEngine.Vector3> PathTargets = new();
         public static bool SamplePosition(UnityEngine.Vector3 v, out NavMeshHit hit, float distance, int area)
         { hit = new() { position = v }; return true; }
@@ -144,7 +150,7 @@ namespace Orbit.Entities
 {
     public enum SquadObjectiveState { None, Moving }
     public class Entity { }
-    public class Bot { public bool IsDead; public string ProfileId; }
+    public class Bot { public bool IsDead; public string ProfileId; public Vector3 Position; }
     public class LootHandler { public bool LootTaskRunning; }
     public class Objective { public Waypoint Location; public SquadObjectiveState Status; }
     public class AgentObjective { public Waypoint Location; }
@@ -307,5 +313,18 @@ namespace Orbit.Systems
         private bool IsLootCooldownActive(Entity e, Vector2Int c) => false;
         private static bool CellHasRuntimeLootPoi(in Cell c) => false;
         private bool CanDiscoverCorpse(Squad s, Waypoint p) => true;
+    }
+}
+
+namespace Orbit.Interop
+{
+    internal static class AvoidWalk
+    {
+        internal static UnityEngine.Vector3? Exit(Orbit.Entities.Agent agent, out int key)
+        {
+            var goal = agent.Objective.Location;
+            key = goal?.Id ?? -1;
+            return goal?.Category == Orbit.Navigation.WaypointCategory.Exfil ? goal.Position : null;
+        }
     }
 }

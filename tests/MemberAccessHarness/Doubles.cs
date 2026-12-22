@@ -32,6 +32,7 @@ namespace Orbit.Entities {
 }
 namespace Orbit.Interop{public static class InkBridge{public static Dictionary<string,float[]> Areas=new();public static int AvoidAreaStride=>5;
  public static int CopyAvoidAreas(string id,float[] buffer){if(!Areas.TryGetValue(id,out var a))return 0;a.CopyTo(buffer,0);return a.Length/5;}}}
+namespace Orbit.Interop{internal static class AvoidWalk{internal static UnityEngine.Vector3? Exit(Orbit.Entities.Agent agent,out int key){key=-1;return null;}}}
 namespace Orbit.Sain{public static class PersonalityFallback{public const float LockedDoorUnlockProba=.45f;}}
 namespace Orbit.Tasks{public static class QuestObjectiveRecovery{public static void Retire(Squad s,Waypoint p,string reason){}}}
 namespace Orbit.Systems {

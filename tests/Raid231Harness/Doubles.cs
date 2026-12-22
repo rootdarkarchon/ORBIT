@@ -30,7 +30,7 @@ namespace Orbit.Helpers {
 }
 namespace Orbit.Interop {
  // No INK here: the dispatcher finds no avoided area.
- public static class AvoidAreas { public static bool Refuses(Squad s,Waypoint w)=>false; }
+ public static class AvoidAreas { public static bool Refuses(Squad s,Waypoint w)=>false; public static bool WayOnceRefused(Squad s)=>false; }
  public class SquadAvoidState { public int? FartherGoalId,SweepLeftGoalId; }
 }
 namespace Orbit.Entities {
@@ -58,7 +58,7 @@ namespace Orbit.Systems {
  public static class MultiStepAccess {public static bool IsConditional(EFT.Interactive.ExfiltrationPoint e)=>e.Conditional;}
  public partial class WaypointSystem {
   private IEnumerable<Waypoint> SearchBeyond(DispatchSearch d,Entity e,Vector2Int c,bool roams,bool exhausted)=>roams?SearchFar(d,e):exhausted?SearchOutward(d,e,c):[];
-  private bool EligibleButForAreas(Squad s,Waypoint p)=>false;
+  private bool EligibleButForAreas(Squad s,Waypoint p)=>false; private void JudgeWayTo(Squad s,Waypoint p){}
   private Cell[,] _cells=new Cell[3,3];private Vector2[,] _advectionField=new Vector2[3,3],_convergenceField=new Vector2[3,3];
   private Dictionary<int,int> _corpseKillerSquadId=new(),_claims=new();private Dictionary<int,Vector2Int> _waypointCells=new();private HashSet<int> _pathReachable=new(),_unreachable=new();private Queue<Vector2Int> _validCellQueue=new();private const int OwnKillCorpseMaxCellDistance=3;private const int IslandedFailureThreshold=3;private Vector2Int _gridSize=new(3,3);public bool Islanded;
   public int Queries;public bool Reachable;public WaypointSystem(){for(int x=0;x<3;x++)for(int y=0;y<3;y++){_cells[x,y]=new();_validCellQueue.Enqueue(new(x,y));}}

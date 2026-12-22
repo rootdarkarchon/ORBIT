@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using Orbit.Interop;
 using Orbit.Entities;
 using Orbit.Helpers;
 using Orbit.Navigation;
@@ -127,6 +128,8 @@ internal sealed partial class AmbushDirector(WaypointSystem waypoints)
         if (WaypointSystem.SiteAvoided(squad, site.Position))
         {
             CancelFormation(squad);
+            // Paused, the drop no longer holds the members back from the squad's goal.
+            squad.Camp.SuspendAirdrop(squad, "avoided area");
             return false;
         }
         if (!squad.Camp.ResumeCheckDue()) return false;
@@ -138,6 +141,14 @@ internal sealed partial class AmbushDirector(WaypointSystem waypoints)
             return false;
         }
         squad.Camp.ResumeAirdrop(squad);
+        WaypointSystem.PlanPausesForAreas(squad, site.Position); // notes a walk-through
+        if (AvoidAreas.AnyLeavingFirst(squad))
+        {
+            // The approach gives no orders meanwhile and starts its clocks anew.
+            squad.Camp.Approach?.Release();
+            squad.Camp.Approach = null;
+            return true;
+        }
         var approach = squad.Camp.Approach ??= new AirdropApproach(squad, site, waypoints);
         if (!approach.Tick())
         {

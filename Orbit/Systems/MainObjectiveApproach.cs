@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using Orbit.Entities;
+using Orbit.Interop;
 using Orbit.Helpers;
 using Orbit.Navigation;
 using UnityEngine;
@@ -72,7 +73,10 @@ internal sealed class MainObjectiveApproach : IObjectiveWork
             || squad.InvestigateNoisePosition.HasValue || squad.PreInterruptObjectiveLocation != null
             || RushPlan.HasPendingOwnKill(squad, waypoints) || waypoints.MainApproachAvoided(squad, _target)
             // An area main has no point of its own to ask; its anchors are asked above.
-            || WaypointSystem.PlanPausesForAreas(squad, _target.HasAreaAnchor ? null : _target.Position))
+            // A pending main is only asked about; once the approach holds the squad it pauses or walks through.
+            || (_active ? WaypointSystem.PlanPausesForAreas(squad, _target.HasAreaAnchor ? null : _target.Position)
+                : AvoidAreas.AnyLeavingFirst(squad)
+                  || !_target.HasAreaAnchor && WaypointSystem.AvoidsPlace(squad, _target.Position)))
         {
             Release(squad, waypoints); _paused = true; return false;
         }
@@ -113,6 +117,7 @@ internal sealed class MainObjectiveApproach : IObjectiveWork
                 return Retry(squad, waypoints, "no ground destination in main area");
             _routeTarget = destination;
         }
+        _route.LeftOut = AvoidAreas.LegsOf(squad);
         if (!_route.Find(leader.Position, _routeTarget.Value, out _leg, out _, _failures, _history,
             floorAware: !_target.HasAreaAnchor))
         {

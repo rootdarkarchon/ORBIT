@@ -5,6 +5,7 @@ using Orbit.Interop;
 using Orbit.Navigation;
 using Orbit.Sain;
 using UnityEngine;
+using UnityEngine.AI;
 
 namespace Orbit.Systems;
 
@@ -17,7 +18,7 @@ public partial class WaypointSystem
         search.Avoided ??= search.AvoidedKill;
         // Nothing near at all, and a plan waits for an area: its step is what is left.
         var state = search.Squad.Avoid;
-        if (search.Avoided == null && AvoidAreas.Any(search.Squad) && state.PlanPaused == state.Revision
+        if (search.Avoided == null && AvoidAreas.Any(search.Squad) && state.PlanIsPaused
             && AvoidAreas.Holds(search.Squad, state.PlanPausedStep))
             search.Avoided = CreateVirtualWaypoint(state.PlanPausedStep, "PlanStep");
         if (search.Avoided != null)
@@ -81,42 +82,53 @@ public partial class WaypointSystem
         yield return goal;
     }
 
+    // Questions, asked by whoever considers a place: they change nothing.
+
+    private static bool LeaderWalksThrough(Squad squad)
+        => AvoidChoice.Of(LeaderPersonality(squad), AvoidedGoalKind.Task, freeFarther: false) == AvoidDecision.WalkThrough;
+
+    /// <summary>True when a plan's place lies in an area the leader doesn't walk through.</summary>
+    internal static bool AvoidsPlace(Squad squad, Vector3 place)
+        => AvoidAreas.Holds(squad, place) && !LeaderWalksThrough(squad);
+
     /// <summary>
     /// The one question a camp or ambush asks before it is offered and while it lasts. The answer holds until the set of
     /// areas changes: its place lies inside and the leader doesn't walk through, or no walk got there.
     /// </summary>
     internal static bool SiteAvoided(Squad squad, Vector3 site)
-        => PlanPausesForAreas(squad, site) || AvoidAreas.NoWaySite(squad, site);
+        => AvoidsPlace(squad, site) || AvoidAreas.NoWaySite(squad, site);
 
     /// <summary>
-    /// A plan pauses while a walk of its orders finds no way round, and while its step lies in an avoided area that the
-    /// leader doesn't walk through. Asked of the step's own place: a paused plan has given its orders back. A mission
-    /// that leaves the map never pauses.
+    /// For a plan that is running and holds the squad, once a tick: it notes that the plan walks through, or that it
+    /// pauses. It pauses while a bot of the squad walks out first, and while a walk of its orders finds no way round or
+    /// its step lies in an avoided area, unless the leader walks through. Asked of the step's own place: a paused plan
+    /// has given its orders back. A mission that leaves the map never pauses.
     /// </summary>
     internal static bool PlanPausesForAreas(Squad squad, Vector3? step, bool extraction = false)
     {
         if (extraction || !AvoidAreas.Any(squad)) return false;
         var state = squad.Avoid;
         var inside = step is { } target && AvoidAreas.Holds(squad, target);
-        if (inside && state.PlanWalk != state.Revision
-            && AvoidChoice.Of(LeaderPersonality(squad), AvoidedGoalKind.Task, freeFarther: false) == AvoidDecision.WalkThrough)
+        var held = inside || state.OrdersBlocked == state.Revision;
+        var walks = held && LeaderWalksThrough(squad);
+        if (walks)
         {
+            if (!state.PlanWalks) Log.Debug($"{squad} avoided area: the plan walks through to {step}");
             state.PlanWalk = state.Revision;
-            Log.Debug($"{squad} avoided area: the plan walks through to {step}");
+            state.PlanWalkTick = state.Tick;
+            if (inside) state.PlanWalkStep = step.Value;
         }
-        else if (!inside && step != null) state.PlanWalk = -1;
-        if (inside) state.PlanWalkStep = step.Value;
-        var pauses = state.OrdersBlocked == state.Revision || inside && state.PlanWalk != state.Revision;
-        if (!pauses) return false;
+        if (!(held && !walks) && !AvoidAreas.AnyLeavingFirst(squad)) return false;
         // The dispatcher counts the step as a task that is left.
         state.PlanPaused = state.Revision;
+        state.PlanPausedTick = state.Tick;
         state.PlanPausedStep = step ?? squad.Leader.Position;
         return true;
     }
 
     private AvoidedGoalKind AvoidedKind(Squad squad, Waypoint goal)
     {
-        if (squad.Avoid.PlanPaused == squad.Avoid.Revision || goal.Category == WaypointCategory.Quest)
+        if (squad.Avoid.PlanIsPaused || goal.Category == WaypointCategory.Quest)
             return AvoidedGoalKind.Task;
         if (goal.Category == WaypointCategory.Corpse || goal.IsAirdrop) return AvoidedGoalKind.Valuable;
         if (squad.MainObjectives != null)
@@ -145,6 +157,18 @@ public partial class WaypointSystem
     }
 
     /// <summary>The filters that hold even in <c>PickFromCell</c>'s relaxed pick, without the areas and without a path query.</summary>
+    private readonly NavMeshPath _wayPath = new();
+
+    private void JudgeWayTo(Squad squad, Waypoint point)
+    {
+        if (squad.Leader?.Bot is not { } leader) return;
+        var origin = leader.Position;
+        using var timing = PerformanceJournal.Measure(TransitionPhase.WaypointPath, "path-query", point.Name, squad.Id);
+        if (NavMesh.CalculatePath(origin, point.Position, NavMesh.AllAreas, _wayPath)
+            && !AvoidAreas.FreeWalk(squad, origin, _wayPath.corners))
+            AvoidAreas.NoteNoWayRound(squad, point.Id);
+    }
+
     private bool EligibleButForAreas(Squad squad, Waypoint point)
     {
         var coords = WorldToCell(point.Position);

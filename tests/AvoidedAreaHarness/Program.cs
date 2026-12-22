@@ -50,7 +50,7 @@ Check(InkBridge.AvoidAreaStride == 0 && Log.Always_.Count == 2, "a stride too sh
 (Squad squad, Agent leader, Agent mate) Pair()
 {
     var squad = new Squad();
-    for (var i = 0; i < 2; i++) squad.Members.Add(new Agent { Id = i, Squad = squad, Bot = new Bot { ProfileId = "bot" + i }, Position = new(150, 0, 150) });
+    for (var i = 0; i < 2; i++) squad.Members.Add(new Agent { Id = i, Squad = squad, Bot = new Bot { ProfileId = "bot" + i, Position = new(150, 0, 150) }, Position = new(150, 0, 150) });
     return (squad, squad.Members[0], squad.Members[1]);
 }
 ResetBridge(ink: true);
@@ -292,11 +292,55 @@ foreach (var name in names)
             Check(Pauses() == pauses && Pauses() == pauses && Pauses() == pauses, $"{row}: pause, and no flip while the areas stay");
             Time.frameCount++;
             Check(AvoidAreas.WalkingThrough(squad) == (inside && !extraction && bold), $"{row}: a bold leader's plan walks through");
+            // A question asked elsewhere in the same tick changes nothing, and what a plan noted ends with it.
+            WaypointSystem.SiteAvoided(squad, new(350, 0, 150));
+            WaypointSystem.AvoidsPlace(squad, step);
+            Check(AvoidAreas.WalkingThrough(squad) == (inside && !extraction && bold), $"{row}: asking about a place changes nothing");
+            squad.Avoid.Tick += 2;
+            Check(!AvoidAreas.WalkingThrough(squad), $"{row}: a plan that ended leaves no walk-through");
+            Pauses();
             var waypoint = new Waypoint(7, WaypointCategory.Synthetic, "order", step, 1, new(), new(), null);
             Check(AvoidAreas.Refuses(squad, waypoint) == (inside && (extraction || !bold)), $"{row}: the plan's own places are refused to others only");
             InkTelemetry.Areas.Clear();
             Check(!Pauses() && !AvoidAreas.WalkingThrough(squad), $"{row}: the area ends, the plan resumes");
         }
+
+// ---- Plans and the walks they give orders for.
+foreach (var name in new[] { "Average", "Chad" })
+{
+    ResetBridge(ink: true);
+    var (squad, leader, mate) = Pair();
+    InkTelemetry.Personalities["bot0"] = name;
+    InkTelemetry.Areas["bot1"] = [250, 0, 150, 30, 3];
+    var bold = name == "Chad";
+    Vector3 outside = new(350, 0, 150);
+    Time.frameCount++;
+    Check(!WaypointSystem.PlanPausesForAreas(squad, outside), $"{name}: a step outside runs");
+    squad.Avoid.OrdersBlocked = squad.Avoid.Revision;
+    Check(WaypointSystem.PlanPausesForAreas(squad, outside) == !bold && AvoidAreas.WalkingThrough(squad) == bold,
+        $"{name}: an order with no way round pauses the plan by the table");
+    squad.Avoid.OrdersBlocked = -1;
+    squad.Avoid.Tick += 2;
+    mate.Position = new(250, 0, 150);
+    mate.Avoid.LeaveFirst = squad.Avoid.Revision;
+    Time.frameCount++;
+    Check(WaypointSystem.PlanPausesForAreas(squad, outside), $"{name}: a plan stands still while a bot walks out first");
+    mate.Objective.Location = new Waypoint(9, WaypointCategory.Exfil, "exit", outside, 1, new(), new(), null);
+    Check(!WaypointSystem.PlanPausesForAreas(squad, outside), $"{name}: a bot on its way off the map is not held back");
+}
+
+// ---- A way once refused speaks for its side.
+foreach (var refused in new[] { false, true })
+{
+    var (wp, squad, _) = Search("Average");
+    var shadow = wp.Add(4, 290, 150);
+    Time.frameCount++;
+    Check(AvoidAreas.Any(squad) && !AvoidAreas.Refuses(squad, shadow), "a goal past the area lies outside it");
+    if (refused) AvoidAreas.NoteNoWayRound(squad, 999);
+    var picked = Run(wp, squad);
+    Check(refused ? picked == null && AvoidAreas.Refuses(squad, shadow) : picked == shadow,
+        refused ? "after one refused way the goals behind the area are judged before the offer" : "without one the way is not asked beforehand");
+}
 
 // ---- Camps and ambushes ask one question, and the answer holds while the set of areas stays.
 foreach (var name in names)

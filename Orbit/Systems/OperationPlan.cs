@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using EFT;
 using EFT.Interactive;
+using Orbit.Interop;
 using Orbit.Entities;
 using Orbit.Helpers;
 using Orbit.Navigation;
@@ -202,6 +203,7 @@ internal sealed class OperationPlan : IObjectiveWork
             if (TryNearbyInteraction(squad, waypoints, "local reach")) return true;
             OperationRouteSearch.Remember(_approachHistory, _actor.Position, step.Kind == OperationStepKind.Switch ? 2f : 5f);
             var final = false;
+            _route.LeftOut = AvoidAreas.LegsOf(squad);
             var found = !_searchingRecorded && waypoints.TryOperationPoint(_actor, step, _route, out _anchor, out final, _retries, _approachHistory);
             if (_searchingRecorded)
             {
