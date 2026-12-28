@@ -14,7 +14,7 @@
 
     <SettingsCard Title="Patrol behaviour" OnReset="ResetPage">
         <OrbitSwitch @bind-Value="Cfg.General.PatrolLookAround" Label="Patrols look around"
-                     Tooltip="ON (default): a walking bot on patrol turns its head to the sides while its body keeps to the way, and a waiting one looks around, as players do. OFF: they look along their path; squads keep their watch sectors." />
+                     Tooltip="ON (default): a walking bot on patrol turns its head to the sides while its body keeps to the way, and a waiting one looks around, as players do. The game's own aim and sight follow the body, so a walking head glance only shows; an AI that sees through the head (INK from 0.53.0) also sees more by it. OFF: they look along their path; squads keep their watch sectors." />
     </SettingsCard>
 
     <SettingsCard Title="Client-side settings"

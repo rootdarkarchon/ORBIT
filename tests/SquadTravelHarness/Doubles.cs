@@ -79,7 +79,7 @@ namespace UnityEngine.AI
     }
 }
 public static class LayersMaskController { public const int HighPolyWithTerrainMask = 1, DoorLayer = 4; }
-public class BotHeadData { }
+public class BotHeadData { public enum EHeadState { Disabled, Patrol, EnemyVisibility } public EHeadState State; }
 namespace Orbit.Tasks.Actions { public class GotoObjectiveAction { } public class GuardAction { } }
 namespace Orbit.Entities
 {

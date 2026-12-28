@@ -27,15 +27,17 @@ public partial class LookSystem
     private static readonly ConditionalWeakTable<BotHeadData, LookAroundState> HeadOwners = new();
 
     /// <summary>
-    /// True while ORBIT writes this head, so the game's own patrol head turns (<c>BotHeadData.ManualUpdate</c>) stay out. The claim
-    /// lapses by itself a frame after ORBIT stops renewing it.
+    /// True while ORBIT writes this head, so the game's own patrol turns (<c>BotHeadData.UpdateHeadRotation</c>) stay out. The claim
+    /// lapses by itself a frame after ORBIT stops renewing it, and never holds while the game turns the head at an enemy
+    /// (<c>EnemyVisibility</c>).
     /// </summary>
     internal static bool OwnsHead(BotHeadData head)
-        => HeadOwners.TryGetValue(head, out var state) && Time.frameCount - state.HeadFrame <= 1;
+        => head.State != BotHeadData.EHeadState.EnemyVisibility
+            && HeadOwners.TryGetValue(head, out var state) && Time.frameCount - state.HeadFrame <= 1;
 
     /// <summary>
     /// Claims the head of a bot on patrol and eases it to <paramref name="yaw"/> degrees right of the body. Guard, loot and other
-    /// tasks and a bot with an enemy or under fire keep the game's head.
+    /// tasks and a bot with an enemy, under fire or turning its head at one keep the game's head.
     /// </summary>
     private static void KeepHead(Agent agent, float yaw)
     {
@@ -43,8 +45,10 @@ public partial class LookSystem
             || agent.Bot.Memory.IsUnderFire || agent.Bot.Memory.GoalEnemy != null)
             return;
 
-        var state = agent.Look.Around;
         var head = agent.Bot.HeadData;
+        if (head.State == BotHeadData.EHeadState.EnemyVisibility) return;
+
+        var state = agent.Look.Around;
         if (!ReferenceEquals(state.Head, head))
         {
             HeadOwners.AddOrUpdate(head, state);

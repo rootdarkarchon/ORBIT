@@ -173,6 +173,7 @@ internal static class LookAroundChecks
         foreach (var (name, take) in new (string, Action<Agent>)[]
         {
             ("enemy", a => a.Bot.Memory.GoalEnemy = new()),
+            ("head on a seen enemy", a => a.Bot.HeadData.State = BotHeadData.EHeadState.EnemyVisibility),
             ("under fire", a => a.Bot.Memory.IsUnderFire = true),
             ("guard", a => a.TaskAssignment.Task = new Orbit.Tasks.Actions.GuardAction()),
             ("taken by INK", a => a.IsActive = false),
