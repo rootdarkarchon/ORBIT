@@ -31,4 +31,5 @@
   <Target Name="PrepareMovementSources" BeforeTargets="CoreCompile">
     <Exec Command="python &quot;$(MSBuildProjectDirectory)/prepare.py&quot;" />
   </Target>
+  <ItemGroup><Compile Include="../JumpSightStubs.cs" /></ItemGroup>
 </Project>

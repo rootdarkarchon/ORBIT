@@ -10,6 +10,19 @@ Changes on top of ORBIT 3.6.0 so it runs next to INK without SAIN. Behaviour wit
 - While this is on, the game's own random head turning is off for a patrolling bot, so the two don't fight over the head. The game still turns the head at an enemy it sees.
 - On by default. **General > Patrols look around** turns it off: bots look along their path again and squads keep their watch sectors.
 
+## Player scavs on a boss brain
+
+- A player scav that SPT gives a boss's brain (Killa's) stays under ORBIT: the role is read when the bot's brain first runs, after SPT has put the real one back. Real bosses and their guards stay with the game as before.
+
+## No jumps in sight
+
+- ORBIT's own rescues of stranded bots no longer move a body where you could see it, and never one INK or a fight has.
+- For your own body a clear line counts, whichever way you face. The freecam and the view of a bot you spectate, also after your own death, count only for what is on screen. Within 10 m nothing is moved.
+- A bot that falls through or off the world is put back as before, and the short hop that frees a wedged bot happens as before.
+- The jumps the game itself makes when a bot finds no way are not stopped. They are written to the log.
+- The log has one `NO WAY` line for each bot that found no way: who, where, why, and what became of it. For a jump by the game it also says whether someone could see it.
+- On by default. **General > No jumps in sight** turns the rule for ORBIT's rescues off.
+
 ## Running with INK
 
 - Bots no longer patrol back into a place they just left a fight at. While INK says a bot avoids an area, nobody in its squad is sent to loot, a body (its own kills included), an airdrop or a patrol spot inside it, a goal already there is dropped, and a bot standing inside walks out, by the way that keeps it farthest from the danger. Bots also walk round such a place on the way somewhere else, and drop a goal they find no way round to. A bot heading for an exit goes round if it can and otherwise walks straight on; exits are never refused. Missions, rushes and sniper spots whose next step lies inside pause, unless the squad is bold enough to walk through. If everything left lies inside such an area, the squad leader's personality decides: careful bots wait outside in cover, ordinary ones go somewhere farther, bold ones walk through anyway. A mission or collection waits while one of its bots walks out, and an airdrop inside such a place is kept for later. Needs an INK that provides the areas; with an older one nothing changes.

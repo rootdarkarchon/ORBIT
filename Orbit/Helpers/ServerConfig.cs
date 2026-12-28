@@ -43,6 +43,7 @@ public static class ServerConfig
     {
         [JsonProperty("squad_rally")] public bool SquadRally = true;
         [JsonProperty("patrol_look_around")] public bool PatrolLookAround = true;
+        [JsonProperty("no_visible_jumps")] public bool NoVisibleJumps = true;
         [JsonProperty("emergency_extract_enabled")] public bool EmergencyExtractEnabled = true;
     }
 

@@ -41,8 +41,9 @@ internal class IdleAction(BotOwner botOwner) : CustomLogic(botOwner)
 /// BigBrain layer registered against every non-combat brain we care about. Priority 19 sits below SAIN Combat
 /// (20) so an enemy contact preempts it, and above PatrolAssault (0) so it owns idle/loot/quest behaviour.
 ///
-/// Per-bot construction either attaches an Agent (and overrides BSG's mover + door-collision) or stays inert
-/// when the bot's role is excluded by the faction-mod takeover / vanilla-scavs / vanilla-goons toggles.
+/// The first <see cref="IsActive"/> poll either attaches an Agent (and overrides BSG's mover + door-collision) or
+/// leaves the layer inert when the bot's role is excluded by the faction-mod takeover / vanilla-scavs /
+/// vanilla-goons toggles. Not the constructor: SPT lends the bot another role while the game builds its brain.
 /// </summary>
 public class OrbitBrainLayer : CustomLayer
 {
@@ -50,7 +51,9 @@ public class OrbitBrainLayer : CustomLayer
 
     private readonly OrbitManager _orbit;
     private Agent _agent;
-    private readonly bool _excluded;
+    private bool _decided;
+    private bool _excluded;
+    private readonly bool _canStandBy;
     private Collider _botCollider;
     private readonly System.Action _restoreControl;
     private readonly BaseBrain _brain;
@@ -214,26 +217,47 @@ public class OrbitBrainLayer : CustomLayer
     {
         _orbit = Singleton<OrbitManager>.Instance;
         _brain = botOwner.Brain.BaseBrain;
-        _restoreControl = AttachAgent;
-        _excluded = IsExcludedRole(botOwner);
-        var excluded = _excluded || Orbit.Api.OrbitBotControl.IsBotExcluded(botOwner);
-        try
-        {
-            Log.Info($"BRAIN REGISTRATION: {botOwner.Profile?.Nickname} [{botOwner.ProfileId}] role={botOwner.Profile?.Info?.Settings?.Role}"
-                + $" brain={botOwner.Brain?.BaseBrain?.ShortName() ?? "none"} brainType={botOwner.Brain?.BaseBrain?.GetType().FullName ?? "none"}"
-                + $" excluded={excluded} vanillaScavs={_vanillaScavs} playerScav={botOwner.Profile?.WillBeAPlayerScav()}");
-        }
-        catch { } // Diagnostics must never interrupt brain registration.
-        if (_excluded)
-        {
-            _orbit?.BotExclusions.UnregisterLayer(botOwner);
-            return;
-        }
+        _restoreControl = RestoreControl;
+        // The game's own stand-by layer outranks ORBIT's: a far bot it put to rest before the first poll would
+        // never be polled. Held off here, given back when the poll finds an excluded role.
+        _canStandBy = botOwner.StandBy.CanDoStandBy;
+        botOwner.StandBy.CanDoStandBy = false;
 
         _orbit.BotExclusions.RegisterLayer(botOwner, _restoreControl);
         _brain.OnLayerChangedTo += OnLayerChanged;
         botOwner.GetPlayer.OnPlayerDead += OnDead;
+    }
+
+    /// <summary>Takes the bot or leaves it to the game, once, on the role it keeps.</summary>
+    private void Decide()
+    {
+        _decided = true;
+        _excluded = IsExcludedRole(BotOwner);
+        var excluded = _excluded || Orbit.Api.OrbitBotControl.IsBotExcluded(BotOwner);
+        try
+        {
+            Log.Info($"BRAIN REGISTRATION: {BotOwner.Profile?.Nickname} [{BotOwner.ProfileId}] role={BotOwner.Profile?.Info?.Settings?.Role}"
+                + $" brain={BotOwner.Brain?.BaseBrain?.ShortName() ?? "none"} brainType={BotOwner.Brain?.BaseBrain?.GetType().FullName ?? "none"}"
+                + $" excluded={excluded} vanillaScavs={_vanillaScavs} playerScav={BotOwner.Profile?.WillBeAPlayerScav()}");
+        }
+        catch { } // Diagnostics must never interrupt brain registration.
+        if (_excluded)
+        {
+            BotOwner.StandBy.CanDoStandBy = _canStandBy;
+            if (_orbit.BotExclusions.IsCurrentLayer(BotOwner, _restoreControl))
+                _orbit.BotExclusions.UnregisterLayer(BotOwner);
+            _brain.OnLayerChangedTo -= OnLayerChanged;
+            BotOwner.GetPlayer.OnPlayerDead -= OnDead;
+            return;
+        }
+
         if (!excluded) AttachAgent();
+    }
+
+    /// <summary>Attaches again after an API exclusion ends; a layer not yet polled decides on its first poll.</summary>
+    private void RestoreControl()
+    {
+        if (_decided) AttachAgent();
     }
 
     private void AttachAgent()
@@ -251,8 +275,7 @@ public class OrbitBrainLayer : CustomLayer
         _agent = _orbit.AddAgent(BotOwner);
         if (_agent == null) throw new InvalidOperationException("ORBIT agent attachment was refused");
         _agent.ManagedBrain = _brain;
-        // BigBrain constructs this layer inside AICoreAgent's constructor, before Brain.Agent is
-        // assigned. Read the strategy directly: no selected layer yet is normal during spawn.
+        // Read the strategy directly: no selected layer yet is normal on the first poll.
         // It also avoids the native agent's cached display name during a runtime re-enable.
         var layerName = _brain.CurLayerInfo?.Name();
         _sainCombatActive = IsCombatLayer(layerName, BotOwner.ProfileId);
@@ -372,6 +395,7 @@ public class OrbitBrainLayer : CustomLayer
 
     public override bool IsActive()
     {
+        if (!_decided) Decide();
         if (_excluded || _agent == null || Orbit.Api.OrbitBotControl.IsBotExcluded(BotOwner)
             || !_orbit.BotExclusions.IsCurrentLayer(BotOwner, _restoreControl)
             || !ReferenceEquals(_brain, BotOwner.Brain.BaseBrain)) return false;

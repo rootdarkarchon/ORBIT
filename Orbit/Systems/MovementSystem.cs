@@ -1793,11 +1793,18 @@ public partial class MovementSystem
 
     // Safe to teleport only when no live human is within 10 m and none has line of sight to any tracked body
     // part — a player watching a bot blink across the map is the worst-case visual regression.
-    private static bool TeleportSafe(Agent agent, List<Player> humanPlayers)
+    private static bool TeleportSafe(Agent agent, List<Player> humanPlayers, bool falling = false)
     {
         var recovery = agent.Stuck.Recovery;
         if (recovery.TeleportCheckDeferred) return false;
         var agentPos = agent.Position;
+        // A body that fell is put back whoever holds it and whatever the camera shows.
+        if (!falling && JumpSight.Enabled && (JumpSight.Held(agent.Bot) || JumpSight.CameraCouldSee(agentPos)))
+        {
+            recovery.DeferUnsafeTeleport();
+            Log.Debug($"{agent} teleport check failed: held, or the camera can see it");
+            return false;
+        }
         for (var i = 0; i < humanPlayers.Count; i++)
         {
             var player = humanPlayers[i];
@@ -1887,16 +1894,23 @@ public partial class MovementSystem
         if (Time.time - stuck.IdleRescueSince < threshold || !stuck.Recovery.ProbeDue(pos)) return;
 
         Vector3? target = missing ? null : KeyedExfilAccess.Destination(objective.Location);
+        // Standing still with a whole path to its point is not a bot without a way.
+        var why = JumpSight.Enabled && target.HasValue && !IsPathComplete(pos, target.Value)
+            ? NavMesh.SamplePosition(pos, out _, 0.5f, NavMesh.AllAreas) ? "no path" : "off the mesh"
+            : null;
+        if (why != null && (JumpSight.Held(agent.Bot) || !IsRescueDestinationHidden(pos)))
+            JumpEpisodes.Wait(agent.Bot, why);
         var nearby = TryNearbyEscape(agent, target, out var landing);
         if (nearby == EscapeResult.Pending) return;
         if (nearby == EscapeResult.Found)
         {
-            CompleteNearbyEscape(agent, landing);
+            if (CompleteNearbyEscape(agent, landing) && why != null) JumpEpisodes.Moved(agent.Bot, pos, why);
             return;
         }
         // All nearby same-floor and supported adjacent-floor candidates were checked before the
         // older, wider same-floor search is allowed to run. No target is abandoned by either path.
-        if (target.HasValue && !RescueTeleportToConnectedPoint(agent, target.Value)) RescueTeleportNearSquadmate(agent);
+        if (target.HasValue && (RescueTeleportToConnectedPoint(agent, target.Value) || RescueTeleportNearSquadmate(agent))
+            && why != null) JumpEpisodes.Moved(agent.Bot, pos, why);
         stuck.IdleRescueSince = Time.time;
         stuck.IdleRescueAnchor = agent.Position;
     }
@@ -1913,8 +1927,9 @@ public partial class MovementSystem
         return IsRescueDestinationHidden(point);
     }
 
-    private bool IsRescueDestinationHidden(Vector3 point)
+    private bool IsRescueDestinationHidden(Vector3 point, bool falling = false)
     {
+        if (!falling && JumpSight.CameraCouldSee(point)) return false;
         foreach (var human in _humanPlayers)
         {
             if (human?.HealthController is not { IsAlive: true }) continue;
@@ -2050,12 +2065,12 @@ public partial class MovementSystem
                 return;
             }
             if (!recovery.ProbeDue(agent.Position)) return;
-            if (!TeleportSafe(agent, _humanPlayers))
+            if (!TeleportSafe(agent, _humanPlayers, airborne))
             {
                 ReportAnchorReturnBlocked(agent, trigger, "human-near-or-watching");
                 return;
             }
-            if (!IsRescueDestinationHidden(point))
+            if (!IsRescueDestinationHidden(point, airborne))
             {
                 ReportAnchorReturnBlocked(agent, trigger, "destination-visible");
                 return;
@@ -2285,6 +2300,8 @@ public partial class MovementSystem
             return;
         }
 
+        if (JumpSight.Enabled && (JumpSight.Held(agent.Bot) || !IsRescueDestinationHidden(agent.Position)))
+            JumpEpisodes.Wait(agent.Bot, "island");
         if (!TeleportSafe(agent, _humanPlayers))
         {
             // A human currently sees the bot (or stands too close) — transient too: retry at cadence instead
@@ -2307,9 +2324,11 @@ public partial class MovementSystem
         var nearby = TryNearbyEscape(agent, target, out var localDest);
         if (nearby == EscapeResult.Exhausted) return false;
         var stuck = agent.Stuck;
+        var from = agent.Position;
         if (nearby == EscapeResult.Pending) stuck.SpawnIslandNextProbeAt = Time.time + .25f;
         else if (CompleteNearbyEscape(agent, localDest, resume: false))
         {
+            JumpEpisodes.Moved(agent.Bot, from, "island");
             stuck.SpawnIslandRescued = true;
             RefreshSquadAfterIslandRescue(agent, localDest);
         }

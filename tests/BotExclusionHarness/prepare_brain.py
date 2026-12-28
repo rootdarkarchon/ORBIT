@@ -27,7 +27,8 @@ private const bool _vanillaScavs = false;
 private static bool IsExcludedRole(BotOwner bot) => bot.ExcludedRole;
 '''
 code += expression('    private static bool IsCombatLayer(') + '\n'
-for marker in ('    public OrbitBrainLayer(', '    private void AttachAgent(', '    private void OnDead(',
+for marker in ('    public OrbitBrainLayer(', '    private void Decide(', '    private void RestoreControl(',
+               '    private void AttachAgent(', '    private void OnDead(',
                '    private void OnLayerChanged(', '    public override bool IsActive()',
                '    private void ReadCombatLive()'):
     code += method(marker) + '\n'

@@ -19,6 +19,9 @@ static class BrainInitializationTests
         try { bot.Brain.ActiveLayerName(); } catch (NullReferenceException) { threw = true; }
         check(threw, "native name accessor reproduces Harmony's missing Agent failure");
         var layer = new OrbitBrainLayer(bot, 19);
+        check(manager.Roster.GetAgent(bot) == null && !bot.StandBy.CanDoStandBy,
+            "construction takes no bot, only keeps the game's stand-by away until the first poll");
+        check(layer.IsActive(), "layer can participate in initial brain selection");
         var agent = manager.Roster.GetAgent(bot);
         check(agent != null && !agent.IsActive, "spawn attaches without prematurely claiming movement");
         check(bot.Brain.Agent == null && bot.Brain.BaseBrain.CurLayerInfo == null,
@@ -26,7 +29,6 @@ static class BrainInitializationTests
         check(bot.Brain.BaseBrain.Subscribers == 1, "spawn keeps its layer-change subscription");
         check(manager.DoorSystem.Registered.Contains(bot.GetPlayer.CharacterController.GetCollider()),
             "door registration completes before native agent assignment");
-        check(layer.IsActive(), "layer can participate in initial brain selection");
         bot.Brain.Agent = new();
         bot.Brain.BaseBrain.Select("OrbitBrainLayer");
         check(agent.IsActive && bot.Mover.Stops == 1, "first ORBIT selection claims movement normally");
@@ -49,7 +51,7 @@ static class BrainInitializationTests
         // svastonoleg on Streets. BigBrain can keep the previous layer name while polling lower layers.
         var waiting = new BotOwner();
         waiting.Brain.Agent = new();
-        var patrol = new OrbitBrainLayer(waiting, 19);
+        var patrol = Spawn.Layer(waiting);
         waiting.Brain.BaseBrain.Select("AvoidDanger");
         waiting.BewareBTR.Danger = true;
         Time.time += 6f;
@@ -64,7 +66,7 @@ static class BrainInitializationTests
 
         var early = new BotOwner();
         OrbitBotControl.ExcludeBot(early, "PBT");
-        var excludedLayer = new OrbitBrainLayer(early, 19);
+        var excludedLayer = Spawn.Layer(early);
         check(manager.Roster.GetAgent(early) == null && !excludedLayer.IsActive(),
             "PBT exclusion before construction keeps the layer inert");
         early.Brain.BaseBrain.Select("PbtCheater");
@@ -79,7 +81,7 @@ static class BrainInitializationTests
 
         var awake = new BotOwner();
         OrbitBotControl.SetBotSleepAllowed(awake, false, "Deep");
-        var awakeLayer = new OrbitBrainLayer(awake, 19);
+        var awakeLayer = Spawn.Layer(awake);
         check(manager.Roster.GetAgent(awake) != null && OrbitBotControl.IsBotSleepBlocked(awake),
             "sleep-only policy before construction preserves ORBIT admission");
         awake.Brain.Agent = new();
@@ -90,7 +92,7 @@ static class BrainInitializationTests
         var danger = new BotOwner();
         danger.Brain.BaseBrain.Select("AvoidDanger");
         danger.Brain.Agent = new() { UsingLayer = "Patrol" };
-        var dangerLayer = new OrbitBrainLayer(danger, 19);
+        var dangerLayer = Spawn.Layer(danger);
         check(!dangerLayer.IsActive() && !manager.Roster.GetAgent(danger).IsActive,
             "attachment preserves active native emergency despite stale display name");
         danger.Brain.BaseBrain.Select("Patrol");
@@ -101,7 +103,7 @@ static class BrainInitializationTests
         // INK lets go of a bot while BigBrain sits on a vanilla layer: no layer change follows the release.
         var ink = new BotOwner { ProfileId = "ink-bot" };
         ink.Brain.Agent = new();
-        var inkLayer = new OrbitBrainLayer(ink, 19);
+        var inkLayer = Spawn.Layer(ink);
         Orbit.Interop.InkBridge.InkBots.Add(ink.ProfileId);
         Orbit.Interop.InkBridge.Controlled.Add(ink.ProfileId);
         ink.Brain.BaseBrain.Select("PatrolAssault");
@@ -113,11 +115,31 @@ static class BrainInitializationTests
         Orbit.Interop.InkBridge.Controlled.Clear();
         Orbit.Interop.InkBridge.InkBots.Clear();
 
+        // SPT lends a player scav the role of a brain while the game builds it, and takes it back before any poll.
+        var borrowed = new BotOwner { ExcludedRole = true };
+        var borrowedLayer = new OrbitBrainLayer(borrowed, 19);
+        borrowed.ExcludedRole = false;
+        check(borrowedLayer.IsActive() && manager.Roster.GetAgent(borrowed) != null,
+            "a borrowed boss role does not exclude: the role read at the first poll counts");
+        borrowed.ExcludedRole = true;
+        check(borrowedLayer.IsActive(), "the decision is taken once");
+
+        var boss = new BotOwner { ExcludedRole = true };
+        var bossLayer = new OrbitBrainLayer(boss, 19);
+        check(!bossLayer.IsActive() && manager.Roster.GetAgent(boss) == null && boss.StandBy.CanDoStandBy
+            && boss.StandBy.Activations == 0 && boss.Brain.BaseBrain.Subscribers == 0,
+            "an excluded role keeps the game's stand-by and leaves nothing hooked");
+
+        var unpolled = new BotOwner();
+        _ = new OrbitBrainLayer(unpolled, 19);
+        unpolled.Brain.BaseBrain.Select("SAIN : Combat Layer");
+        check(manager.Roster.GetAgent(unpolled) == null, "a layer never polled takes no bot");
+
         // A replaced brain is also constructed before its new native Agent is assigned.
         var oldBrain = bot.Brain.BaseBrain;
         bot.Brain.BaseBrain = new();
         bot.Brain.Agent = null;
-        var replacement = new OrbitBrainLayer(bot, 19);
+        var replacement = Spawn.Layer(bot);
         check(!manager.Roster.GetAgent(bot).IsActive && !layer.IsActive(),
             "replacement during initialization does not retain stale ORBIT ownership");
         oldBrain.Select("OrbitBrainLayer");

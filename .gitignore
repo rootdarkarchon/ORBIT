@@ -58,6 +58,8 @@ tests/
 !/tests/AvoidedAreaHarness/
 /tests/AvoidedAreaHarness/*.Generated.cs
 !/tests/AvoidedWayHarness/
+!/tests/JumpSightStubs.cs
+!/tests/JumpSightHarness/
 
 # Local working files
 /PR_DESCRIPTION_v1.1.0.md

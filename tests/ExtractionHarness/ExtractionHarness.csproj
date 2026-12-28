@@ -74,4 +74,5 @@
           Outputs="$(RecoverySlice)">
     <Exec WorkingDirectory="$(MSBuildProjectDirectory)" Command="python &quot;prepare_recovery.py&quot; &quot;$(RecoverySlice)&quot;" />
   </Target>
+  <ItemGroup><Compile Include="../JumpSightStubs.cs" /></ItemGroup>
 </Project>

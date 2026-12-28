@@ -21,7 +21,7 @@ static class SleepTests
                 check(!OrbitBotControl.SetBotSleepAllowed(invalid, allowed), "invalid/dead/human rejected");
 
         var bot = new BotOwner(); var peer = new BotOwner { Group = bot.Group };
-        var layer = new OrbitBrainLayer(bot, 19); var peerLayer = new OrbitBrainLayer(peer, 19);
+        var layer = Spawn.Layer(bot); var peerLayer = Spawn.Layer(peer);
         bot.Brain.BaseBrain.Select("OrbitBrainLayer");
         var agent = m.Roster.GetAgent(bot); var squad = agent.Squad; var loot = agent.LootHandler;
         var priorDoorRemovals = m.DoorSystem.Removed; var priorActivations = bot.StandBy.Activations;
@@ -99,7 +99,7 @@ static class SleepTests
         OrbitBotControl.EnableBot(bot); Tick(m);
         check(!OrbitBotControl.IsBotSleepBlocked(bot), "normal policy restored after both restrictions removed");
 
-        var native = new BotOwner { ExcludedRole = true }; var nativeLayer = new OrbitBrainLayer(native, 19);
+        var native = new BotOwner { ExcludedRole = true }; var nativeLayer = Spawn.Layer(native);
         m.DormancySystem._vanillaDormant.Add(native); native.gameObject.activeSelf = false;
         OrbitBotControl.SetBotSleepAllowed(native, false); Tick(m);
         check(native.gameObject.activeSelf && !m.DormancySystem._vanillaDormant.Contains(native), "native sleeper wakes safely");
@@ -107,13 +107,13 @@ static class SleepTests
         var spawn = new BotOwner { BotState = EBotState.PreActive };
         OrbitBotControl.SetBotSleepAllowed(spawn, false); Tick(m);
         check(spawn.BotState == EBotState.PreActive && spawn.StandBy.Activations == 0, "spawn initialization not forced");
-        var spawnLayer = new OrbitBrainLayer(spawn, 19);
+        var spawnLayer = Spawn.Layer(spawn);
         check(m.Roster.GetAgent(spawn) != null, "sleep restriction before constructor does not prevent agent registration");
         spawn.BotState = EBotState.Active; Tick(m);
         check(OrbitBotControl.IsBotSleepBlocked(spawn) && spawnLayer.IsActive(), "pre-spawn restriction continues after initialization");
 
         // Exception isolation, identity reuse, log sanitization and lifecycle cleanup.
-        var retry = new BotOwner(); var retryLayer = new OrbitBrainLayer(retry, 19);
+        var retry = new BotOwner(); var retryLayer = Spawn.Layer(retry);
         var retryAgent = m.Roster.GetAgent(retry); retryAgent.IsDormant = true;
         OrbitBotControl.SetBotSleepAllowed(retry, false, "Deep\r\nforged");
         check(!Orbit.Log.Messages.Last().Contains('\n'), "source sanitized");
@@ -128,7 +128,7 @@ static class SleepTests
         check(unrelated.IsDormant, "recycled roster ID never wakes another owner");
         m.Roster.RecycledIdLookup = null;
 
-        var reentrant = new BotOwner(); var reentrantLayer = new OrbitBrainLayer(reentrant, 19);
+        var reentrant = new BotOwner(); var reentrantLayer = Spawn.Layer(reentrant);
         m.Roster.GetAgent(reentrant).IsDormant = true;
         OrbitBotControl.SetBotSleepAllowed(reentrant, false);
         m.DormancySystem.OnWake = () => {

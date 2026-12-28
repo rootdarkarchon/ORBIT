@@ -166,7 +166,7 @@ namespace Orbit.Systems
         }
         internal List<EFT.Player> _humanPlayers=new();internal static bool SourceSafe=true;
         private static UnityEngine.LayerMask TeleportVisLayerMask=new(){value=1};
-        private static bool TeleportSafe(Orbit.Entities.Agent agent,List<EFT.Player> players)=>SourceSafe;
+        private static bool TeleportSafe(Orbit.Entities.Agent agent,List<EFT.Player> players,bool falling=false)=>SourceSafe;
 
         private const float IdleRescueNoMoveRadiusSqr=9,IdleRescueThresholdSeconds=25,IdleRescueMinObjectiveDistSqr=144;
         private static readonly float[] IdleRescueRingRadii={4,8,16,28,45};

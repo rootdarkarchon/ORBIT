@@ -22,8 +22,10 @@ assert handoff.index('IsBotExcluded') < handoff.index('mover.Stop()')
 assert 'OnLayerChangedTo -= OnLayerChanged' in handoff
 assert handoff.index('_sainCombatActive = sainCombatNow') < handoff.index('IsBotExcluded')
 constructor = method(brain, 'public OrbitBrainLayer(')
-assert constructor.index('RegisterLayer(') < constructor.index('if (!excluded) AttachAgent()')
-assert 'if (_excluded)' in constructor
+assert 'RegisterLayer(' in constructor and 'IsExcludedRole' not in constructor and 'AttachAgent' not in constructor
+decide = method(brain, 'private void Decide(')
+assert decide.index('IsExcludedRole(') < decide.index('if (!excluded) AttachAgent()')
+assert active.index('Decide()') < active.index('IsBotExcluded')
 attach = method(brain, 'private void AttachAgent(')
 assert 'ReferenceEquals(_brain, BotOwner.Brain.BaseBrain)' in attach
 assert 'AddAgent(BotOwner)' in attach and 'DoorSystem.RegisterBot' in attach

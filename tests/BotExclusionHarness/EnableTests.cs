@@ -19,7 +19,7 @@ static class EnableTests
             check(!OrbitBotControl.EnableBot(invalid),"enable rejects invalid/dead/human");
         check(!Task.Run(()=>OrbitBotControl.EnableBot(new())).Result,"enable checks thread before Unity access");
         var bot=new BotOwner();var peer=new BotOwner{Group=bot.Group};
-        var layer=new OrbitBrainLayer(bot,19);var peerLayer=new OrbitBrainLayer(peer,19);
+        var layer=Spawn.Layer(bot);var peerLayer=Spawn.Layer(peer);
         var peerAgent=m.Roster.GetAgent(peer);var initial=m.Roster.GetAgent(bot);
         check(OrbitBotControl.EnableBot(bot)&&ReferenceEquals(initial,m.Roster.GetAgent(bot)),"already enabled no-op preserves agent");
         bot.Brain.BaseBrain.Select("OrbitBrainLayer");
@@ -63,12 +63,12 @@ static class EnableTests
         check(!OrbitBotControl.IsBotExcluded(bot)&&bot.gameObject.activeSelf&&!m.Roster.GetAgent(bot).IsDormant,"enable completes after safe wake");
         // Exclusion before constructor, initialization, and native/config exclusions.
         var early=new BotOwner{BotState=EBotState.PreActive};OrbitBotControl.ExcludeBot(early);
-        var earlyLayer=new OrbitBrainLayer(early,19);OrbitBotControl.EnableBot(early);Tick(m);
+        var earlyLayer=Spawn.Layer(early);OrbitBotControl.EnableBot(early);Tick(m);
         check(m.Roster.GetAgent(early)==null&&!earlyLayer.IsActive(),"preactive spawn not forced into ORBIT");
         early.BotState=EBotState.Active;Tick(m);
         check(m.Roster.GetAgent(early)!=null&&earlyLayer.IsActive(),"early-excluded brain can become managed");
         var native=new BotOwner{ExcludedRole=true};OrbitBotControl.ExcludeBot(native);
-        var nativeLayer=new OrbitBrainLayer(native,19);Tick(m);OrbitBotControl.EnableBot(native);Tick(m);
+        var nativeLayer=Spawn.Layer(native);Tick(m);OrbitBotControl.EnableBot(native);Tick(m);
         check(!OrbitBotControl.IsBotExcluded(native)&&!nativeLayer.IsActive()&&m.Roster.GetAgent(native)==null,"enable never overrides role opt-out");
         // Partial attachment errors are isolated, retained, cleaned and retried.
         OrbitBotControl.ExcludeBot(bot);Tick(m);OrbitBotControl.EnableBot(bot);m.DoorSystem.ThrowRegister=true;Tick(m);
@@ -77,7 +77,7 @@ static class EnableTests
         check(!OrbitBotControl.IsBotExcluded(bot)&&peerAgent.Squad.Members.Count==2,"failed attachment retried with no orphan squad member");
         // Brain replacement only reconnects the latest layer; a brain without ORBIT never gains it.
         OrbitBotControl.ExcludeBot(bot);Tick(m);
-        var oldBrain=bot.Brain.BaseBrain;bot.Brain.BaseBrain=new();var replacement=new OrbitBrainLayer(bot,19);
+        var oldBrain=bot.Brain.BaseBrain;bot.Brain.BaseBrain=new();var replacement=Spawn.Layer(bot);
         oldBrain.Select("OrbitBrainLayer");check(!layer.IsActive()&&oldBrain.Subscribers==0,"stale brain unsubscribed and inactive");
         OrbitBotControl.EnableBot(bot);Tick(m);
         check(replacement.IsActive()&&!layer.IsActive(),"only current replacement brain reattached");
@@ -87,14 +87,14 @@ static class EnableTests
         var sleeper=new BotOwner();sleeper.gameObject.activeSelf=false;m.DormancySystem._vanillaDormant.Add(sleeper);
         OrbitBotControl.ExcludeBot(sleeper);OrbitBotControl.EnableBot(sleeper);Tick(m);
         check(sleeper.gameObject.activeSelf&&!OrbitBotControl.IsBotExcluded(sleeper)&&m.Roster.GetAgent(sleeper)==null,"native Ghost wakes safely then returns to normal eligibility");
-        var dying=new BotOwner();var dyingLayer=new OrbitBrainLayer(dying,19);
+        var dying=new BotOwner();var dyingLayer=Spawn.Layer(dying);
         OrbitBotControl.ExcludeBot(dying);Tick(m);OrbitBotControl.EnableBot(dying);dying.IsDead=true;dying.GetPlayer.Die();Tick(m);
         check(m.Roster.GetAgent(dying)==null&&!OrbitBotControl.IsBotExcluded(dying),"death during pending enable never reattaches");
-        var despawn=new BotOwner();var despawnLayer=new OrbitBrainLayer(despawn,19);
+        var despawn=new BotOwner();var despawnLayer=Spawn.Layer(despawn);
         OrbitBotControl.ExcludeBot(despawn);Tick(m);OrbitBotControl.EnableBot(despawn);m.BotExclusions.Forget(despawn);Tick(m);
         check(m.Roster.GetAgent(despawn)==null&&!despawnLayer.IsActive(),"despawn cancels enable and old callback");
         check(!OrbitBotControl.IsBotExcluded(new()),"matching profile ID never inherits previous lifetime state");
-        var collision=new BotOwner();var collisionLayer=new OrbitBrainLayer(collision,19);
+        var collision=new BotOwner();var collisionLayer=Spawn.Layer(collision);
         OrbitBotControl.ExcludeBot(collision);Tick(m);OrbitBotControl.EnableBot(collision);
         var unrelated=new Orbit.Entities.Agent{Bot=new()};m.Roster.RecycledIdLookup=unrelated;Tick(m);
         check(OrbitBotControl.IsBotExcluded(collision)&&unrelated.IsActive&&!unrelated.LootHandler.Retired,"enable never binds to reused bot ID");
