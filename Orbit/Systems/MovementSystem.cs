@@ -1793,13 +1793,14 @@ public partial class MovementSystem
 
     // Safe to teleport only when no live human is within 10 m and none has line of sight to any tracked body
     // part — a player watching a bot blink across the map is the worst-case visual regression.
-    private static bool TeleportSafe(Agent agent, List<Player> humanPlayers, bool falling = false)
+    private static bool TeleportSafe(Agent agent, List<Player> humanPlayers, bool bodyReturn = false)
     {
         var recovery = agent.Stuck.Recovery;
-        if (recovery.TeleportCheckDeferred) return false;
+        // A rescue refused for the camera must not put off the return of a sunk or fallen body.
+        if (!bodyReturn && recovery.TeleportCheckDeferred) return false;
         var agentPos = agent.Position;
-        // A body that fell is put back whoever holds it and whatever the camera shows.
-        if (!falling && JumpSight.Enabled && (JumpSight.Held(agent.Bot) || JumpSight.CameraCouldSee(agentPos)))
+        // Such a body is put back whoever holds it and whatever the camera shows.
+        if (!bodyReturn && JumpSight.Enabled && (JumpSight.Held(agent.Bot) || JumpSight.CameraCouldSee(agentPos)))
         {
             recovery.DeferUnsafeTeleport();
             Log.Debug($"{agent} teleport check failed: held, or the camera can see it");
@@ -1894,32 +1895,48 @@ public partial class MovementSystem
         if (Time.time - stuck.IdleRescueSince < threshold || !stuck.Recovery.ProbeDue(pos)) return;
 
         Vector3? target = missing ? null : KeyedExfilAccess.Destination(objective.Location);
-        // Standing still with a whole path to its point is not a bot without a way.
-        var why = JumpSight.Enabled && target.HasValue && !IsPathComplete(pos, target.Value)
-            ? NavMesh.SamplePosition(pos, out _, 0.5f, NavMesh.AllAreas) ? "no path" : "off the mesh"
-            : null;
-        if (why != null && (JumpSight.Held(agent.Bot) || !IsRescueDestinationHidden(pos)))
-            LogRescueHeld(agent, why);
+        var deferred = stuck.Recovery.TeleportCheckDeferred;
         var nearby = TryNearbyEscape(agent, target, out var landing);
-        if (nearby == EscapeResult.Pending) return;
-        if (nearby == EscapeResult.Found)
+        var moved = false;
+        if (nearby == EscapeResult.Found) moved = CompleteNearbyEscape(agent, landing);
+        else if (nearby == EscapeResult.Exhausted)
         {
-            if (CompleteNearbyEscape(agent, landing) && why != null) NoWayLog.Moved(agent.Bot, pos, why);
-            return;
+            // All nearby same-floor and supported adjacent-floor candidates were checked before the
+            // older, wider same-floor search is allowed to run. No target is abandoned by either path.
+            moved = target.HasValue
+                && (RescueTeleportToConnectedPoint(agent, target.Value) || RescueTeleportNearSquadmate(agent));
+            stuck.IdleRescueSince = Time.time;
+            stuck.IdleRescueAnchor = agent.Position;
         }
-        // All nearby same-floor and supported adjacent-floor candidates were checked before the
-        // older, wider same-floor search is allowed to run. No target is abandoned by either path.
-        if (target.HasValue && (RescueTeleportToConnectedPoint(agent, target.Value) || RescueTeleportNearSquadmate(agent))
-            && why != null) NoWayLog.Moved(agent.Bot, pos, why);
-        stuck.IdleRescueSince = Time.time;
-        stuck.IdleRescueAnchor = agent.Position;
+        // The reason costs path searches: only for a line, after a move or for a refusal just now (one per 0.5 s).
+        if (moved)
+        {
+            if (NoWayReason(pos, target) is { } why) NoWayLog.Moved(agent.Bot, pos, why);
+        }
+        else if (!deferred && stuck.Recovery.TeleportCheckDeferred && !RescueHeldLogged(agent)
+                 && NoWayReason(pos, target) is { } why)
+            LogRescueHeld(agent, why);
+    }
+
+    /// <summary>
+    /// Why a stranded bot counts as having no way from <paramref name="from"/>. Null when nothing is to be logged: the setting
+    /// is off, there is no point to walk to, or a whole path leads to it.
+    /// </summary>
+    private string NoWayReason(Vector3 from, Vector3? target)
+    {
+        if (!JumpSight.Enabled || !target.HasValue || IsPathComplete(from, target.Value)) return null;
+        return NavMesh.SamplePosition(from, out _, 0.5f, NavMesh.AllAreas) ? "no path" : "off the mesh";
+    }
+
+    private static bool RescueHeldLogged(Agent agent)
+    {
+        return agent.Stuck.RescueHeldAt is { } logged && (agent.Position - logged).sqrMagnitude <= 1.5f * 1.5f;
     }
 
     /// <summary>One line for the first refusal where the bot stands; the probes that follow add nothing.</summary>
     private static void LogRescueHeld(Agent agent, string why)
     {
         var at = agent.Position;
-        if (agent.Stuck.RescueHeldAt is { } logged && (at - logged).sqrMagnitude <= 1.5f * 1.5f) return;
         agent.Stuck.RescueHeldAt = at;
         NoWayLog.Held(agent.Bot, at, why);
     }
@@ -1936,9 +1953,9 @@ public partial class MovementSystem
         return IsRescueDestinationHidden(point);
     }
 
-    private bool IsRescueDestinationHidden(Vector3 point, bool falling = false)
+    private bool IsRescueDestinationHidden(Vector3 point, bool bodyReturn = false)
     {
-        if (!falling && JumpSight.CameraCouldSee(point)) return false;
+        if (!bodyReturn && JumpSight.CameraCouldSee(point)) return false;
         foreach (var human in _humanPlayers)
         {
             if (human?.HealthController is not { IsAlive: true }) continue;
@@ -2074,12 +2091,12 @@ public partial class MovementSystem
                 return;
             }
             if (!recovery.ProbeDue(agent.Position)) return;
-            if (!TeleportSafe(agent, _humanPlayers, airborne))
+            if (!TeleportSafe(agent, _humanPlayers, bodyReturn: true))
             {
                 ReportAnchorReturnBlocked(agent, trigger, "human-near-or-watching");
                 return;
             }
-            if (!IsRescueDestinationHidden(point, airborne))
+            if (!IsRescueDestinationHidden(point, bodyReturn: true))
             {
                 ReportAnchorReturnBlocked(agent, trigger, "destination-visible");
                 return;
@@ -2309,7 +2326,8 @@ public partial class MovementSystem
             return;
         }
 
-        if (JumpSight.Enabled && (JumpSight.Held(agent.Bot) || !IsRescueDestinationHidden(agent.Position)))
+        if (JumpSight.Enabled && !RescueHeldLogged(agent)
+            && (JumpSight.Held(agent.Bot) || !IsRescueDestinationHidden(agent.Position)))
             LogRescueHeld(agent, "island");
         if (!TeleportSafe(agent, _humanPlayers))
         {
