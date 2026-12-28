@@ -234,4 +234,6 @@ group[0].Position = follower.Position; group[0].IsDormant = true; Time.time += 2
 Check(!follower.Movement.Spacing.TryStep(follower, follower.Squad.Members, Time.time, out _), "ghost has no physical body to avoid");
 follower.Objective.Status = ObjectiveStatus.Looting;
 Check(!BodySpacing.CanYield(follower), "active looter holds its interaction point");
+// patrol_look_around: everything above ran with the setting off.
+LookAroundChecks.Run(Check);
 Console.WriteLine($"PASS {checks} squad travel checks: production steering/look, corridor geometry, handoff, backwards input, probe budget and allocation/log limits. Unity animation remains a raid check.");

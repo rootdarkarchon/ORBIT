@@ -9,11 +9,12 @@ namespace Orbit.Systems;
 
 /// <summary>
 /// Drives the bot's head-look direction. By default it points the bot's gaze at a look-ahead point along its
-/// current path, so the head turns into corners ahead of the body. Tasks that need a specific look target
+/// current path, so the head turns into corners ahead of the body; with <c>patrol_look_around</c> on it also has the bot look
+/// about on the way and while standing (<c>LookSystem.Around.cs</c>). Tasks that need a specific look target
 /// (loot inspection, watching a cover sector) set <c>agent.Look.Target</c> directly and this system honours
 /// that override.
 /// </summary>
-public class LookSystem
+public partial class LookSystem
 {
     private const float MoveLookAheadDistSqr = 1.5f;
     private const float MoveTargetProxmityDistSqr = 1f;
@@ -30,23 +31,32 @@ public class LookSystem
             if (!agent.IsActive)
             {
                 agent.Movement.SquadTravel.Suspend();
+                agent.Look.Around.Suspend();
                 agent.Look.Target = null;
                 continue;
             }
 
             // Dormant body: Steering lives on the disabled GameObject, and a sleeper has no gaze to fake.
             if (agent.IsDormant)
+            {
+                agent.Look.Around.Suspend();
                 continue;
+            }
 
             var bot = agent.Bot;
             var movement = agent.Movement;
 
             if (agent.Look.Target != null)
+            {
+                agent.Look.Around.Suspend();
                 continue;
+            }
 
+            var lookAround = ServerConfig.General.PatrolLookAround;
             if (!movement.HasPath || (movement.Path[^1] - agent.Position).sqrMagnitude <= MoveTargetProxmityDistSqr)
             {
-                HoldLevelLook(agent);
+                if (!lookAround || !TryStandLook(agent))
+                    HoldLevelLook(agent);
                 continue;
             }
 
@@ -60,7 +70,14 @@ public class LookSystem
             }
 
             lookDirection.Normalize();
-            if (SquadTravel.TryLook(agent, out var watchDirection))
+            // The setting takes the squads' watch sectors over: one answer for a lone bot and a squad.
+            if (lookAround)
+            {
+                if (TryGlance(agent, lookDirection, out var glance))
+                    bot.Steering.LookToDirection(glance, GlanceRotateSpeed);
+                else bot.Steering.LookToDirection(lookDirection, 540f);
+            }
+            else if (SquadTravel.TryLook(agent, out var watchDirection))
                 bot.Steering.LookToDirection(watchDirection, 145f);
             else bot.Steering.LookToDirection(lookDirection, 540f);
         }

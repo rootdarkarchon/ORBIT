@@ -153,6 +153,7 @@ public class FactionsConfig
 public class GeneralConfig
 {
     public bool SquadRally { get; set; } = true;
+    public bool PatrolLookAround { get; set; } = true;
     public bool EmergencyExtractEnabled { get; set; } = true;
 }
 

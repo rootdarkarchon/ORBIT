@@ -58,6 +58,7 @@ public class Look
 {
     public Vector3? Target = null;
     public LookType Type = LookType.Position;
+    internal readonly Orbit.Systems.LookAroundState Around = new();
 }
 
 // ── Movement ──────────────────────────────────────────────────────────

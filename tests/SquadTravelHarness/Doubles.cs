@@ -69,12 +69,12 @@ namespace UnityEngine.AI
     {
         public const int AllAreas = -1;
         public static int Samples, Rays;
-        public static float Width = 99, Floor;
+        public static float Width = 99, Floor, RightWall = float.MaxValue;
         public static bool Disconnected, Missing;
         public static bool SamplePosition(Vector3 p, out NavMeshHit hit, float distance, int area)
         { Samples++; hit = new() { position = p + Vector3.up * Floor }; return !Missing; }
         public static bool Raycast(Vector3 a, Vector3 b, out NavMeshHit hit, int area)
-        { Rays++; hit = default; return Disconnected || MathF.Abs(b.x) > Width; }
+        { Rays++; hit = default; return Disconnected || MathF.Abs(b.x) > Width || b.x > RightWall; }
     }
 }
 public static class LayersMaskController { public const int HighPolyWithTerrainMask = 1, DoorLayer = 4; }
@@ -85,7 +85,11 @@ namespace Orbit.Entities
     public class Objective { public ObjectiveStatus Status; }
     public enum MovementStatus { Moving, Stopped, Failed }
     public enum LookType { Position, Direction }
-    public class Look { public Vector3? Target; public LookType Type; }
+    public class Look { public Vector3? Target; public LookType Type; internal readonly LookAroundState Around = new(); }
+    public enum SoftStuckStatus { None, Vaulting }
+    public class SoftStuck { public SoftStuckStatus Status; }
+    public class Stuck { public SoftStuck Soft = new(); }
+    public class Rush { public bool Owns(Agent agent) => true; }
     public class Travel { public bool Paused; }
     public class Movement
     {
@@ -100,7 +104,7 @@ namespace Orbit.Entities
         public Travel Travel;
         public float DoorInteractHoldUntil = -1;
     }
-    public class Squad { public int Id = 4; public List<Agent> Members = new(); public int Size => Members.Count; }
+    public class Squad { public int Id = 4; public Rush Rush; public List<Agent> Members = new(); public int Size => Members.Count; }
     public class Memory { public bool IsUnderFire; public object GoalEnemy; }
     public class Medicine { public bool Using; }
     public class DoorOpener { public bool Interacting; }
@@ -133,10 +137,16 @@ namespace Orbit.Entities
         public Vector3 Position = new(0, 0, 20); public Bot Bot = new(); public Player Player = new();
         public Assignment TaskAssignment = new();
         public Objective Objective = new();
+        public Stuck Stuck = new();
     }
 }
 namespace Orbit.Helpers
 {
+    public static class ServerConfig
+    {
+        public sealed class GeneralSection { public bool PatrolLookAround; }
+        public static readonly GeneralSection General = new();
+    }
     public static class PathHelper
     {
         public static Vector3 CalcForwardPoint(Vector3[] path, Vector3 position, int corner, float distance) => path[corner];

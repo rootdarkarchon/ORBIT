@@ -24,6 +24,8 @@ internal static class SquadTravel
     internal static Vector3 Steer(Agent agent, Vector3 ordinary, bool doorsNearby, bool sprintRequested)
     {
         var state = agent.Movement.SquadTravel;
+        // What LookSystem asks before a glance: this body is walking here, with no door and no sprint wanted.
+        if (!doorsNearby && !sprintRequested) state.HeadingFreeFrame = Time.frameCount;
         if (!Eligible(agent) || doorsNearby || sprintRequested || agent.Player.Physical.Sprinting)
         { state.Suspend(); return ordinary; }
 

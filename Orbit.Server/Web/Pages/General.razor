@@ -12,6 +12,11 @@
                      Tooltip="ON (default): when a squadmate takes fire, the others break off and converge to support (ORBIT routes them in, SAIN fights). OFF: everyone fights their own fight." />
     </SettingsCard>
 
+    <SettingsCard Title="Patrol behaviour" OnReset="ResetPage">
+        <OrbitSwitch @bind-Value="Cfg.General.PatrolLookAround" Label="Patrols look around"
+                     Tooltip="ON (default): bots walking or waiting on patrol glance to the sides and now and then over a shoulder, as players do. OFF: they look along their path; squads keep their watch sectors." />
+    </SettingsCard>
+
     <SettingsCard Title="Client-side settings"
                   Subtitle="Log levels, quiet logging and performance logging stay in the in-game F12 menu: they are per-machine concerns, not bot behaviour.">
     </SettingsCard>
@@ -23,5 +28,6 @@
     {
         var d = new OrbitServerConfig();
         Cfg.General.SquadRally = d.General.SquadRally;
+        Cfg.General.PatrolLookAround = d.General.PatrolLookAround;
     }
 }

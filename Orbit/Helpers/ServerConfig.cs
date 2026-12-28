@@ -42,6 +42,7 @@ public static class ServerConfig
     public sealed class GeneralSection
     {
         [JsonProperty("squad_rally")] public bool SquadRally = true;
+        [JsonProperty("patrol_look_around")] public bool PatrolLookAround = true;
         [JsonProperty("emergency_extract_enabled")] public bool EmergencyExtractEnabled = true;
     }
 
