@@ -10,7 +10,7 @@ namespace Orbit.Systems;
 /// <summary>
 /// Drives the bot's head-look direction. By default it points the bot's gaze at a look-ahead point along its
 /// current path, so the head turns into corners ahead of the body; with <c>patrol_look_around</c> on it also has the bot look
-/// about on the way and while standing (<c>LookSystem.Around.cs</c>). Tasks that need a specific look target
+/// about while walking (head) and standing (body), see <c>LookSystem.Around.cs</c>. Tasks that need a specific look target
 /// (loot inspection, watching a cover sector) set <c>agent.Look.Target</c> directly and this system honours
 /// that override.
 /// </summary>
@@ -43,44 +43,49 @@ public partial class LookSystem
                 continue;
             }
 
-            var bot = agent.Bot;
-            var movement = agent.Movement;
-
-            if (agent.Look.Target != null)
-            {
-                agent.Look.Around.Suspend();
-                continue;
-            }
-
             var lookAround = ServerConfig.General.PatrolLookAround;
-            if (!movement.HasPath || (movement.Path[^1] - agent.Position).sqrMagnitude <= MoveTargetProxmityDistSqr)
-            {
-                if (!lookAround || !TryStandLook(agent))
-                    HoldLevelLook(agent);
-                continue;
-            }
-
-            var fwdPoint = PathHelper.CalcForwardPoint(movement.Path, agent.Position, movement.CurrentCorner, MoveLookAheadDistSqr);
-            var lookDirection = fwdPoint - agent.Position;
-            if (lookDirection.sqrMagnitude <= MinDirectionSqr)
-            {
-                // LookToDirection ignores a zero direction but still switches to Direction mode, which would then replay the stale (default) custom direction.
-                LookLevel(agent);
-                continue;
-            }
-
-            lookDirection.Normalize();
-            // The setting takes the squads' watch sectors over: one answer for a lone bot and a squad.
-            if (lookAround)
-            {
-                if (TryGlance(agent, lookDirection, out var glance))
-                    bot.Steering.LookToDirection(glance, GlanceRotateSpeed);
-                else bot.Steering.LookToDirection(lookDirection, 540f);
-            }
-            else if (SquadTravel.TryLook(agent, out var watchDirection))
-                bot.Steering.LookToDirection(watchDirection, 145f);
-            else bot.Steering.LookToDirection(lookDirection, 540f);
+            var headYaw = UpdateBody(agent, lookAround);
+            if (lookAround) KeepHead(agent, headYaw);
         }
+    }
+
+    /// <summary>
+    /// Steers one awake body's look. Returns where the head should point off the body, degrees to the right: a walking glance,
+    /// else straight.
+    /// </summary>
+    private static float UpdateBody(Agent agent, bool lookAround)
+    {
+        var bot = agent.Bot;
+        var movement = agent.Movement;
+
+        if (agent.Look.Target != null)
+        {
+            agent.Look.Around.Suspend();
+            return 0f;
+        }
+
+        if (!movement.HasPath || (movement.Path[^1] - agent.Position).sqrMagnitude <= MoveTargetProxmityDistSqr)
+        {
+            if (!lookAround || !TryStandLook(agent))
+                HoldLevelLook(agent);
+            return 0f;
+        }
+
+        var fwdPoint = PathHelper.CalcForwardPoint(movement.Path, agent.Position, movement.CurrentCorner, MoveLookAheadDistSqr);
+        var lookDirection = fwdPoint - agent.Position;
+        if (lookDirection.sqrMagnitude <= MinDirectionSqr)
+        {
+            // LookToDirection ignores a zero direction but still switches to Direction mode, which would then replay the stale (default) custom direction.
+            LookLevel(agent);
+            return 0f;
+        }
+
+        lookDirection.Normalize();
+        // With the setting on the body keeps to the way and the head does the looking, for a lone bot and a squad alike.
+        if (!lookAround && SquadTravel.TryLook(agent, out var watchDirection))
+            bot.Steering.LookToDirection(watchDirection, 145f);
+        else bot.Steering.LookToDirection(lookDirection, 540f);
+        return lookAround ? WalkGlance(agent, lookDirection) : 0f;
     }
 
     /// <summary>

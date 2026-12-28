@@ -25,7 +25,7 @@ internal static class SquadTravel
     {
         var state = agent.Movement.SquadTravel;
         // What LookSystem asks before a glance: this body is walking here, with no door and no sprint wanted.
-        if (!doorsNearby && !sprintRequested) state.HeadingFreeFrame = Time.frameCount;
+        if (!doorsNearby && !sprintRequested) state.WalkingFreeFrame = Time.frameCount;
         if (!Eligible(agent) || doorsNearby || sprintRequested || agent.Player.Physical.Sprinting)
         { state.Suspend(); return ordinary; }
 

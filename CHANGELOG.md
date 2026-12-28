@@ -4,9 +4,9 @@ Changes on top of ORBIT 3.6.0 so it runs next to INK without SAIN. Behaviour wit
 
 ## Patrols look around
 
-- Bots on patrol no longer stare down their path. On the way they glance to the sides and now and then over a shoulder; waiting, they look around quicker and wider. In a squad each follower leans to his own flank, the point man keeps to the front, and mates beside each other don't look the same way at once. They avoid glancing into a wall next to them.
-- They keep their eyes ahead while sprinting or about to, at doors, on stairs, in narrow ways and before sharp turns. Loot, rushes, sniper spots, guard posts and combat are unaffected.
-- A glance turns the whole body, as the game does for any bot, so a bot walks a little slower while it looks far aside.
+- Bots on patrol no longer stare down their path. On the way they turn their head to one side or the other, as a player does with free look, while the body keeps to the way at the same speed. Waiting, they look around with the whole body, quicker and wider, also behind them. In a squad each follower leans to his own flank, the point man keeps to the front, and mates beside each other don't look the same way at once. They avoid glancing into a wall next to them.
+- They keep their eyes ahead while sprinting or about to, at doors, on stairs and in narrow ways. Loot, rushes, sniper spots, guard posts and combat are unaffected.
+- While this is on, the game's own head turning is off for a patrolling bot, so the two don't fight over the head.
 - On by default. **General > Patrols look around** turns it off: bots look along their path again and squads keep their watch sectors.
 
 ## Running with INK

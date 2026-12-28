@@ -49,9 +49,10 @@ namespace UnityEngine
         public static float Sqrt(float v) => MathF.Sqrt(v);
         public static float Min(float a, float b) => MathF.Min(a, b);
         public static float Clamp01(float v) => Math.Clamp(v, 0, 1);
+        public static float MoveTowards(float a, float b, float step) => MathF.Abs(b - a) <= step ? b : a + MathF.Sign(b - a) * step;
     }
     public static class Random { public static float Range(float a, float b) => (a + b) * .5f; }
-    public static class Time { public static float time; public static int frameCount; }
+    public static class Time { public static float time, deltaTime; public static int frameCount; }
     public enum QueryTriggerInteraction { Ignore }
     public struct RaycastHit { }
     public static class Physics
@@ -78,6 +79,7 @@ namespace UnityEngine.AI
     }
 }
 public static class LayersMaskController { public const int HighPolyWithTerrainMask = 1, DoorLayer = 4; }
+public class BotHeadData { }
 namespace Orbit.Tasks.Actions { public class GotoObjectiveAction { } public class GuardAction { } }
 namespace Orbit.Entities
 {
@@ -126,9 +128,17 @@ namespace Orbit.Entities
     {
         public Memory Memory = new(); public Medicine Medecine = new(); public DoorOpener DoorOpener = new();
         public AiData AIData = new(); public Profile Profile = new(); public Steering Steering = new();
+        public BotHeadData HeadData = new();
     }
     public class Physical { public bool Sprinting; }
-    public class Player { public Physical Physical = new(); public Vector2 Rotation; }
+    public class Player
+    {
+        public Physical Physical = new(); public Vector2 Rotation;
+        public Vector3 HeadRotation;
+        /// <summary>Player.Look as far as the head's yaw goes: subtracts from it, clamped to the free-look limit.</summary>
+        public void Look(float deltaLookY, float deltaLookX, bool withReturn = true)
+            => HeadRotation.y = Math.Clamp(HeadRotation.y - deltaLookY, -40f, 40f);
+    }
     public class Assignment { public object Task = new Orbit.Tasks.Actions.GotoObjectiveAction(); }
     public class Agent
     {

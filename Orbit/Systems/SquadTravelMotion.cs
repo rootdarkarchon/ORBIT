@@ -6,7 +6,7 @@ namespace Orbit.Systems;
 // Per-body state: no shared random stream, path jobs or ownership of a task's look target.
 internal sealed class SquadTravelMotion
 {
-    internal int HeadingFreeFrame = -1;
+    internal int WalkingFreeFrame = -1;
     internal int PreparedFrame = -1, Revision = -1, Corner = -1, SquadId = -1;
     internal int Slot, Count, Cycle;
     internal bool CanScan, HasLane, Initialized;

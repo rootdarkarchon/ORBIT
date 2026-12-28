@@ -18,6 +18,11 @@ internal sealed class LookAroundState
     /// <summary>World direction of the current glance, for the mates beside him.</summary>
     internal Vector3 Direction;
     internal int Side;
+    /// <summary>The next glance goes to the other side of the last.</summary>
+    internal bool CrossOver;
+    /// <summary>The head ORBIT claimed through this state, and the last frame it wrote it.</summary>
+    internal BotHeadData Head;
+    internal int HeadFrame;
     private float _ramp;
     private uint _random;
 
@@ -25,6 +30,7 @@ internal sealed class LookAroundState
     {
         if (_random == 0) _random = unchecked((uint)(agentId + 1) * 2654435761u) | 1u;
         Active = true;
+        CrossOver = false;
         Moving = moving;
         Start = End = 0f;
         NextAt = now + (moving ? Range(.5f, 3f) : Range(.3f, 1.2f));
@@ -43,7 +49,7 @@ internal sealed class LookAroundState
         Yaw = yaw;
         Side = yaw < 0f ? -1 : 1;
         Direction = direction;
-        // A bigger turn takes longer: the eased envelope then peaks near 270 degrees a second.
+        // A bigger turn takes longer: a standing body's eased envelope then peaks near 270 degrees a second.
         _ramp = Math.Max(.35f, Math.Abs(yaw) / 180f);
         Start = now;
         End = now + 2f * _ramp + hold;

@@ -6,6 +6,6 @@ The harness compiles the production SquadTravel, SquadTravelMotion and LookSyste
 
 Two replay snapshots from Customs exercise guarded and moving teammates occupying the same spot. The harness checks that one walks clear while its objective and route remain intact.
 
-`LookAroundChecks.cs` turns `patrol_look_around` on and runs the same production LookSystem over walking and standing bodies, squads, every interruption, walls, stairs and narrow ways. It prints how far a lone bot's look spans in five seconds. The geometry is idealised (open straight ground), so real raids glance less.
+`LookAroundChecks.cs` turns `patrol_look_around` on and runs the same production LookSystem over walking heads and standing bodies, squads, every interruption, walls, stairs and narrow ways. It prints how far a lone bot's look spans in five seconds. The geometry is idealised (open straight ground), so real raids glance less.
 
 It does not run Unity physics or animations. Validate the displayed strafing/backwards gait and squad appearance in a real raid. The older MovementRecoveryHarness keeps the new optional steering boundary transparent while testing the existing movement/recovery pipeline.

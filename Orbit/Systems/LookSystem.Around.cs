@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Orbit.Entities;
 using Orbit.Helpers;
 using Orbit.Tasks.Actions;
@@ -8,18 +9,55 @@ namespace Orbit.Systems;
 
 /// <summary>
 /// Looking about while nothing needs the eyes (<c>patrol_look_around</c>): a lone bot and every squad member alike. On the way
-/// he mostly looks along it, glances to a side now and then and rarely over a shoulder; standing he looks around quicker and
-/// wider. A squad member leans to his own flank, the point man keeps to the front, and mates close by don't glance the same way
-/// together. BSG turns the whole body with the look (<c>BotSteering.SetXAngle</c> rotates the player), so a glance is a turn of
-/// the body while ORBIT keeps feeding the walk as world direction: nothing glances while the mover needs the heading.
+/// he holds free look as a player does: the body and the walk stay on the path and only the head glances to a side
+/// (<c>Player.Look</c>, which the game clamps to <c>MOUSE_LOOK_HORIZONTAL_LIMIT</c>, 40 degrees). Standing he looks around
+/// quicker and wider with the whole body. A squad member leans to his own flank, the point man keeps to the front, and mates
+/// close by don't glance the same way together. <c>BotOwner.LookDirection</c> is the body's heading only; the head points at
+/// it turned by <c>-Player.HeadRotation.y</c> degrees about the vertical.
 /// </summary>
 public partial class LookSystem
 {
-    private const float GlanceRotateSpeed = 360f;
+    private const float StandRotateSpeed = 360f;
+    private const float HeadTurnDegreesPerSecond = 180f;
     private const float MateRangeSqr = 15f * 15f;
     private const float WallProbeMetres = 2f;
     private const float NarrowProbeMetres = 1.2f;
     private const float WatchReportSeconds = 30f;
+
+    private static readonly ConditionalWeakTable<BotHeadData, LookAroundState> HeadOwners = new();
+
+    /// <summary>
+    /// True while ORBIT writes this head, so the game's own patrol head turns (<c>BotHeadData.ManualUpdate</c>) stay out. The claim
+    /// lapses by itself a frame after ORBIT stops renewing it.
+    /// </summary>
+    internal static bool OwnsHead(BotHeadData head)
+        => HeadOwners.TryGetValue(head, out var state) && Time.frameCount - state.HeadFrame <= 1;
+
+    /// <summary>
+    /// Claims the head of a bot on patrol and eases it to <paramref name="yaw"/> degrees right of the body. Guard, loot and other
+    /// tasks and a bot with an enemy or under fire keep the game's head.
+    /// </summary>
+    private static void KeepHead(Agent agent, float yaw)
+    {
+        if (agent.TaskAssignment.Task is not (null or GotoObjectiveAction)
+            || agent.Bot.Memory.IsUnderFire || agent.Bot.Memory.GoalEnemy != null)
+            return;
+
+        var state = agent.Look.Around;
+        var head = agent.Bot.HeadData;
+        if (!ReferenceEquals(state.Head, head))
+        {
+            HeadOwners.AddOrUpdate(head, state);
+            state.Head = head;
+        }
+        state.HeadFrame = Time.frameCount;
+
+        // HeadRotation.y grows to the left, and Look subtracts its first argument from it.
+        var current = agent.Player.HeadRotation.y;
+        var target = -yaw;
+        if (current == target) return;
+        agent.Player.Look(current - Mathf.MoveTowards(current, target, HeadTurnDegreesPerSecond * Time.deltaTime), 0f, withReturn: false);
+    }
 
     /// <summary>False when the bot's state leaves no room to look about: the caller does what it does without the setting.</summary>
     private static bool MayLookAround(Agent agent)
@@ -35,56 +73,40 @@ public partial class LookSystem
             && agent.Squad?.Rush?.Owns(agent) != true;
 
     /// <summary>
-    /// True while the walk leaves the heading free: the mover fed this body on this frame with no door at hand and no sprint
-    /// wanted, and the path ahead has no stairs, no sharp turn close by and is not about to end.
+    /// True while the walk leaves room for a glance: the mover fed this body on this frame (no vault, jump or door hold) with no
+    /// door at hand and no sprint wanted, and there are no stairs underfoot or just ahead.
     /// </summary>
-    private static bool HeadingFree(Agent agent)
+    private static bool WalkAllowsGlance(Agent agent)
     {
         var movement = agent.Movement;
-        if (movement.Status != MovementStatus.Moving || movement.SquadTravel.HeadingFreeFrame != Time.frameCount) return false;
-        if ((movement.Target - agent.Position).sqrMagnitude <= 16f) return false;
+        if (movement.Status != MovementStatus.Moving || movement.SquadTravel.WalkingFreeFrame != Time.frameCount) return false;
 
         var corner = movement.CurrentCorner;
         var end = movement.Path[corner];
-        var segment = end - (corner > 0 ? movement.Path[corner - 1] : agent.Position);
-        if (IsSteep(segment)) return false;
-
-        if (corner + 1 >= movement.Path.Length || (end - agent.Position).sqrMagnitude > 9f) return true;
-        var next = movement.Path[corner + 1] - end;
-        if (IsSteep(next)) return false;
-        segment.y = next.y = 0f;
-        return Vector3.Dot(segment.normalized, next.normalized) > .7f;
+        if (IsSteep(end - (corner > 0 ? movement.Path[corner - 1] : agent.Position))) return false;
+        return corner + 1 >= movement.Path.Length || (end - agent.Position).sqrMagnitude > 9f
+            || !IsSteep(movement.Path[corner + 1] - end);
     }
 
     private static bool IsSteep(Vector3 segment)
         => Mathf.Abs(segment.y) > .3f && segment.y * segment.y > .16f * (segment.x * segment.x + segment.z * segment.z);
 
-    /// <summary>
-    /// The walk's look: false between glances, so the path look (with its pitch) stays in charge.
-    /// </summary>
-    private static bool TryGlance(Agent agent, Vector3 pathDirection, out Vector3 direction)
+    /// <summary>Where the walking head should be, degrees right of the way; zero between glances.</summary>
+    private static float WalkGlance(Agent agent, Vector3 pathDirection)
     {
-        direction = default;
         var state = agent.Look.Around;
         pathDirection.y = 0f;
-        if (pathDirection.sqrMagnitude <= MinDirectionSqr || !MayLookAround(agent) || !HeadingFree(agent))
+        if (pathDirection.sqrMagnitude <= MinDirectionSqr || !MayLookAround(agent) || !WalkAllowsGlance(agent))
         {
             state.Suspend();
-            return false;
+            return 0f;
         }
 
         var now = Time.time;
         if (!state.Active || !state.Moving) state.Begin(agent.Id, moving: true, now);
         state.Forward = pathDirection.normalized;
-        if (now >= state.End)
-        {
-            if (now < state.NextAt) return false;
-            StartGlance(agent, state, now);
-            if (now >= state.End) return false;
-        }
-
-        direction = Quaternion.Euler(0f, state.CurrentYaw(now), 0f) * state.Forward;
-        return true;
+        if (now >= state.End && now >= state.NextAt) StartGlance(agent, state, now);
+        return state.CurrentYaw(now);
     }
 
     /// <summary>
@@ -108,7 +130,7 @@ public partial class LookSystem
         }
         if (now >= state.End && now >= state.NextAt) StartGlance(agent, state, now);
 
-        agent.Bot.Steering.LookToDirection(Quaternion.Euler(0f, state.CurrentYaw(now), 0f) * state.Forward, GlanceRotateSpeed);
+        agent.Bot.Steering.LookToDirection(Quaternion.Euler(0f, state.CurrentYaw(now), 0f) * state.Forward, StandRotateSpeed);
         return true;
     }
 
@@ -136,28 +158,24 @@ public partial class LookSystem
         var point = slot == 0;
 
         // Mostly the other side than last time, but not as a pendulum; a follower leans to his own flank.
-        var side = slot > 0 && state.Range(0f, 1f) < .6f ? slot % 2 == 1 ? -1 : 1
+        var side = state.CrossOver ? -state.Side
+            : slot > 0 && state.Range(0f, 1f) < .6f ? slot % 2 == 1 ? -1 : 1
             : state.Side != 0 && state.Range(0f, 1f) < .65f ? -state.Side
             : state.Range(0f, 1f) < .5f ? -1 : 1;
 
-        var roll = state.Range(0f, 1f);
         float yaw, hold;
         if (moving)
         {
-            var shoulder = !point && roll > .9f;
-            yaw = shoulder ? state.Range(125f, 150f)
-                : point || roll < .65f ? state.Range(35f, 65f) : state.Range(65f, 95f);
-            hold = shoulder ? state.Range(.15f, .35f) : state.Range(.5f, 1.3f);
+            yaw = point ? state.Range(25f, 35f) : state.Range(30f, 40f);
+            hold = state.Range(.4f, 1.2f);
         }
         else
         {
+            var roll = state.Range(0f, 1f);
             yaw = roll < .5f ? state.Range(45f, 90f)
                 : point || roll < .8f ? state.Range(90f, 125f) : state.Range(135f, 175f);
             hold = state.Range(.7f, 2.2f);
         }
-
-        // Indoors the body turns less far.
-        if (agent.Bot.AIData.EnvironmentId != 0 && moving) yaw = Mathf.Min(yaw, 90f);
 
         // The wanted glance, the same the other way, then half of it.
         for (var attempt = 0; attempt < 3; attempt++)
@@ -168,7 +186,9 @@ public partial class LookSystem
                 || NavMesh.Raycast(agent.Position, agent.Position + direction * WallProbeMetres, out _, NavMesh.AllAreas))
                 continue;
 
-            var gap = moving ? state.Range(1.5f, 5f) : state.Range(.3f, 1.4f);
+            // Now and then he checks one side and straight after it the other.
+            state.CrossOver = moving && !state.CrossOver && state.Range(0f, 1f) < .35f;
+            var gap = !moving ? state.Range(.3f, 1.4f) : state.CrossOver ? state.Range(.1f, .4f) : state.Range(1.5f, 4f);
             state.Glance(candidate, direction, hold, gap, now);
             if (moving && slot >= 0) ReportWatch(agent, state, slot, now);
             return;

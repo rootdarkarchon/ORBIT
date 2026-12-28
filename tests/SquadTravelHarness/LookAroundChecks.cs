@@ -40,14 +40,17 @@ internal static class LookAroundChecks
     {
         _now += Step;
         Time.time = _now;
+        Time.deltaTime = Step;
         Time.frameCount++;
         foreach (var agent in agents)
             if (agent.Movement.HasPath) SquadTravel.Steer(agent, Vector3.forward, false, sprint);
         LookSystem.Update(agents);
     }
 
-    /// <summary>Commanded yaw from the +z travel direction, degrees.</summary>
-    private static float Yaw(Agent agent)
+    /// <summary>Where the head points from the +z travel direction, degrees to the right: the body's commanded yaw and the head on it.</summary>
+    private static float Yaw(Agent agent) => BodyYaw(agent) - agent.Player.HeadRotation.y;
+
+    private static float BodyYaw(Agent agent)
         => MathF.Atan2(agent.Bot.Steering.Direction.x, agent.Bot.Steering.Direction.z) * 180f / MathF.PI;
 
     private static List<float> Record(Agent agent, float seconds)
@@ -94,17 +97,18 @@ internal static class LookAroundChecks
     private static void Walk(Action<bool, string> check)
     {
         var walk = Measure(40, _ => { });
-        Console.WriteLine($"walking alone: five-second span median {walk.Median:F0} deg, under 30 deg {walk.Narrow:P0}, "
-            + $"along the way {walk.Along:P0}, beyond 105 deg {walk.Shoulder:P1}");
+        Console.WriteLine($"walking alone, head: five-second span median {walk.Median:F0} deg, under 30 deg {walk.Narrow:P0}, "
+            + $"along the way {walk.Along:P0}");
         check(walk.Median >= 60f && walk.Narrow < 1f / 3f, "a lone walker looks about");
         check(walk.Along > .5f, "he still looks mostly along his way");
-        check(walk.Shoulder is > 0f and < .04f, "over the shoulder happens, rarely and briefly");
 
         var agent = Group(1)[0];
         var sides = new List<int>();
         var path = agent.Movement.Path;
         var previous = 0f;
         var turn = 0f;
+        var body = 0f;
+        var head = 0f;
         var agents = new List<Agent> { agent };
         for (var i = 0; i < 6000; i++)
         {
@@ -113,10 +117,14 @@ internal static class LookAroundChecks
             if (agent.Look.Around.Start != started && agent.Look.Around.Glancing(_now)) sides.Add(agent.Look.Around.Side);
             turn = MathF.Max(turn, MathF.Abs(Yaw(agent) - previous) / Step);
             previous = Yaw(agent);
+            body = MathF.Max(body, MathF.Abs(BodyYaw(agent)));
+            head = MathF.Max(head, MathF.Abs(agent.Player.HeadRotation.y));
         }
         var changes = sides.Zip(sides.Skip(1)).Count(pair => pair.First != pair.Second);
         check(changes > sides.Count / 3 && changes < sides.Count - sides.Count / 10, "both sides, not as a pendulum");
-        check(turn <= 360f, "a glance is eased in and out within the steering speed");
+        check(body < .01f && head is > 30f and <= 40f, "walking, only the head turns, within its limit");
+        check(turn <= 181f, "the head is eased, never snapped");
+        check(LookSystem.OwnsHead(agent.Bot.HeadData), "the game's head turns stay out while ORBIT leads him");
         check(agent.Movement.Path == path && agent.Look.Target == null, "looking about claims neither the route nor the look target");
     }
 
@@ -136,14 +144,11 @@ internal static class LookAroundChecks
 
     private static void Interruptions(Action<bool, string> check)
     {
-        // Each takes the glances away mid-glance: the path look (yaw 0) or nothing at all.
+        // Each takes the glance away mid-turn: the head comes back to the way and stays.
         foreach (var (name, interrupt, sprint) in new (string, Action<Agent>, bool)[]
         {
             ("sprint wanted", _ => { }, true),
             ("sprinting", a => a.Player.Physical.Sprinting = true, false),
-            ("enemy", a => a.Bot.Memory.GoalEnemy = new(), false),
-            ("under fire", a => a.Bot.Memory.IsUnderFire = true, false),
-            ("guard", a => a.TaskAssignment.Task = new Orbit.Tasks.Actions.GuardAction(), false),
             ("loot", a => a.Objective.Status = ObjectiveStatus.Looting, false),
             ("door", a => a.Movement.DoorInteractHoldUntil = _now + 100f, false),
             ("medicine", a => a.Bot.Medecine.Using = true, false),
@@ -156,11 +161,31 @@ internal static class LookAroundChecks
             UntilGlancing(agent);
             interrupt(agent);
             var agents = new List<Agent> { agent };
+            for (var i = 0; i < 10; i++) Tick(agents, sprint);
             for (var i = 0; i < 400; i++)
             {
                 Tick(agents, sprint);
-                check(MathF.Abs(Yaw(agent)) < .01f, $"{name}: eyes stay on the way");
+                check(Yaw(agent) == 0f && LookSystem.OwnsHead(agent.Bot.HeadData), $"{name}: eyes stay on the way");
             }
+        }
+
+        // The game gets the head back where it has its own use for it.
+        foreach (var (name, take) in new (string, Action<Agent>)[]
+        {
+            ("enemy", a => a.Bot.Memory.GoalEnemy = new()),
+            ("under fire", a => a.Bot.Memory.IsUnderFire = true),
+            ("guard", a => a.TaskAssignment.Task = new Orbit.Tasks.Actions.GuardAction()),
+            ("taken by INK", a => a.IsActive = false),
+            ("asleep", a => a.IsDormant = true),
+        })
+        {
+            var agent = Group(1)[0];
+            UntilGlancing(agent);
+            take(agent);
+            var head = agent.Player.HeadRotation.y;
+            var agents = new List<Agent> { agent };
+            for (var i = 0; i < 100; i++) Tick(agents);
+            check(!LookSystem.OwnsHead(agent.Bot.HeadData) && agent.Player.HeadRotation.y == head, $"{name}: ORBIT leaves the head alone");
         }
 
         var bot = Group(1)[0];
@@ -198,52 +223,52 @@ internal static class LookAroundChecks
         foreach (var (name, setup) in new (string, Action<Agent>)[]
         {
             ("stairs", a => a.Movement.Path = [new(0, 0, 0), new(0, 60, 100)]),
-            ("sharp turn ahead", a => { a.Movement.Path = [new(0, 0, 0), new(0, 0, 22), new(100, 0, 22)]; }),
             ("narrow way", _ => NavMesh.Width = .8f),
-            ("end of the walk", a => a.Position = new(0, 0, 97)),
         })
         {
             var agent = Group(1)[0];
             setup(agent);
-            check(Record(agent, 60f).All(y => MathF.Abs(y) < .01f), $"{name}: no glance");
+            check(Record(agent, 60f).All(y => y == 0f), $"{name}: no glance");
         }
 
         var walled = Group(1)[0];
         NavMesh.RightWall = 1f;
         var yaws = Record(walled, 120f);
-        check(yaws.Min() < -30f && yaws.Max() < 1f, "glances go into the open side, not at the wall beside him");
-
-        var indoors = Group(1)[0];
-        indoors.Bot.AIData.EnvironmentId = 1;
-        check(Record(indoors, 300f).All(y => MathF.Abs(y) <= 90.1f), "indoors he doesn't turn past the side while walking");
+        check(yaws.Min() < -20f && yaws.Max() < 1f, "glances go into the open side, not at the wall beside him");
     }
 
     private static void Squads(Action<bool, string> check)
     {
-        var group = Group(4);
-        var agents = group.ToList();
-        var left = new int[4];
-        var right = new int[4];
-        var widest = new float[4];
-        var clashes = 0;
-        for (var i = 0; i < 24000; i++)
+        foreach (var standing in new[] { false, true })
         {
-            Tick(agents);
-            for (var slot = 0; slot < 4; slot++)
+            var group = Group(4);
+            if (standing)
+                foreach (var a in group) a.Movement.Path = null;
+            var agents = group.ToList();
+            var left = new int[4];
+            var right = new int[4];
+            var widest = new float[4];
+            var clashes = 0;
+            for (var i = 0; i < 24000; i++)
             {
-                var yaw = Yaw(group[slot]);
-                if (yaw < -30f) left[slot]++;
-                if (yaw > 30f) right[slot]++;
-                widest[slot] = MathF.Max(widest[slot], MathF.Abs(yaw));
-                for (var other = slot + 1; other < 4; other++)
-                    if (group[slot].Look.Around.Glancing(_now) && group[other].Look.Around.Glancing(_now)
-                        && Vector3.Dot(group[slot].Look.Around.Direction, group[other].Look.Around.Direction) > .5f) clashes++;
+                Tick(agents);
+                for (var slot = 0; slot < 4; slot++)
+                {
+                    var yaw = Yaw(group[slot]);
+                    if (yaw < -20f) left[slot]++;
+                    if (yaw > 20f) right[slot]++;
+                    widest[slot] = MathF.Max(widest[slot], MathF.Abs(yaw));
+                    for (var other = slot + 1; other < 4; other++)
+                        if (group[slot].Look.Around.Glancing(_now) && group[other].Look.Around.Glancing(_now)
+                            && Vector3.Dot(group[slot].Look.Around.Direction, group[other].Look.Around.Direction) > .5f) clashes++;
+                }
             }
+            check(clashes == 0, "mates beside each other don't glance the same way together");
+            check(left[1] > right[1] && right[2] > left[2] && left[1] > 0 && right[1] > 0, "followers lean to their own flank and still check the other");
+            if (standing)
+                check(widest[0] <= 125.1f && widest.Skip(1).All(w => w > 110f), "standing, followers check behind and the point man doesn't");
+            else check(widest.All(w => w <= 40f), "walking, nobody looks past the head's limit");
         }
-        check(clashes == 0, "mates beside each other don't glance the same way together");
-        check(widest[0] <= 75.1f, "the point man keeps to the front");
-        check(left[1] > right[1] && right[2] > left[2] && left[1] > 0 && right[1] > 0, "followers lean to their own flank and still check the other");
-        check(widest.Skip(1).All(w => w > 110f), "followers check behind");
     }
 
     private static void Allocations(Action<bool, string> check)
