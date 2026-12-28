@@ -13,6 +13,7 @@ Changes on top of ORBIT 3.6.0 so it runs next to INK without SAIN. Behaviour wit
 ## Player scavs on a boss brain
 
 - A player scav that SPT gives a boss's brain (Killa's) stays under ORBIT: the role is read when the bot's brain first runs, after SPT has put the real one back. Real bosses and their guards stay with the game as before.
+- A bot ORBIT leaves to the game whose brain never gets as far as ORBIT's layer stays awake however far away it is, instead of going to stand-by.
 
 ## No jumps in sight
 
@@ -20,7 +21,7 @@ Changes on top of ORBIT 3.6.0 so it runs next to INK without SAIN. Behaviour wit
 - For your own body a clear line counts, whichever way you face. The freecam and the view of a bot you spectate, also after your own death, count only for what is on screen. Within 10 m nothing is moved.
 - A bot that falls through or off the world is put back as before, and the short hop that frees a wedged bot happens as before.
 - The jumps the game itself makes when a bot finds no way are not stopped. They are written to the log.
-- The log has one `NO WAY` line for each bot that found no way: who, where, why, and what became of it. For a jump by the game it also says whether someone could see it.
+- The log has `NO WAY` lines: every jump by the game, with who, where, why and whether someone could see it, and for ORBIT's rescues the first time one is held back and the move itself.
 - On by default. **General > No jumps in sight** turns the rule for ORBIT's rescues off.
 
 ## Running with INK

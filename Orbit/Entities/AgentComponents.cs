@@ -239,6 +239,7 @@ public class Stuck
     public float IdleRescueSince = -1f; // -1 = not tracking
     public float IdleRescueLastObservedAt = -1f;
     public bool IdleRescueIntent;
+    internal Vector3? RescueHeldAt; // where a held-back rescue was last logged
     internal readonly Orbit.Systems.LocalEscapeSearch LocalEscape = new();
 
     // Spawn-island rescue: keys off being parked near spawn while unable to path to any other agent, since such a

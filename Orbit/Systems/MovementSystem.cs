@@ -1899,20 +1899,29 @@ public partial class MovementSystem
             ? NavMesh.SamplePosition(pos, out _, 0.5f, NavMesh.AllAreas) ? "no path" : "off the mesh"
             : null;
         if (why != null && (JumpSight.Held(agent.Bot) || !IsRescueDestinationHidden(pos)))
-            JumpEpisodes.Wait(agent.Bot, why);
+            LogRescueHeld(agent, why);
         var nearby = TryNearbyEscape(agent, target, out var landing);
         if (nearby == EscapeResult.Pending) return;
         if (nearby == EscapeResult.Found)
         {
-            if (CompleteNearbyEscape(agent, landing) && why != null) JumpEpisodes.Moved(agent.Bot, pos, why);
+            if (CompleteNearbyEscape(agent, landing) && why != null) NoWayLog.Moved(agent.Bot, pos, why);
             return;
         }
         // All nearby same-floor and supported adjacent-floor candidates were checked before the
         // older, wider same-floor search is allowed to run. No target is abandoned by either path.
         if (target.HasValue && (RescueTeleportToConnectedPoint(agent, target.Value) || RescueTeleportNearSquadmate(agent))
-            && why != null) JumpEpisodes.Moved(agent.Bot, pos, why);
+            && why != null) NoWayLog.Moved(agent.Bot, pos, why);
         stuck.IdleRescueSince = Time.time;
         stuck.IdleRescueAnchor = agent.Position;
+    }
+
+    /// <summary>One line for the first refusal where the bot stands; the probes that follow add nothing.</summary>
+    private static void LogRescueHeld(Agent agent, string why)
+    {
+        var at = agent.Position;
+        if (agent.Stuck.RescueHeldAt is { } logged && (at - logged).sqrMagnitude <= 1.5f * 1.5f) return;
+        agent.Stuck.RescueHeldAt = at;
+        NoWayLog.Held(agent.Bot, at, why);
     }
 
     private bool TryLocalRescuePoint(Agent agent, Vector3 candidate, out Vector3 point)
@@ -2301,7 +2310,7 @@ public partial class MovementSystem
         }
 
         if (JumpSight.Enabled && (JumpSight.Held(agent.Bot) || !IsRescueDestinationHidden(agent.Position)))
-            JumpEpisodes.Wait(agent.Bot, "island");
+            LogRescueHeld(agent, "island");
         if (!TeleportSafe(agent, _humanPlayers))
         {
             // A human currently sees the bot (or stands too close) — transient too: retry at cadence instead
@@ -2328,7 +2337,7 @@ public partial class MovementSystem
         if (nearby == EscapeResult.Pending) stuck.SpawnIslandNextProbeAt = Time.time + .25f;
         else if (CompleteNearbyEscape(agent, localDest, resume: false))
         {
-            JumpEpisodes.Moved(agent.Bot, from, "island");
+            NoWayLog.Moved(agent.Bot, from, "island");
             stuck.SpawnIslandRescued = true;
             RefreshSquadAfterIslandRescue(agent, localDest);
         }

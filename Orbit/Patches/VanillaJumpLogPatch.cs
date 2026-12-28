@@ -31,7 +31,7 @@ public class VanillaJumpLogPatch : ModulePatch
         var bot = finder._owner;
         var to = bot.Position;
         if ((to - From).sqrMagnitude <= 0.01f) return;
-        JumpEpisodes.GameJumped(bot, From, to, Why(finder, From), how);
+        NoWayLog.GameJumped(bot, From, to, Why(finder, From), how);
         From = to;
     }
 

@@ -8,9 +8,9 @@ namespace Orbit.Systems
         internal static bool InCombat(object bot) => false;
         internal static bool CameraCouldSee(UnityEngine.Vector3 feet) => false;
     }
-    internal static class JumpEpisodes
+    internal static class NoWayLog
     {
-        internal static void Wait(object bot, string why) { }
+        internal static void Held(object bot, UnityEngine.Vector3 at, string why) { }
         internal static void Moved(object bot, UnityEngine.Vector3 from, string why) { }
     }
 }

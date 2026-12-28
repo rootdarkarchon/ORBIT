@@ -137,7 +137,6 @@ public class OrbitManager
     public void Dispose()
     {
         MovementSystem.RailGate?.Remove();
-        Orbit.Systems.JumpEpisodes.RaidEnd();
         BotExclusions.Dispose();
         foreach (var agent in _liveAgents) agent.LootHandler?.Retire();
         Orbit.Navigation.OperationSwitchReach.Reset();
@@ -280,7 +279,6 @@ public class OrbitManager
         try
         {
             BotExclusions.Tick();
-            Orbit.Systems.JumpEpisodes.Tick();
             if (UnityEngine.Time.time >= _nextVehicleSample)
             {
                 _nextVehicleSample = UnityEngine.Time.time + .5f;

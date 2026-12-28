@@ -2,7 +2,7 @@
   <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>disable</Nullable></PropertyGroup>
   <ItemGroup>
     <Compile Include="../../Orbit/Systems/JumpSight.cs" />
-    <Compile Include="../../Orbit/Systems/JumpEpisodes.cs" />
+    <Compile Include="../../Orbit/Systems/NoWayLog.cs" />
     <Compile Include="../../Orbit/Patches/VanillaJumpLogPatch.cs" />
   </ItemGroup>
 </Project>

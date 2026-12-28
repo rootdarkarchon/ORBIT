@@ -30,7 +30,6 @@ string Lines() => string.Join(" | ", Orbit.Log.Lines);
     CameraManager.Instance.Camera.Forward = new Vector3(1, 0, 0);
     BotPathFinderCorePoints.Connected = true;
     NavMesh.OnMesh = true;
-    JumpEpisodes.RaidEnd();
     Orbit.Log.Lines.Clear();
     var bot = new BotOwner();
     var finder = new BotPathFinderCorePoints { _owner = bot };
@@ -67,7 +66,7 @@ Game(finder, () => { });
 Check(Orbit.Log.Lines.Count == 0, "no jump, no line");
 Game(finder, () => bot.GetPlayer.Teleport(cover));
 Check(Orbit.Log.Lines.Count == 1 && Lines().Contains("role=assault map=Woods")
-    && Lines().Contains("why=no path waited=0s end=jumped by the game") && Lines().Contains("seen=yes"), "seen jump: " + Lines());
+    && Lines().Contains("why=no path t=0s end=jumped by the game") && Lines().Contains("seen=yes"), "seen jump: " + Lines());
 
 (bot, finder) = Stand();
 Physics.WallX = -50;
@@ -84,29 +83,5 @@ Game(finder, () =>
 });
 Check(Orbit.Log.Lines.Count == 1 && Lines().Contains("why=off the mesh") && Lines().Contains("end=path-error jump by the game"),
     "the path-error jump is counted once: " + Lines());
-
-// ORBIT's held-back rescues: one line when the wait ends.
-void Ends(string how, int seconds, Action<BotOwner> then)
-{
-    (bot, finder) = Stand();
-    Time.time = 100;
-    JumpEpisodes.Wait(bot, "island");
-    JumpEpisodes.Wait(bot, "island");
-    JumpEpisodes.Tick();
-    Check(Orbit.Log.Lines.Count == 0, how + ": nothing while he waits");
-    Time.time = 100 + seconds;
-    then(bot);
-    JumpEpisodes.Tick();
-    Check(Orbit.Log.Lines.Count == 1 && Lines().Contains($"why=island waited={seconds}s end={how}"), how + ": " + Lines());
-}
-Ends("own way found", 7, b => b.GetPlayer.Position = new Vector3(0, 0, 3));
-Ends("moved unseen", 8, b => JumpEpisodes.Moved(b, default, "island"));
-Ends("taken by a combat layer", 9, b => b.InCombatLayer = true);
-Ends("died", 10, b => b.IsDead = true);
-Ends("raid end", 11, _ => JumpEpisodes.RaidEnd());
-
-(bot, finder) = Stand();
-JumpEpisodes.Moved(bot, default, "no path");
-Check(Lines().Contains("why=no path waited=0s end=moved unseen"), "moved at once: " + Lines());
 
 Console.WriteLine($"JumpSight: {checks} checks passed");
