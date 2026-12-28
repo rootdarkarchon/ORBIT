@@ -8,7 +8,7 @@ source = (root / "Orbit/Systems/MovementSystem.cs").read_text(encoding="utf-8-si
 members = []
 for name in (
     "IdleRescueNoMoveRadiusSqr", "IdleRescueThresholdSeconds", "IdleRescueRingRadii",
-    "TryIdleIslandRescue", "TryLocalRescuePoint", "IsRescueDestinationHidden",
+    "TryIdleIslandRescue", "LogRescueHeld", "TryLocalRescuePoint", "IsRescueDestinationHidden",
     "ResetAfterRescue", "ResumeAfterRescue", "CompleteLocalRescue", "ResumeGroundPlacement",
     "RescueTeleportToConnectedPoint", "RescueTeleportNearSquadmate", "StopExfilApproach", "StopAtCorpse",
     "TryFollowPreparedPath", "StartMovement", "HoldAtRailGate", "OpenObjectiveDoor",

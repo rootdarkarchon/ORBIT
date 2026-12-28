@@ -24,7 +24,7 @@ def extract(text,signature):
     return text[start:end]
 parts=[extract(head,'    private void TryIdleIslandRescue(')]
 (Path(__file__).parent/'Soft.Generated.cs').write_text('using Orbit.Entities;using UnityEngine;namespace Orbit.Systems;public partial class MovementSystem {\n'+extract(source,'    private class SoftStuckRemediation(')+'\ninternal static void SoftTick(Agent agent)=>new SoftStuckRemediation(new MovementSystem(),.2f).Update(agent);\n}',encoding='utf-8')
-for signature in ['    private bool TryLocalRescuePoint(', '    private bool IsRescueDestinationHidden(', '    internal void ResumeGroundPlacement(', '    private void ResetAfterRescue(', '    private void ResumeAfterRescue(', '    private bool CompleteLocalRescue(', '    private bool RescueTeleportToConnectedPoint(', '    private bool RescueTeleportNearSquadmate(']:
+for signature in ['    private static void LogRescueHeld(', '    private bool TryLocalRescuePoint(', '    private bool IsRescueDestinationHidden(', '    internal void ResumeGroundPlacement(', '    private void ResetAfterRescue(', '    private void ResumeAfterRescue(', '    private bool CompleteLocalRescue(', '    private bool RescueTeleportToConnectedPoint(', '    private bool RescueTeleportNearSquadmate(']:
     parts.append(extract(source,signature))
 (Path(__file__).parent/'Idle.Generated.cs').write_text('using Orbit.Entities;using Orbit.Helpers;using Orbit.Navigation;using UnityEngine;using UnityEngine.AI;namespace Orbit.Systems;public partial class MovementSystem {\n'+'\n'.join(parts)+'\n}',encoding='utf-8')
 

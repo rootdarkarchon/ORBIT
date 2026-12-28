@@ -56,7 +56,7 @@ namespace Orbit.Entities
     }
     public class Stuck
     {
-        internal readonly LocalEscapeSearch LocalEscape=new();public bool IdleRescueIntent;public float IdleRescueLastObservedAt=-1;
+        internal readonly LocalEscapeSearch LocalEscape=new();public bool IdleRescueIntent;public UnityEngine.Vector3? RescueHeldAt;public float IdleRescueLastObservedAt=-1;
         public HardStuck Hard=new();public SoftStuck Soft=new();public int GhostInvalidPathStreak;
         internal readonly OrbitMovementRecovery Recovery=new();
         public Vector3 IdleRescueAnchor;public float IdleRescueSince=-1,IdleRescueLastMovingAt=-1;
