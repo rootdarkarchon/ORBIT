@@ -282,6 +282,7 @@ namespace EFT.Interactive {
 }
 
 namespace Orbit.Systems {
+ internal static class MovementSystem { internal static bool IsTravelPaused(Orbit.Entities.Agent a)=>false; }
  internal static class MultiStepAccess {
   internal static bool IsConditional(EFT.Interactive.ExfiltrationPoint exit)=>exit.Conditional;
   internal static bool ExitActive(EFT.Interactive.ExfiltrationPoint exit)=>exit.Status is EFT.EExfiltrationStatus.RegularMode or EFT.EExfiltrationStatus.Countdown;

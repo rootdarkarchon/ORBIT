@@ -741,11 +741,6 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
         return false;
     }
 
-    /// <summary>Hysteresis band for <see cref="HoldForInkSquadmate"/>: a holding member starts to rejoin beyond the
-    /// outer distance from the nearest INK-held squadmate, a rejoining one stops and holds inside the inner one.</summary>
-    private const float InkRejoinStartDistance = 40f;
-    private const float InkRejoinStopDistance = 20f;
-
     /// <summary>A rejoin waypoint is moved once the INK-held squadmate has moved this far from it.</summary>
     private const float InkRejoinRetargetDistanceSqr = 10f * 10f;
 
@@ -761,8 +756,8 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
     }
 
     /// <summary>
-    /// Keeps an active member with the squad while a squadmate is INK-held: beyond
-    /// <see cref="InkRejoinStartDistance"/> from the nearest INK-held squadmate it walks to it, otherwise (and when the
+    /// Keeps an active member with the squad while a squadmate is INK-held: too far
+    /// (<see cref="Buddies.TooFar"/>) from the nearest INK-held squadmate it walks to it, otherwise (and when the
     /// squadmate is inside an avoided area) it holds where it stands. Replaces the stored per-member objective (splinter, own kill, roam pick) with a virtual
     /// waypoint so GotoObjectiveAction drops the old destination; <see cref="ResumeAfterInkHold"/> clears it again.
     /// </summary>
@@ -784,7 +779,7 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
         var objective = agent.Objective;
         var current = agent.InkHoldWaypoint;
         var owned = current != null && objective.Location == current && current != agent.Avoid.WaitHold;
-        var limit = owned && agent.InkHoldRejoin ? InkRejoinStopDistance : InkRejoinStartDistance;
+        var limit = Buddies.TooFar(owned && agent.InkHoldRejoin);
         var rejoin = mateDistSqr > limit * limit && !AvoidAreas.Holds(squad, mate.Position) && agent.Avoid.NoRejoin != squad.Avoid.Revision;
         if (!rejoin && AvoidAreas.MustLeave(squad, agent.Position))
         {
@@ -1213,9 +1208,7 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
                                  && squadObjective.Location != null
                                  && (IsLootPoi(squadObjective.Location.Category)
                                      || squadObjective.Location.Category == WaypointCategory.Synthetic);
-        var splinterRadius = squad.Personality != null
-            ? squad.Personality.SplinterSearchRadius
-            : Orbit.Sain.PersonalityFallback.SplinterSearchRadius;
+        var splinterRadius = Buddies.Radius(squad);
         // A pair stays together on patrol; a fight's rally and the way out have their own rules.
         var pairs = squad.CombatCallerMemberIdx < 0 && !squad.ExtractRequested;
         // The first who picks for himself takes the squad's goal.

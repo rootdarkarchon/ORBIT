@@ -345,7 +345,7 @@ namespace EFT.InventoryLogic {
  public class Weapon { public string WeapClass="assaultRifle"; public List<SightComponent> Sights=new(){new()};public IEnumerable<T> GetItemComponentsInChildren<T>(bool v)=>Sights.Cast<T>(); }
 }
 namespace Orbit.Systems {
- public static class MovementSystem { internal static void StopSniperPostShift(Orbit.Entities.Agent a){}  public static int Calls;public static void ResetGait(Agent a,float pose){Calls++;} }
+ public static class MovementSystem { internal static void StopSniperPostShift(Orbit.Entities.Agent a){}  public static int Calls;public static void ResetGait(Agent a,float pose){Calls++;} internal static bool IsTravelPaused(Orbit.Entities.Agent a)=>false; }
  public static class LookSystem {public static void LookToPoint(Agent a,Vector3 v,float speed){Calls++;a.Look.Target=v;a.Look.Type=LookType.Position;} public static int Calls;public static void LookToDirection(Agent a,Vector3 v,float speed){Calls++;a.Look.Target=v;} }
 }
 

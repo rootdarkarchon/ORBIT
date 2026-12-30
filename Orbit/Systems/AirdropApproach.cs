@@ -99,7 +99,8 @@ internal sealed class AirdropApproach(Squad squad, AmbushSite site, WaypointSyst
             {
                 member.Progress.ObserveLeg(agent.Position, Time.time);
                 if (member.Progress.Observe(agent.Position, site.Position, Time.time)
-                    || member.Progress.AdvancingAlongLeg(Time.time)) member.LastProgress = Time.time;
+                    || member.Progress.AdvancingAlongLeg(Time.time) || MovementSystem.IsTravelPaused(agent))
+                    member.LastProgress = Time.time;
                 var delta = agent.Position - member.Order.Position;
                 if (delta.sqrMagnitude <= 4f && Mathf.Abs(delta.y) <= 1.25f)
                 {

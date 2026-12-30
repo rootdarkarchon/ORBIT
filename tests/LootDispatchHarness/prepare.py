@@ -50,9 +50,9 @@ if not baseline:
     parts.append(method('    private bool TryContinueLootExtractSweep('))
     parts.append(method('    private void TickMainObjectives('))
     parts.append('public void CheckMains(Squad s) => TickMainObjectives(s); private void CheckMainCompletion(Squad s,MainObjective m,float now) { }')
-if 'private const float InkRejoinStartDistance' in source:
+if 'private const float InkRejoin' in source:
     # Constants up to the first block-bodied INK hold helper.
-    parts.append(source[source.index('    private const float InkRejoinStartDistance'):source.index('    private static bool AnyInkHeldMember(')])
+    parts.append(source[source.index('    private const float InkRejoin'):source.index('    private static bool AnyInkHeldMember(')])
     parts += [method(s) for s in ['    private static bool AnyInkHeldMember(', '    private void HoldForInkSquadmate(',
                                   '    private static void ResumeAfterInkHold(']]
 if not baseline:

@@ -92,7 +92,7 @@ public partial class LookSystem
             || !IsSteep(movement.Path[corner + 1] - end);
     }
 
-    private static bool IsSteep(Vector3 segment)
+    internal static bool IsSteep(Vector3 segment)
         => Mathf.Abs(segment.y) > .3f && segment.y * segment.y > .16f * (segment.x * segment.x + segment.z * segment.z);
 
     /// <summary>Where the walking head should be, degrees right of the way; zero between glances.</summary>

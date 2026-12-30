@@ -49,7 +49,7 @@ namespace EFT
 {
     public enum WildSpawnType { Pmc,Scav }
     public class BotOwner { public bool IsDead; public Memory Memory=new();public Profile Profile=new();public Vector3 Position;public string ProfileId; }
-    public class Memory { public bool HaveEnemy,IsUnderFire; }
+    public class Memory { public bool HaveEnemy,IsUnderFire;public object GoalEnemy; }
     public class Profile { public Info Info=new();public bool PlayerScav; }
     public class Info { public Settings Settings=new(); }
     public class Settings { public WildSpawnType Role=WildSpawnType.Pmc; }
@@ -120,6 +120,7 @@ namespace Orbit
     }
 }
 namespace Orbit.Looting { public class OrbitLootHandler { public bool LootTaskRunning;public void Cancel()=>LootTaskRunning=false; } }
+namespace Orbit.Tasks { internal static class RaidTimeExtraction { internal static float? Seconds;internal static float? SecondsUntilDeparture(Orbit.Entities.Squad squad)=>Seconds; } }
 namespace Orbit.Interop
 {
     public static class InkBridge
@@ -155,11 +156,15 @@ namespace Orbit.Entities
 {
     public class CampPort { public object PendingAirdrop,RetryMain; public bool AirdropPaused; public bool ReservesPendingAirdrop => PendingAirdrop != null && !AirdropPaused; public Waypoint Slot; public bool Owns(Agent agent) => Slot != null && agent.Objective.Location == Slot; public CampPort Approach; }
     public enum MovementStatus { Failed, Moving, Stopped }
-    public class Movement { public MovementStatus Status; }
+    public class Movement { public MovementStatus Status;public Vector3[] Path;public int CurrentCorner;public bool HasPath=>Path is {Length:>0};internal bool BuddyWait; }
+    public enum HardStuckStatus { None, Retrying, Teleport, Failed }
+    public class HardStuck { public HardStuckStatus Status; }
+    public class Stuck { public HardStuck Hard=new(); }
     public class Agent
     {
         public object UnlockedRooms;
         public Movement Movement=new();
+        public Stuck Stuck=new();
         public int Id;public Squad Squad;
         public int LoSBlockedPoiId=-1; public float LoSBlockedSinceTime=-1;
         public string BotCategory="PMC"; public Look Look=new();

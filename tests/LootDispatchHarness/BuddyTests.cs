@@ -44,8 +44,71 @@ static class BuddyTests
         o.Location=far;o.SplinterParent=s.Objective.Location;o.Status=ObjectiveStatus.Moving;return far;
     }
 
+    // On his way to his goal, straight or by the corners given.
+    static Agent Walks(Squad s,int member,Vector3 at,params Vector3[] via)
+    {
+        var a=s.Members[member];a.Position=at;a.Movement.Status=MovementStatus.Moving;a.Movement.CurrentCorner=0;
+        var path=via.ToList();path.Add(a.Objective.Location.Position);a.Movement.Path=path.ToArray();return a;
+    }
+
+    // Who stands for whom on the way: the rule itself.
+    static void Way(Action<bool,string> check)
+    {
+        {
+            var(s,wp,st,anchor)=Setup();var ahead=Walks(s,0,new(20,0,0));var behind=Walks(s,1,new(65,0,0));
+            check(Buddies.WaitedFor(ahead)==behind,"the one ahead waits for a buddy 45 m behind on the way");
+            check(Buddies.WaitedFor(behind)==null,"the one behind never waits for him");
+            Walks(s,1,new(50,0,0));
+            check(Buddies.WaitedFor(ahead)==null,"30 m behind starts no wait");
+            ahead.Movement.BuddyWait=true;
+            check(Buddies.WaitedFor(ahead)==behind,"but does not end one");
+            Walks(s,1,new(35,0,0));
+            check(Buddies.WaitedFor(ahead)==null,"closed up: he goes on");
+            Walks(s,1,new(30,0,0),new Vector3(30,0,40));ahead.Movement.BuddyWait=false;
+            check(Buddies.WaitedFor(ahead)==behind,"behind is by walk, not by sight");
+        }
+        {
+            var(s,wp,st,anchor)=Setup();var one=Walks(s,0,new(0,0,-40));var other=Walks(s,1,new(0,0,41));
+            check(Buddies.WaitedFor(one)==null && Buddies.WaitedFor(other)==null,"abreast on two ways: neither is behind");
+        }
+        foreach(var end in new[]{"other goal","no way","stuck","dead","held","fire","enemy","time low","rally","arrived"})
+        {
+            var(s,wp,st,anchor)=Setup();var ahead=Walks(s,0,new(20,0,0));var behind=Walks(s,1,new(80,0,0));
+            ahead.Movement.BuddyWait=true;
+            switch(end)
+            {
+                case "other goal":behind.Objective.Location=Point(96,WaypointCategory.Synthetic,200);break;
+                case "no way":behind.Objective.Status=ObjectiveStatus.Failed;break;
+                case "stuck":behind.Stuck.Hard.Status=HardStuckStatus.Retrying;break;
+                case "dead":behind.Player.HealthController.IsAlive=false;break;
+                case "held":InkBridge.Controlled.Add("p1");break;
+                case "fire":ahead.Bot.Memory.IsUnderFire=true;break;
+                case "enemy":ahead.Bot.Memory.GoalEnemy=new object();break;
+                case "time low":Orbit.Tasks.RaidTimeExtraction.Seconds=0;break;
+                case "rally":s.CombatCallerMemberIdx=1;break;
+                case "arrived":ahead.Movement.Status=MovementStatus.Stopped;break;
+            }
+            check(Buddies.WaitedFor(ahead)==null,$"no wait: {end}");
+            Orbit.Tasks.RaidTimeExtraction.Seconds=null;
+        }
+        {
+            var(s,wp,st,anchor)=Setup(category:WaypointCategory.Exfil);var ahead=Walks(s,0,new(20,0,0));var behind=Walks(s,1,new(80,0,0));
+            Orbit.Tasks.RaidTimeExtraction.Seconds=100;behind.IsActive=false;
+            check(Buddies.WaitedFor(ahead)==behind,"on the way out with time left he waits, also for one who treats himself");
+            Orbit.Tasks.RaidTimeExtraction.Seconds=null;
+        }
+        {
+            var(s,wp,st,anchor)=Setup(3);var first=Walks(s,0,new(80,0,0));Walks(s,1,new(75,0,0));var third=Walks(s,2,new(20,0,0));
+            check(Buddies.WaitedFor(third)==null,"a third waits for nobody");
+            Walks(s,0,new(20,0,0));Walks(s,1,new(25,0,0));Walks(s,2,new(80,0,0));
+            check(Buddies.WaitedFor(first)==null,"and nobody waits for him");
+        }
+        InkBridge.Pairs.Clear();InkBridge.Controlled.Clear();
+    }
+
     internal static void Run(Action<bool,string> check)
     {
+        Way(check);
         {
             var(s,wp,st,anchor)=Setup(paired:false);var far=Away(s,1);
             Tick(st,s);

@@ -166,7 +166,7 @@ internal sealed partial class RushPlan : IObjectiveWork
             if (_roomEntryIdle >= RoomEntryStallSeconds)
                 return Skip(squad, waypoints, "room entrance stalled");
         }
-        if (Status != "looting" && !_customArrived) _elapsed += delta;
+        if (Status != "looting" && !_customArrived && !MovementSystem.IsTravelPaused(_actor)) _elapsed += delta;
         if (_elapsed > ServerConfig.Rush.TravelTimeout && Status != "searching" && Status != "looting")
             return Skip(squad, waypoints, "travel timeout");
         if (Status is "searching" or "looting") _held += delta;

@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using Orbit.Entities;
 using Orbit.Interop;
 using Orbit.Navigation;
+using Orbit.Tasks;
 using UnityEngine;
 
 namespace Orbit.Systems;
@@ -9,6 +10,7 @@ namespace Orbit.Systems;
 /// <summary>
 /// INK's buddies on patrol: one of a pair takes his goal within the squad's splinter search radius of his buddy's goal or
 /// place. Who is on a loot run leads, else the one earlier in the squad; a third follows his buddy and nobody follows him.
+/// Of two on the way to goals that near each other, the one ahead waits for the other.
 /// </summary>
 internal static class Buddies
 {
@@ -17,6 +19,53 @@ internal static class Buddies
 
     private static readonly List<CoverPoint> Covers = new();
     private static readonly List<Vector3> Occupied = new(), NoneRejected = new();
+
+    /// <summary>Farther than this a man is too far from his buddy; once he is, until he is within the smaller one.</summary>
+    internal static float TooFar(bool already) => already ? 20f : 40f;
+
+    /// <summary>The squad's splinter search radius: what is by a buddy.</summary>
+    internal static float Radius(Squad squad)
+        => squad.Personality != null ? squad.Personality.SplinterSearchRadius : Sain.PersonalityFallback.SplinterSearchRadius;
+
+    /// <summary>
+    /// The buddy the walking agent is to stand for, or null: they go to goals by each other and the buddy has fallen too far
+    /// behind on the way. Only the one ahead has a buddy behind him, so two never wait for each other.
+    /// </summary>
+    internal static Agent WaitedFor(Agent agent)
+    {
+        var squad = agent.Squad;
+        if (squad is not { Size: > 1 } || squad.CombatCallerMemberIdx >= 0 || !agent.IsActive
+            || agent.Movement.Status != MovementStatus.Moving || !agent.Movement.HasPath
+            || agent.SoloExtractRequested || agent.Bot.Memory.IsUnderFire || agent.Bot.Memory.GoalEnemy != null
+            || WayGoal(agent) is not { } goal) return null;
+        var buddy = Of(squad, agent);
+        if (buddy == null || Of(squad, buddy) != agent || WayGoal(buddy) is not { } theirs) return null;
+        var radius = Radius(squad);
+        if (WaypointSystem.XzDistanceSqr(goal.Position, theirs.Position) > radius * radius
+            || WayLeft(buddy, theirs) - WayLeft(agent, goal) <= TooFar(agent.Movement.BuddyWait)
+            || RaidTimeExtraction.SecondsUntilDeparture(squad) == 0f) return null;
+        return buddy;
+    }
+
+    // The goal he is on the way to by ORBIT's own choice; null when ORBIT has him stuck or knows no way.
+    private static Waypoint WayGoal(Agent agent)
+        => agent.Objective is { Location: { } goal, Status: not ObjectiveStatus.Failed } && !Errands.IsMadeUp(goal)
+           && agent.Stuck.Hard.Status == HardStuckStatus.None && !AvoidWalk.Waiting(agent) ? goal : null;
+
+    // What is left to walk: along the path he follows, and straight from its end.
+    private static float WayLeft(Agent agent, Waypoint goal)
+    {
+        var movement = agent.Movement;
+        var from = agent.Position;
+        var left = 0f;
+        if (movement.Status == MovementStatus.Moving && movement.HasPath)
+            for (var i = movement.CurrentCorner; i < movement.Path.Length; i++)
+            {
+                left += Vector3.Distance(from, movement.Path[i]);
+                from = movement.Path[i];
+            }
+        return left + Vector3.Distance(from, goal.Position);
+    }
 
     /// <summary>The buddy the agent's goal is bound to; null when he picks for himself.</summary>
     internal static Agent ToStayBy(Squad squad, Agent agent)

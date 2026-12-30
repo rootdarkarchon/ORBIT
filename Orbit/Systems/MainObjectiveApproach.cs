@@ -82,7 +82,7 @@ internal sealed class MainObjectiveApproach : IObjectiveWork
             Release(squad, waypoints); _paused = true; return false;
         }
         if (_paused) { _paused = false; dt = 0; _route.Reset(); }
-        _elapsed += dt;
+        if (!MovementSystem.IsTravelPaused(leader)) _elapsed += dt;
         if (_progress.Observe(leader.Position, _target.Position, _elapsed, _target.HasAreaAnchor)) _lastProgress = _elapsed;
         if (!_active)
         {

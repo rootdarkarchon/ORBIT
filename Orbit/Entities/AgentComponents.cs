@@ -109,6 +109,11 @@ public class Movement
     /// interaction is in flight and the open animation is cancelled if the bot keeps
     /// pushing forward through the doorway.</summary>
     public float DoorInteractHoldUntil = -1f;
+    /// <summary>The last awake step found a door at hand.</summary>
+    internal bool DoorsNearby;
+    /// <summary>He stands until his buddy has closed up, looking back at <see cref="BuddyLook"/>.</summary>
+    internal bool BuddyWait;
+    internal Vector3? BuddyLook;
     internal readonly Orbit.Systems.DoorRecoveryWindow DoorRecovery = new();
     internal float NextDoorCloseGuardLog;
     internal readonly Orbit.Systems.NearbyDoorCache GhostDoors = new();

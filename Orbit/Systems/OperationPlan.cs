@@ -127,8 +127,12 @@ internal sealed class OperationPlan : IObjectiveWork
         }
         if (_paused)
         { _paused = false; _actor = null; _route.Reset(); _recorded.ResetSearch(); _searchingRecorded = false; Status = "approach"; LogStep(squad); }
-        _elapsed += delta;
-        _stepActiveElapsed += delta;
+        // No attempt time runs while the operator waits for his buddy.
+        if (_actor == null || !MovementSystem.IsTravelPaused(_actor))
+        {
+            _elapsed += delta;
+            _stepActiveElapsed += delta;
+        }
         if (Current.BestEffort && _stepActiveElapsed >= 12f)
         {
             Log.Info($"MULTISTEP OPTIONAL: {squad} operation={Definition.Id} step={Current.Label} skipped after local attempt budget");
