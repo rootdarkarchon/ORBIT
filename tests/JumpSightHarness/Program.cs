@@ -29,6 +29,8 @@ string Lines() => string.Join(" | ", Orbit.Log.Lines);
     CameraManager.Instance.Camera.transform.position = new Vector3(-100, 1.6f, 0);
     CameraManager.Instance.Camera.Forward = new Vector3(1, 0, 0);
     BotPathFinderCorePoints.Connected = true;
+    BotPathFinderCorePoints.CoverSearches = 0;
+    BotGroundPlacement.Supported = true;
     NavMesh.OnMesh = true;
     Orbit.Log.Lines.Clear();
     var bot = new BotOwner();
@@ -56,19 +58,33 @@ Check(!JumpSight.CameraCouldSee(default) && JumpSight.AnyoneCouldSee(default), "
 // The game's call: with no path it moves the body if it was asked to, and answers PathInvalid either way.
 var item = new Vector3(0, 0, 20);
 var searches = 0;
-NavMeshPathStatus Go(BotPathFinderCorePoints f, bool path = false, Action inside = null)
+// skipped: another mod's prefix has answered the call before ours.
+NavMeshPathStatus Go(BotPathFinderCorePoints f, bool path = false, Action inside = null, bool skipped = false)
 {
     var mustHaveWay = true;
-    NavMeshPathStatus result = default;
-    if (VanillaJumpPatch.Prefix(f, item, ref mustHaveWay, ref result))
+    NavMeshPathStatus result = skipped ? NavMeshPathStatus.PathInvalid : default;
+    var run = VanillaJumpPatch.Prefix(f, item, ref mustHaveWay, ref result, !skipped) && !skipped;
+    if (run)
     {
         searches++;
         inside?.Invoke();
         result = path ? NavMeshPathStatus.PathComplete : NavMeshPathStatus.PathInvalid;
         if (!path && mustHaveWay) f._owner.GetPlayer.Teleport(cover);
     }
-    VanillaJumpPatch.Postfix(f, item, result);
+    VanillaJumpPatch.Postfix(f, item, result, run);
     return result;
+}
+
+// method_1 as the game has it: its move goes through BotMover.Teleport.
+void PathError(BotPathFinderCorePoints f, Vector3 to)
+{
+    if (PathErrorJumpPatch.Prefix())
+    {
+        var mover = new BotMover { _owner = f._owner };
+        if (PathErrorMovePatch.Prefix(mover, to)) mover.Teleport(to);
+    }
+    PathErrorJumpPatch.Postfix(f);
+    PathErrorJumpPatch.Finalizer();
 }
 
 // The game's item taker gives its item up on this answer.
@@ -116,13 +132,65 @@ ServerConfig.General.NoVisibleJumps = false;
 Go(finder);
 Check(bot.GetPlayer.Teleports == 1 && Lines().Contains("end=jumped by the game") && Lines().Contains("seen=yes"), "off: " + Lines());
 
+// A body off the mesh with nothing under it is put back whoever looks, by either jump.
 (bot, finder) = Stand();
-Check(!PathErrorJumpPatch.Prefix(finder), "no path-error jump for a seen bot");
+NavMesh.OnMesh = false;
+BotGroundPlacement.Supported = false;
+Go(finder);
+Check(bot.GetPlayer.Teleports == 1 && Lines().Contains("why=off the mesh") && Lines().Contains("seen=yes"), "lost body: " + Lines());
+(bot, finder) = Stand();
+NavMesh.OnMesh = false;
+BotGroundPlacement.Supported = false;
+PathError(finder, cover);
+Check(bot.GetPlayer.Teleports == 1, "lost body, path-error jump");
+(bot, finder) = Stand();
+NavMesh.OnMesh = false;
+Go(finder);
+Check(bot.GetPlayer.Teleports == 0, "off the mesh but on something: the sight rule holds");
+
+// The path-error jump asks for both ends.
+(bot, finder) = Stand();
+PathError(finder, cover);
+Check(bot.GetPlayer.Teleports == 0, "no path-error jump for a seen bot");
+Physics.WallX = 4;
+human.PlayerBones.Head.Original.position = new Vector3(30, 1.6f, 0);
+CameraManager.Instance.Camera.transform.position = new Vector3(30, 1.6f, 0);
+PathError(finder, cover);
+Check(bot.GetPlayer.Teleports == 0, "no path-error jump into view");
+(bot, finder) = Stand();
 Physics.WallX = -50;
-Check(PathErrorJumpPatch.Prefix(finder), "unseen it happens");
-var deferred = false;
-Go(finder, inside: () => deferred = !PathErrorJumpPatch.Prefix(finder));
-Check(deferred && bot.GetPlayer.Teleports == 1, "inside a call the one jump is the decided one");
+PathError(finder, cover);
+Check(bot.GetPlayer.Teleports == 1, "unseen it happens");
+(bot, finder) = Stand();
+Check(PathErrorMovePatch.Prefix(new BotMover { _owner = bot }, cover), "a move from elsewhere is left alone");
+Physics.WallX = -50;
+Go(finder, inside: () => PathError(finder, cover));
+Check(bot.GetPlayer.Teleports == 1, "inside a call the one jump is the decided one");
+
+// Sight first, then one cover search; none for a bot seen where it stands.
+(bot, finder) = Stand();
+Go(finder);
+Check(BotPathFinderCorePoints.CoverSearches == 0, "seen: no cover search");
+(bot, finder) = Stand();
+Physics.WallX = -50;
+Go(finder);
+Check(BotPathFinderCorePoints.CoverSearches == 1, "jump: one cover search, the log line included");
+
+// A moved bot or target is asked again: the game drops an item on "no way".
+(bot, finder) = Stand();
+Go(finder);
+searches = 0;
+item = new Vector3(0, 0, 20.8f);
+Check(Go(finder, path: true) == NavMeshPathStatus.PathComplete && searches == 1, "a reachable item beside a refused one");
+Go(finder);
+bot.GetPlayer.Position = new Vector3(0.5f, 0, 0);
+Check(Go(finder, path: true) == NavMeshPathStatus.PathComplete, "the bot has moved");
+
+// A call another mod has answered is not jumped for.
+(bot, finder) = Stand();
+Physics.WallX = -50;
+Go(finder, skipped: true);
+Check(bot.GetPlayer.Teleports == 0 && Orbit.Log.Lines.Count == 0, "skipped call");
 
 (bot, finder) = Stand();
 NavMesh.OnMesh = false;
@@ -134,5 +202,22 @@ Go(finder, path: true, inside: () =>
 });
 Check(Orbit.Log.Lines.Count == 1 && Lines().Contains("why=off the mesh") && Lines().Contains("end=path-error jump by the game"),
     "the path-error jump is counted once: " + Lines());
+
+// A failure of the rule itself: the game jumps as without it, with one error line.
+var bones = human.PlayerBones;
+(bot, finder) = Stand();
+CameraManager.Instance.Camera.Forward = new Vector3(-1, 0, 0);
+human.PlayerBones = null;
+Go(finder);
+Time.time += 3;
+human.PlayerBones = bones;
+var (other, otherFinder) = Stand();
+CameraManager.Instance.Camera.Forward = new Vector3(-1, 0, 0);
+human.PlayerBones = null;
+Go(otherFinder);
+PathError(otherFinder, new Vector3(9, 0, 0));
+human.PlayerBones = bones;
+Check(bot.GetPlayer.Teleports == 1 && other.GetPlayer.Teleports == 2 && Orbit.Log.Errors.Count == 1,
+    "on failure the game's jumps happen, logged once");
 
 Console.WriteLine($"JumpSight: {checks} checks passed");

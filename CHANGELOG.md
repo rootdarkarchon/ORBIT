@@ -20,7 +20,7 @@ Changes on top of ORBIT 3.6.0 so it runs next to INK without SAIN. Behaviour wit
 - ORBIT's own rescues of stranded bots no longer move a body where you could see it, and never one INK or a fight has.
 - For your own body a clear line counts, whichever way you face. The freecam and the view of a bot you spectate, also after your own death, count only for what is on screen. Within 10 m nothing is moved.
 - A body that falls, sinks through the floor or ends up off the mesh is put back as before, and the short hop that frees a wedged bot happens as before.
-- The jump the game itself makes when a bot finds no way follows the same sight rule: a bot someone could see stays where it is and jumps only once nobody is looking. An item it cannot reach is given up.
+- The jump the game itself makes when a bot finds no way follows the same sight rule: a bot someone could see stays where it is and jumps only once nobody is looking. An item it cannot reach is given up. A body off the mesh with nothing under it is put back whoever looks.
 - The log has `NO WAY` lines: every jump by the game, made or refused, with who, where, why and whether someone could see it, and for ORBIT's rescues the first time one is held back and the move itself.
 - On by default. **General > No jumps in sight** turns the rule off.
 

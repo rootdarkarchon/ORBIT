@@ -78,6 +78,11 @@ namespace EFT
     public class Info { public Settings Settings = new(); }
     public class CorePoint { public int ConnectionGroupId; }
     public class BotLay { public bool IsLay; }
+    public class BotMover
+    {
+        public BotOwner _owner;
+        public void Teleport(Vector3 to) => _owner.GetPlayer.Teleport(to);
+    }
     public class BotOwner
     {
         public Player GetPlayer = new() { IsAI = true };
@@ -96,11 +101,28 @@ public class BotPathFinderCorePoints
 {
     public EFT.BotOwner _owner;
     public AICoversData _covers = new();
-    public static GroupPoint GetClosestPoint(AICoversData covers, UnityEngine.Vector3 from, int group) => covers.Closest;
+    public static int CoverSearches;
+    public static GroupPoint GetClosestPoint(AICoversData covers, UnityEngine.Vector3 from, int group)
+    {
+        CoverSearches++;
+        return covers.Closest;
+    }
     public void method_1() { }
     public static bool Connected = true;
     public static bool FindPath(UnityEngine.Vector3 from, UnityEngine.Vector3 to, out UnityEngine.Vector3[] path) { path = null; return Connected; }
     public UnityEngine.AI.NavMeshPathStatus GoToPosition(UnityEngine.Vector3 a, bool b, float c, bool d, bool e, bool f, bool g, bool h) => default;
+}
+namespace Orbit.Systems
+{
+    internal static class OrbitMovementRecovery
+    {
+        internal static bool TrySample(UnityEngine.Vector3 p, out UnityEngine.Vector3 point) { point = p; return UnityEngine.AI.NavMesh.OnMesh; }
+    }
+    internal static class BotGroundPlacement
+    {
+        internal static bool Supported = true;
+        internal static bool HasSupport(EFT.Player player) => Supported;
+    }
 }
 namespace Orbit.Brain { public static class OrbitBrainLayer { public static bool InCombatLayer(EFT.BotOwner bot) => bot.InCombatLayer; } }
 namespace Orbit.Helpers
@@ -115,6 +137,8 @@ namespace Orbit
         public static bool DebugEnabled => false;
         public static void Debug(string text) { }
         public static void Info(string text) => Lines.Add(text);
+        public static readonly List<string> Errors = new();
+        public static void Error(string text) => Errors.Add(text);
     }
 }
 namespace SPT.Reflection.Patching
@@ -122,4 +146,5 @@ namespace SPT.Reflection.Patching
     public abstract class ModulePatch { protected abstract System.Reflection.MethodBase GetTargetMethod(); }
     public sealed class PatchPrefixAttribute : Attribute { }
     public sealed class PatchPostfixAttribute : Attribute { }
+    public sealed class PatchFinalizerAttribute : Attribute { }
 }
