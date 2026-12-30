@@ -116,12 +116,15 @@ namespace Orbit.Systems
 {
     internal static class OrbitMovementRecovery
     {
+        internal const float FloorBelowRange = 2.2f;
         internal static bool TrySample(UnityEngine.Vector3 p, out UnityEngine.Vector3 point) { point = p; return UnityEngine.AI.NavMesh.OnMesh; }
     }
     internal static class BotGroundPlacement
     {
         internal static bool Supported = true;
         internal static bool HasSupport(EFT.Player player) => Supported;
+        internal static bool FloorBelow;
+        internal static bool HasFloorBelow(EFT.Player player, float range) => FloorBelow;
     }
 }
 namespace Orbit.Brain { public static class OrbitBrainLayer { public static bool InCombatLayer(EFT.BotOwner bot) => bot.InCombatLayer; } }

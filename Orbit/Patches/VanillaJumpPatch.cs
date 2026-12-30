@@ -140,11 +140,12 @@ public class VanillaJumpPatch : ModulePatch
     }
 
     /// <summary>
-    /// A body off the NavMesh with nothing under it, under the map or falling: the test of ORBIT's own return of such a
-    /// body. It is put back whoever looks.
+    /// A body off the NavMesh with nothing under it and no floor to land on, under the map or falling far: the test of
+    /// ORBIT's own return of such a body. It is put back whoever looks.
     /// </summary>
     private static bool Lost(BotOwner bot)
-        => !OrbitMovementRecovery.TrySample(bot.Position, out _) && !BotGroundPlacement.HasSupport(bot.GetPlayer);
+        => !OrbitMovementRecovery.TrySample(bot.Position, out _) && !BotGroundPlacement.HasSupport(bot.GetPlayer)
+            && !BotGroundPlacement.HasFloorBelow(bot.GetPlayer, OrbitMovementRecovery.FloorBelowRange);
 
     /// <summary>Whether the game may move this body to <paramref name="to"/>.</summary>
     internal static bool MayJump(BotOwner bot, Vector3 to)

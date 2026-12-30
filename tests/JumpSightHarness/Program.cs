@@ -31,6 +31,7 @@ string Lines() => string.Join(" | ", Orbit.Log.Lines);
     BotPathFinderCorePoints.Connected = true;
     BotPathFinderCorePoints.CoverSearches = 0;
     BotGroundPlacement.Supported = true;
+    BotGroundPlacement.FloorBelow = false;
     NavMesh.OnMesh = true;
     Orbit.Log.Lines.Clear();
     var bot = new BotOwner();
@@ -147,6 +148,12 @@ Check(bot.GetPlayer.Teleports == 1, "lost body, path-error jump");
 NavMesh.OnMesh = false;
 Go(finder);
 Check(bot.GetPlayer.Teleports == 0, "off the mesh but on something: the sight rule holds");
+(bot, finder) = Stand();
+NavMesh.OnMesh = false;
+BotGroundPlacement.Supported = false;
+BotGroundPlacement.FloorBelow = true;
+Go(finder);
+Check(bot.GetPlayer.Teleports == 0, "off a ledge with floor below: about to land, the sight rule holds");
 
 // The path-error jump asks for both ends.
 (bot, finder) = Stand();
