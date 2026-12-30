@@ -1216,6 +1216,11 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
         var splinterRadius = squad.Personality != null
             ? squad.Personality.SplinterSearchRadius
             : Orbit.Sain.PersonalityFallback.SplinterSearchRadius;
+        // A pair stays together on patrol; a fight's rally and the way out have their own rules.
+        var pairs = squad.CombatCallerMemberIdx < 0 && !squad.ExtractRequested;
+        // The first who picks for himself takes the squad's goal.
+        var lead = 0;
+        while (pairs && lead < squad.Size - 1 && Buddies.ToStayBy(squad, squad.Members[lead]) != null) lead++;
 
         for (var i = 0; i < squad.Size; i++)
         {
@@ -1373,7 +1378,7 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
             // splinters (observed during Kills roam). During roam, a leader who has
             // FINISHED the anchor is treated as misaligned so he falls into the splinter branches.
             // Kill roam also releases followers who fell back to that exhausted anchor.
-            var finishedAnchorInRoam = (i == 0 || fullSweep || activeType == MainObjectiveType.Kills) && useRoam
+            var finishedAnchorInRoam = (i == 0 || i == lead || fullSweep || activeType == MainObjectiveType.Kills) && useRoam
                                              && agentObjective.SplinterParent == null
                                              && agentObjective.Location != null
                                              // Inside an area walked through he stays with the squad (see below).
@@ -1390,7 +1395,6 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
             var splinterStickyAcrossAnchor = !splinterAlreadyDone
                                              && agentObjective.SplinterParent != null
                                              && agentObjective.Location != null
-                                             && agentObjective.Location.Name != Buddies.WaitName
                                              && squadObjective.Location != null
                                              && agentObjective.SplinterParent != squadObjective.Location
                                              && !squad.CompletedPoiIds.Contains(agentObjective.Location.Id);
@@ -1403,16 +1407,16 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
             var ownKillReroute = waypointSystem.TryGetNextOwnKillCorpseForAgent(squad, agent);
             var visibleAirdrop = ownKillReroute == null ? waypointSystem.TryFindOpportunisticAirdrop(agent) : null;
             var hasPendingAccess = waypointSystem.TryResumeMemberWaypoint(agent, out var pendingPick, out var pendingParent);
-            // A pair stays together on patrol; a fight's rally and the way out have their own rules.
-            var buddy = squad.CombatCallerMemberIdx < 0 && !squad.ExtractRequested ? Buddies.ToStayBy(squad, agent) : null;
+            var buddy = pairs ? Buddies.ToStayBy(squad, agent) : null;
+            var waiting = agentObjective.Location?.Name == Buddies.WaitName;
             var waits = buddy != null && Buddies.Waits(agent, buddy, splinterRadius);
-            var strayed = buddy != null && agentObjective.Location is { } away
+            var strayed = buddy != null && !waiting && agentObjective.Location is { } away
                           && !Buddies.Near(away.Position, buddy, splinterRadius);
             var aligned = !strayed
                           && !hasPendingAccess
                           && visibleAirdrop == null
                           && (ownKillReroute == null || agentObjective.Location == ownKillReroute)
-                          && (waits || !splinterAlreadyDone && !finishedAnchorInRoam
+                          && (waits || !waiting && !splinterAlreadyDone && !finishedAnchorInRoam
                               && (agentObjective.Location == squadObjective.Location
                                   || (agentObjective.SplinterParent != null
                                       && agentObjective.SplinterParent == squadObjective.Location)
@@ -1445,7 +1449,8 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
                 // A squadmate already entered the shared trigger. Count this failed
                 // approach as settled for the guard timer, without pretending that
                 // this member arrived or sending it back into the same trigger.
-                if (agentObjective.Status == ObjectiveStatus.Failed &&
+                // A failed wait stays failed: he stands where he got until the buddy moves on.
+                if (agentObjective.Status == ObjectiveStatus.Failed && agentObjective.Location.Name != Buddies.WaitName &&
                     !(agentObjective.Location.Category == WaypointCategory.Quest &&
                       agentObjective.Location == squadObjective.Location &&
                       squadObjective.Status == SquadObjectiveState.Wait &&
@@ -1458,7 +1463,7 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
                 // Dispatch priority:
                 //   1. Own-kill direct: the specific agent who landed the
                 // corpse kill goes to its nearest eligible pending body, not a random splinter.
-                //   2. Anchor-first for the leader (i=0): exactly one
+                //   2. Anchor-first for the leader (the first not bound to a buddy): exactly one
                 // member works the anchor itself, others get splinters. Solo squads naturally end up here
                 // too, so the bot loots the anchor before its splinters. Falls through to the splinter branch
                 // once the anchor is in CompletedPoiIds.
@@ -1506,7 +1511,7 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
                     splinterParent = targetLoc == squadObjective.Location ? null : squadObjective.Location;
                     if (targetLoc != null && splinterParent != null) _splinterScratch.Add(targetLoc.Id);
                 }
-                else if (i == 0
+                else if (i == lead
                          && !anchorReservedForOwnKill && !anchorTaken
                          && squadObjective.Location != null
                          && (!fullSweep || waypointSystem.WorldToCell(squadObjective.Location.Position) == activeMain.CellCoords
@@ -1622,7 +1627,7 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
                     && squadObjective.Location != null && targetLoc.Id == squadObjective.Location.Id
                     && !CorpseValueSkippedByAnyMember(squad, targetLoc.Id))
                 {
-                    if (i == 0 && !anchorReservedForOwnKill)
+                    if (i == lead && !anchorReservedForOwnKill)
                     {
                         // No eligible killer is currently coming for this body. The leader may take it
                         // rather than parking the whole squad around an unreachable follower's queue.

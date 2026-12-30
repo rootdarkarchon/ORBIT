@@ -7,7 +7,7 @@ using UnityEngine;
 namespace Orbit.Systems;
 
 /// <summary>
-/// INK's buddies on patrol: one of a pair keeps his goal within the squad's splinter search radius of his buddy's goal or
+/// INK's buddies on patrol: one of a pair takes his goal within the squad's splinter search radius of his buddy's goal or
 /// place. Who is on a loot run leads, else the one earlier in the squad; a third follows his buddy and nobody follows him.
 /// </summary>
 internal static class Buddies
@@ -16,7 +16,7 @@ internal static class Buddies
     internal const string WaitName = "BuddyWait";
 
     private static readonly List<CoverPoint> Covers = new();
-    private static readonly List<Vector3> Occupied = new(), Rejected = new();
+    private static readonly List<Vector3> Occupied = new(), NoneRejected = new();
 
     /// <summary>The buddy the agent's goal is bound to; null when he picks for himself.</summary>
     internal static Agent ToStayBy(Squad squad, Agent agent)
@@ -33,45 +33,59 @@ internal static class Buddies
         => WaypointSystem.XzDistanceSqr(point, buddy.Position) <= radius * radius
            || Goal(buddy) is { } goal && WaypointSystem.XzDistanceSqr(point, goal.Position) <= radius * radius;
 
-    /// <summary>Whether the agent's goal is one he waits for his buddy at: he keeps it, arrived or not.</summary>
+    /// <summary>
+    /// Whether the agent keeps his goal for his buddy's sake, arrived or not: the buddy's own goal, or a wait. A wait
+    /// stands until the buddy has moved on from where it was chosen, also one no way led to.
+    /// </summary>
     internal static bool Waits(Agent agent, Agent buddy, float radius)
-        => agent.Objective.Location is { } own && agent.Objective.Status != ObjectiveStatus.Failed
-           && (own.Name == WaitName || own == Goal(buddy)) && Near(own.Position, buddy, radius);
+        => agent.Objective.Location is { } own
+           && (own.Name == WaitName
+               ? WaypointSystem.XzDistanceSqr(agent.Objective.WaitsBy, Centre(buddy)) <= radius * radius
+               : own == Goal(buddy) && agent.Objective.Status != ObjectiveStatus.Failed);
 
     /// <summary>
     /// The goal of a man who stays by his buddy: loot or a patrol point of his own by him, else the buddy's goal where two
-    /// can go, else a place to wait by him. Null when that place lies in an avoided area.
+    /// can go, else a wait by him. Null only inside an avoided area he is to leave.
     /// </summary>
     internal static Waypoint Pick(WaypointSystem waypoints, Squad squad, Agent agent, Agent buddy, float radius,
         HashSet<int> excluded, bool loot, bool synthetic)
     {
         var goal = Goal(buddy);
-        var centre = goal?.Position ?? buddy.Position;
+        var centre = Centre(buddy);
         if (goal != null) excluded.Add(goal.Id);
         // No corpses: those go by own kills and the squad's loot wait.
         if ((loot || synthetic) && waypoints.FindRoamSplinterForMember(agent.Position, centre, squad, excluded, radius,
                 loot, loot, false, synthetic) is { } own)
             return own;
         if (goal is { Category: WaypointCategory.Synthetic or WaypointCategory.Quest }
-            && !Errands.IsMadeUp(goal) && goal.Name != "CorpseEscort")
+            && !Errands.IsMadeUp(goal) && goal.Name != "CorpseEscort"
+            && !(agent.Objective.Location == goal && agent.Objective.Status == ObjectiveStatus.Failed)
+            && !agent.AccessRejectedPoiIds.Contains(goal.Id, agent.Position, Time.time))
             return goal;
-        // A spot of his own round the buddy, as the squad's loot wait picks one: two never stand in one doorway.
+        if (AvoidAreas.MustLeave(squad, agent.Position)) return null;
+        // A spot of his own round the buddy, as the squad's loot wait picks one: two never stand in one doorway. With
+        // none, he waits where he is.
         waypoints.CollectCorpseEscortCover(centre, Covers);
         Occupied.Clear();
         Occupied.Add(buddy.Position);
-        var spot = waypoints.TryPickCorpseEscortPosition(agent, centre, centre, Covers, Occupied, Rejected,
-            squad.Members.IndexOf(agent), out var cover, maxPaths: 6, keepOut: true) ? cover.Position : centre;
-        return AvoidAreas.MustLeave(squad, spot) ? null : waypoints.CreateVirtualWaypoint(spot, WaitName);
+        var spot = waypoints.TryPickCorpseEscortPosition(agent, centre, centre, Covers, Occupied, NoneRejected,
+                squad.Members.IndexOf(agent), out var cover, maxPaths: 6, keepOut: true)
+            && !AvoidAreas.MustLeave(squad, cover.Position) ? cover.Position : agent.Position;
+        agent.Objective.WaitsBy = centre;
+        return waypoints.CreateVirtualWaypoint(spot, WaitName);
     }
 
     // The goal ORBIT walks him to; one who fights or heals has only his place.
     private static Waypoint Goal(Agent buddy) => buddy.IsActive ? buddy.Objective.Location : null;
 
-    // Looting, or on the way to a body or an airdrop.
+    private static Vector3 Centre(Agent buddy) => Goal(buddy)?.Position ?? buddy.Position;
+
+    // Looting, or on the way to loot: such a walk is finished.
     private static bool OnLootRun(Agent agent)
         => agent.Objective.Status == ObjectiveStatus.Looting || agent.LootHandler?.LootTaskRunning == true
            || agent.Objective is { Status: ObjectiveStatus.None or ObjectiveStatus.Moving, Location: { } goal }
-           && (goal.Category == WaypointCategory.Corpse || goal.IsAirdrop);
+           && (goal.Category is WaypointCategory.Corpse or WaypointCategory.ContainerLoot or WaypointCategory.LooseLoot
+               || goal.IsAirdrop);
 
     // His buddy in this squad, while alive, not held by INK and not on the way out.
     private static Agent Of(Squad squad, Agent agent)

@@ -146,7 +146,7 @@ public static class OrbitTelemetry
         var loc = obj.Location;
         var category = loc != null ? loc.Category.ToString() : "";
         // A place on a mate is no goal of the bot; its name says so.
-        if (loc is { Category: Orbit.Navigation.WaypointCategory.Synthetic, Name: "InkHold" or "InkRejoin" or "CombatCaller" })
+        if (loc is { Category: Orbit.Navigation.WaypointCategory.Synthetic, Name: "InkHold" or "InkRejoin" or "CombatCaller" or Orbit.Systems.Buddies.WaitName })
             category = loc.Name;
         if (loc?.IsAirdrop == true) category = "AirdropLoot";
         if (agent.Squad?.Camp.Approach?.Owns(agent) == true) category = "AirdropApproach";

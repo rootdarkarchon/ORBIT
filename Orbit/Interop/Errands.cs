@@ -95,7 +95,8 @@ internal static class Errands
         if (agent.InkHeld && goal == agent.Errand.Goal) return agent.Errand.OfGoal;
         if (!IsMadeUp(goal)) return Of(agent, goal, agent.Objective.Status, own: true);
         var state = agent.Errand;
-        if (state.Goal is { } last && !Ended(squad, last)) return state.OfGoal;
+        // A wait by the buddy gave up the goal before it.
+        if (state.Goal is { } last && goal.Name != Systems.Buddies.WaitName && !Ended(squad, last)) return state.OfGoal;
         var shared = squad.Objective.Location;
         return shared != null && !IsMadeUp(shared) && !Ended(squad, shared)
             ? Of(agent, shared, ObjectiveStatus.None, own: false) : default;

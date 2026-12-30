@@ -38,9 +38,9 @@ static class BuddyTests
     }
     static void Tick(GotoObjectiveStrategy st,Squad s){Time.frameCount++;Time.time+=.5f;st.Tick(s);}
     // A splinter of the anchor far from everybody: ORBIT keeps it until it is reached.
-    static Waypoint Away(Squad s,int member,float x=200)
+    static Waypoint Away(Squad s,int member,float x=200,WaypointCategory category=WaypointCategory.Synthetic)
     {
-        var far=Point(94,WaypointCategory.LooseLoot,x);var o=s.Members[member].Objective;
+        var far=Point(94,category,x);var o=s.Members[member].Objective;
         o.Location=far;o.SplinterParent=s.Objective.Location;o.Status=ObjectiveStatus.Moving;return far;
     }
 
@@ -56,6 +56,45 @@ static class BuddyTests
             Tick(st,s);
             check(s.Members[1].Objective.Location==local && s.Members[1].Objective.SplinterParent==anchor,"a far splinter gives way to loot by the buddy");
             check(s.Members[0].Objective.Location==anchor,"the first of a pair keeps his goal");
+        }
+        {
+            var(s,wp,st,anchor)=Setup(category:WaypointCategory.Synthetic);var far=Away(s,1,category:WaypointCategory.ContainerLoot);
+            s.Members[1].Position=new(150,0,0);Tick(st,s);
+            check(s.Members[1].Objective.Location==far,"a loot walk under way is finished, however far the buddy goes");
+            check(s.Members[0].Objective.Location.Name=="BuddyWait","and the buddy comes to him");
+        }
+        {
+            var(s,wp,st,anchor)=Setup();Away(s,1);var mate=s.Members[1];
+            Tick(st,s);
+            mate.Objective.Status=ObjectiveStatus.Failed;var failed=mate.Objective.Location;var sent=Log.Messages.Count;
+            for(var i=0;i<5;i++) Tick(st,s);
+            check(mate.Objective.Location==failed && mate.Objective.Status==ObjectiveStatus.Failed && Log.Messages.Count==sent,
+                "a wait no way leads to is not picked again while the buddy stays");
+        }
+        {
+            var(s,wp,st,anchor)=Setup();Away(s,1);var mate=s.Members[1];UnityEngine.AI.NavMesh.Reachable=(_,_)=>false;
+            Tick(st,s);
+            var wait=mate.Objective.Location;var sent=Log.Messages.Count;var paths=UnityEngine.AI.NavMesh.PathCalls;
+            for(var i=0;i<5;i++) Tick(st,s);
+            check(wait.Name=="BuddyWait" && (wait.Position-mate.Position).sqrMagnitude<.01f && mate.Objective.Location==wait
+                  && Log.Messages.Count==sent && UnityEngine.AI.NavMesh.PathCalls==paths,
+                "with no place by the buddy he waits where he is and searches no more");
+        }
+        {
+            var(s,wp,st,anchor)=Setup();Away(s,1);var mate=s.Members[1];
+            Tick(st,s);
+            var lead=s.Members[0];lead.Objective.Location=Point(95,WaypointCategory.Synthetic,-200);
+            lead.Objective.SplinterParent=anchor;Tick(st,s);
+            check(mate.Objective.Location.Name=="Synthetic" || mate.Objective.Location==lead.Objective.Location
+                  || FromX(mate.Objective.Location.Position,-200)<=15,"the buddy moved on: the wait follows him");
+        }
+        {
+            var(s,wp,st,anchor)=Setup(3,paired:false);
+            InkBridge.Pairs["p1"]="p2";InkBridge.Pairs["p2"]="p1";InkBridge.Pairs["p0"]="p1";
+            foreach(var member in s.Members) member.Objective.Location=null;
+            Tick(st,s);
+            check(s.Members[1].Objective.Location==anchor && s.Members[0].Objective.Location!=anchor,
+                "with the third first in the squad, the first who picks for himself takes the squad's goal");
         }
         {
             var(s,wp,st,anchor)=Setup();Away(s,1);var mate=s.Members[1];
@@ -82,7 +121,7 @@ static class BuddyTests
         }
         {
             // The second loots far off: he leads, the first comes to him.
-            var(s,wp,st,anchor)=Setup();var far=Away(s,1);s.Members[1].Position=far.Position;s.Members[1].Objective.Status=ObjectiveStatus.Looting;
+            var(s,wp,st,anchor)=Setup(category:WaypointCategory.Synthetic);var far=Away(s,1,category:WaypointCategory.LooseLoot);s.Members[1].Position=far.Position;s.Members[1].Objective.Status=ObjectiveStatus.Looting;
             Tick(st,s);
             check(s.Members[1].Objective.Location==far,"loot in hand is never interrupted");
             var wait=s.Members[0].Objective.Location;
@@ -106,9 +145,9 @@ static class BuddyTests
                 $"no buddy rule: {lost}");
         }
         {
-            var(s,wp,st,anchor)=Setup(3);Away(s,2);
+            var(s,wp,st,anchor)=Setup(3,WaypointCategory.Synthetic);Away(s,2);
             Tick(st,s);
-            check(s.Members[2].Objective.Location.Name=="BuddyWait","a third stays by his buddy");
+            check(s.Members[2].Objective.Location==anchor,"a third stays by his buddy");
             var other=Away(s,0);s.Members[0].Position=other.Position;Tick(st,s);
             check(s.Members[0].Objective.Location==other,"nobody follows the third");
         }
