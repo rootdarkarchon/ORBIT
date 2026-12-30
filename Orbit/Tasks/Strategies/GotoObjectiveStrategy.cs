@@ -1213,6 +1213,9 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
                                  && squadObjective.Location != null
                                  && (IsLootPoi(squadObjective.Location.Category)
                                      || squadObjective.Location.Category == WaypointCategory.Synthetic);
+        var splinterRadius = squad.Personality != null
+            ? squad.Personality.SplinterSearchRadius
+            : Orbit.Sain.PersonalityFallback.SplinterSearchRadius;
 
         for (var i = 0; i < squad.Size; i++)
         {
@@ -1387,6 +1390,7 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
             var splinterStickyAcrossAnchor = !splinterAlreadyDone
                                              && agentObjective.SplinterParent != null
                                              && agentObjective.Location != null
+                                             && agentObjective.Location.Name != Buddies.WaitName
                                              && squadObjective.Location != null
                                              && agentObjective.SplinterParent != squadObjective.Location
                                              && !squad.CompletedPoiIds.Contains(agentObjective.Location.Id);
@@ -1399,15 +1403,21 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
             var ownKillReroute = waypointSystem.TryGetNextOwnKillCorpseForAgent(squad, agent);
             var visibleAirdrop = ownKillReroute == null ? waypointSystem.TryFindOpportunisticAirdrop(agent) : null;
             var hasPendingAccess = waypointSystem.TryResumeMemberWaypoint(agent, out var pendingPick, out var pendingParent);
-            var aligned = !splinterAlreadyDone && !finishedAnchorInRoam
+            // A pair stays together on patrol; a fight's rally and the way out have their own rules.
+            var buddy = squad.CombatCallerMemberIdx < 0 && !squad.ExtractRequested ? Buddies.ToStayBy(squad, agent) : null;
+            var waits = buddy != null && Buddies.Waits(agent, buddy, splinterRadius);
+            var strayed = buddy != null && agentObjective.Location is { } away
+                          && !Buddies.Near(away.Position, buddy, splinterRadius);
+            var aligned = !strayed
                           && !hasPendingAccess
                           && visibleAirdrop == null
                           && (ownKillReroute == null || agentObjective.Location == ownKillReroute)
-                          && (agentObjective.Location == squadObjective.Location
-                              || (agentObjective.SplinterParent != null
-                                  && agentObjective.SplinterParent == squadObjective.Location)
-                              || splinterStickyAcrossAnchor);
-            if (finishedAnchorInRoam)
+                          && (waits || !splinterAlreadyDone && !finishedAnchorInRoam
+                              && (agentObjective.Location == squadObjective.Location
+                                  || (agentObjective.SplinterParent != null
+                                      && agentObjective.SplinterParent == squadObjective.Location)
+                                  || splinterStickyAcrossAnchor));
+            if (finishedAnchorInRoam && !waits)
             {
                 if (agentObjective.Location.Category == WaypointCategory.Synthetic)
                     squad.RecentlyVisitedPoiCooldowns[agentObjective.Location.Id] =
@@ -1487,6 +1497,14 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
                     targetLoc = pendingPick;
                     splinterParent = pendingParent;
                     _splinterScratch.Add(targetLoc.Id);
+                }
+                else if (buddy != null && squadObjective.Location != null)
+                {
+                    targetLoc = Buddies.Pick(waypointSystem, squad, agent, buddy, splinterRadius,
+                        UnionWithAgentSkips(_splinterScratch, agent),
+                        useRoam || IsLootPoi(squadObjective.Location.Category), roamSynthetic);
+                    splinterParent = targetLoc == squadObjective.Location ? null : squadObjective.Location;
+                    if (targetLoc != null && splinterParent != null) _splinterScratch.Add(targetLoc.Id);
                 }
                 else if (i == 0
                          && !anchorReservedForOwnKill && !anchorTaken
@@ -1582,10 +1600,7 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
                 {
                     var excludeForLoot = UnionWithAgentSkips(_splinterScratch, agent);
                     var splinter = waypointSystem.FindLootSplinterForFollower(
-                        squadObjective.Location, squad, excludeForLoot,
-                        squad.Personality != null
-                            ? squad.Personality.SplinterSearchRadius
-                            : Orbit.Sain.PersonalityFallback.SplinterSearchRadius);
+                        squadObjective.Location, squad, excludeForLoot, splinterRadius);
                     if (splinter != null)
                     {
                         targetLoc = splinter;
@@ -1731,6 +1746,10 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
                     // back to it.
                     agent.Guard.CoverPoint = null;
                 }
+                // Unless the buddy is elsewhere: then he guards where his goal is.
+                if (buddy != null && targetLoc != null && (targetLoc.Name == Buddies.WaitName
+                    || agent.Guard.CoverPoint is not { } rally || !Buddies.Near(rally.Position, buddy, splinterRadius)))
+                    agent.Guard.CoverPoint = new CoverPoint(targetLoc.Position, Vector3.zero, CoverCategory.None, CoverLevel.Stay);
 
                 Log.Debug($"{agent} assigned objective {targetLoc}{(splinterParent != null ? $" (splinter of {splinterParent})" : "")}");
             }
@@ -1747,7 +1766,10 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
                 {
                     finishedCount++;
 
-                    if (squadObjective.Status == SquadObjectiveState.Wait)
+                    // One who waits for his buddy has not reached the squad's goal.
+                    if (squadObjective.Status == SquadObjectiveState.Wait
+                        || buddy != null && agentObjective.Location != squadObjective.Location
+                        && Buddies.Waits(agent, buddy, splinterRadius))
                         break;
 
                     // A member actually reached — clear the en-route failure streak so a future bad run

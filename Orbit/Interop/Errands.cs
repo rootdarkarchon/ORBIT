@@ -105,9 +105,9 @@ internal static class Errands
     internal static bool Ended(Squad squad, Waypoint goal) => squad.CompletedPoiIds.Contains(goal.Id)
         || goal.Category == WaypointCategory.LooseLoot && goal.Target == null;
 
-    // A rally on a mate, a hold by him or a wait outside an avoided area: never a goal of the bot.
+    // A rally on a mate, a hold by him, a wait for a buddy or outside an avoided area: never a goal of the bot.
     internal static bool IsMadeUp(Waypoint goal) => goal.Category == WaypointCategory.Synthetic
-        && goal.Name is "CombatCaller" or "InkHold" or "InkRejoin" or "AvoidWait" or "AvoidExit";
+        && goal.Name is "CombatCaller" or "InkHold" or "InkRejoin" or "AvoidWait" or "AvoidExit" or Systems.Buddies.WaitName;
 
     // The exit is derived from the wish to leave, so it is never kept as the last goal; a goal that is gone or failed
     // was given up.

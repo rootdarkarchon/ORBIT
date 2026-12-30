@@ -81,18 +81,20 @@ namespace BepInEx.Bootstrap
 }
 namespace INK.Api
 {
-    public struct BotSnapshot { public string Personality { get; set; } }
+    public struct BotSnapshot { public string Personality { get; set; } public string BuddyProfileId { get; set; } }
+    public struct OldBotSnapshot { public string Personality { get; set; } }
     // INK's read API as ORBIT sees it by reflection.
     public static class InkTelemetry
     {
         public static int Stride = 6;
         public static readonly Dictionary<string, float[]> Areas = new();
         public static readonly Dictionary<string, string> Personalities = new();
+        public static readonly Dictionary<string, string> Buddies = new();
         public static bool IsInkBot(string id) => Personalities.ContainsKey(id);
         public static bool IsControlled(string id) => false;
         public static bool TryGetSnapshot(string id, out BotSnapshot snapshot)
         {
-            snapshot = new BotSnapshot { Personality = Personalities.GetValueOrDefault(id) };
+            snapshot = new BotSnapshot { Personality = Personalities.GetValueOrDefault(id), BuddyProfileId = Buddies.GetValueOrDefault(id) };
             return snapshot.Personality != null;
         }
         public static int AvoidAreaStride => Stride;

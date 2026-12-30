@@ -25,6 +25,8 @@ public static class InkBridge
         bool extractionRunning, bool alone);
     private delegate bool ErrandPush(string profileId, byte kind, float x, float y, float z, float radius, float weight,
         bool extractionRunning, bool alone);
+    private delegate bool SnapshotRead<TSnapshot>(string profileId, out TSnapshot snapshot);
+    private delegate string SnapshotText<TSnapshot>(ref TSnapshot snapshot);
 
     private static bool _resolved;
     private static Func<string, bool> _isInkBot;
@@ -35,6 +37,7 @@ public static class InkBridge
     private static Func<string, float[], int> _copyAvoidAreas;
     private static int _avoidAreaStride;
     private static ErrandPush _pushErrand;
+    private static Func<string, string> _buddyOf;
 
     /// <summary>True when the INK plugin is loaded and its API resolved.</summary>
     public static bool Loaded
@@ -59,6 +62,13 @@ public static class InkBridge
     /// <summary>True when the member is alive and INK steers it (INK's combat layer holds the bot).</summary>
     internal static bool IsInkHeld(Agent agent)
         => agent.Player?.HealthController is { IsAlive: true } && IsControlled(agent.Bot.ProfileId);
+
+    /// <summary>The profile id of the mate INK pairs the bot with; null with none, without INK or with one that does not say.</summary>
+    internal static string BuddyProfileId(string profileId)
+    {
+        Resolve();
+        return _buddyOf?.Invoke(profileId);
+    }
 
     /// <summary>True when INK takes a bot's goal; false when INK is absent or has no such API.</summary>
     internal static bool TakesErrands
@@ -136,6 +146,7 @@ public static class InkBridge
             Log.Always("INK detected - bot identification, combat layer and personality come from INK's read API");
             BindAvoidAreas(telemetry);
             BindErrands(telemetry.Assembly);
+            BindBuddies(tryGetSnapshot, snapshotType);
         }
         catch (Exception ex)
         {
@@ -161,6 +172,31 @@ public static class InkBridge
         {
             Log.Always($"INK has no readable avoided areas, patrol goals are not kept out of them: {ex.GetType().Name}: {ex.Message}");
         }
+    }
+
+    // Bound on its own too: an INK without it keeps the rest of the bridge.
+    private static void BindBuddies(MethodInfo tryGetSnapshot, Type snapshotType)
+    {
+        try
+        {
+            var getter = snapshotType.GetProperty("BuddyProfileId", BindingFlags.Public | BindingFlags.Instance)?.GetGetMethod()
+                ?? throw new MissingMemberException(snapshotType.FullName, "BuddyProfileId");
+            var adapt = typeof(InkBridge).GetMethod(nameof(AdaptBuddy), BindingFlags.NonPublic | BindingFlags.Static);
+            _buddyOf = (Func<string, string>)adapt.MakeGenericMethod(snapshotType)
+                .Invoke(null, new object[] { tryGetSnapshot, getter });
+        }
+        catch (Exception ex)
+        {
+            Log.Always($"INK says no buddies, patrol does not keep its pairs together: {ex.GetType().Name}: {ex.Message}");
+        }
+    }
+
+    // Read by delegates, the snapshot on the stack: asked every strategy tick, so nothing is boxed.
+    private static Func<string, string> AdaptBuddy<TSnapshot>(MethodInfo read, MethodInfo getter)
+    {
+        var tryGet = (SnapshotRead<TSnapshot>)read.CreateDelegate(typeof(SnapshotRead<TSnapshot>));
+        var buddy = (SnapshotText<TSnapshot>)getter.CreateDelegate(typeof(SnapshotText<TSnapshot>));
+        return id => tryGet(id, out var snapshot) ? buddy(ref snapshot) : null;
     }
 
     // Bound on its own too: an INK without it keeps the rest of the bridge.

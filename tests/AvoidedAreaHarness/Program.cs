@@ -65,6 +65,21 @@ typeof(InkBridge).GetMethod("BindErrands", BindingFlags.Static | BindingFlags.No
 Check(!InkBridge.TakesErrands && InkBridge.Loaded && InkBridge.AvoidAreaStride == 6 && Log.Always_.Count == 1,
     "an INK without errands keeps the rest of the bridge and says so once");
 
+// ---- Buddies: read from the snapshot, bound on their own.
+ResetBridge(ink: false);
+Check(InkBridge.BuddyProfileId("a") == null && Log.Always_.Count == 0, "without INK nobody has a buddy, without a log line");
+ResetBridge(ink: true);
+InkTelemetry.Personalities["bot0"] = "Normal";
+InkTelemetry.Buddies["bot0"] = "bot1";
+Check(InkBridge.BuddyProfileId("bot0") == "bot1" && InkBridge.BuddyProfileId("unknown") == null, "the buddy INK names");
+InkTelemetry.Buddies.Clear();
+Check(InkBridge.BuddyProfileId("bot0") == null, "and none when it names none");
+Log.Always_.Clear();
+typeof(InkBridge).GetField("_buddyOf", BindingFlags.Static | BindingFlags.NonPublic)!.SetValue(null, null);
+typeof(InkBridge).GetMethod("BindBuddies", BindingFlags.Static | BindingFlags.NonPublic)!.Invoke(null, [null, typeof(OldBotSnapshot)]);
+Check(InkBridge.BuddyProfileId("bot0") == null && InkBridge.Loaded && InkBridge.TakesErrands && Log.Always_.Count == 1,
+    "an INK without buddies keeps the rest of the bridge and says so once");
+
 // ---- The squad's areas.
 (Squad squad, Agent leader, Agent mate) Pair()
 {

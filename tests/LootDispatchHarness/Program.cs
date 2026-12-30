@@ -64,6 +64,7 @@ static class Program
         if(args.Contains("--member-doors")){MemberDoorTests.Run(Check);Console.WriteLine($"Member door dispatch: {checks} checks passed.");return;}
         if(args.Contains("--synthetic-loop")){SyntheticLoopTests.Run(Check);Console.WriteLine($"Synthetic loops: {checks} checks passed.");return;}
         if(args.Contains("--ink-hold")){InkSquadHoldTests.Run(Check);Console.WriteLine($"INK squad hold: {checks} checks passed.");return;}
+        if(args.Contains("--buddies")){BuddyTests.Run(Check);Console.WriteLine($"Buddies: {checks} checks passed.");return;}
         baseline=args.Contains("--baseline");Craink(true);Craink(false);
         if(baseline){Console.WriteLine($"Baseline reproduced: {checks} checks.");return;}
         foreach(var ghost in new[]{true,false})
@@ -192,6 +193,7 @@ static class Program
         DispatchBackoffTests.Run(Check);
         InkSquadHoldTests.Run(Check);
         ErrandTests.Run(Check);
+        BuddyTests.Run(Check);
         {
             var (s,wp,strategy,anchor)=Setup(size:2);
             foreach(var a in s.Members)a.SoloExtractRequested=true;

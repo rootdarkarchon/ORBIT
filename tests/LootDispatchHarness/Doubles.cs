@@ -126,6 +126,9 @@ namespace Orbit.Interop
     {
         public static HashSet<string> Controlled=new();
         public static bool IsControlled(string profileId)=>profileId!=null && Controlled.Contains(profileId);
+        /// <summary>Who INK pairs each bot with.</summary>
+        public static Dictionary<string,string> Pairs=new();
+        internal static string BuddyProfileId(string profileId)=>profileId!=null && Pairs.TryGetValue(profileId,out var buddy)?buddy:null;
         internal static bool IsInkHeld(Orbit.Entities.Agent agent)
             => agent.Player?.HealthController is { IsAlive: true } && IsControlled(agent.Bot.ProfileId);
         /// <summary>INK's errand API: off as with no INK or an old one.</summary>
