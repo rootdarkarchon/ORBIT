@@ -8,8 +8,8 @@ using UnityEngine;
 namespace Orbit.Systems;
 
 /// <summary>
-/// Who may see a body jump. The one sight rule for ORBIT's own placements (<c>no_visible_jumps</c>) and for the log of the
-/// game's jumps. A living player counts by distance and a clear line, not by where it faces; the camera of a freecam or
+/// Who may see a body jump. The one sight rule of <c>no_visible_jumps</c>, for ORBIT's own placements and for the game's
+/// jumps. A living player counts by distance and a clear line, not by where it faces; the camera of a freecam or
 /// spectator by what is on its screen.
 /// </summary>
 internal static class JumpSight
@@ -47,6 +47,9 @@ internal static class JumpSight
         }
         return false;
     }
+
+    /// <summary>A jump nobody sees, neither leaving nor arriving, or any jump with the setting off.</summary>
+    internal static bool MayJump(Vector3 from, Vector3 to) => !Enabled || !AnyoneCouldSee(from) && !AnyoneCouldSee(to);
 
     /// <summary>The camera or any living human could see a body standing at <paramref name="feet"/>.</summary>
     internal static bool AnyoneCouldSee(Vector3 feet)

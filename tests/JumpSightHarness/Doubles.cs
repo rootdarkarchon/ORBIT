@@ -77,11 +77,13 @@ namespace EFT
     public class Settings { public string Role = "assault"; }
     public class Info { public Settings Settings = new(); }
     public class CorePoint { public int ConnectionGroupId; }
+    public class BotLay { public bool IsLay; }
     public class BotOwner
     {
         public Player GetPlayer = new() { IsAI = true };
         public Vector3 Position => GetPlayer.Position;
         public BotMemory Memory = new();
+        public BotLay BotLay = new();
         public bool IsDead;
         public CorePoint StartCorePoint = new();
         public Profile Profile = new();

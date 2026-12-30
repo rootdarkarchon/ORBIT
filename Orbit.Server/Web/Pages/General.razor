@@ -19,7 +19,7 @@
 
     <SettingsCard Title="Body jumps" OnReset="ResetPage">
         <OrbitSwitch @bind-Value="Cfg.General.NoVisibleJumps" Label="No jumps in sight"
-                     Tooltip="ON (default): ORBIT's own rescues of stranded bots never move a body where you could see it (your own line of sight, the screen of your freecam or spectated view, or within 10 m), nor one INK or a fight has. Falls and the short hop out of a wedge happen as before. The game's own jumps are not stopped, only logged (NO WAY). OFF: ORBIT rescues as before." />
+                     Tooltip="ON (default): Neither ORBIT's rescues of stranded bots nor the game's jump of a bot that finds no way moves a body where you could see it (your own line of sight, the screen of your freecam or spectated view, or within 10 m); ORBIT also never moves one INK or a fight has. Falls and the short hop out of a wedge happen as before. Both are written to the log (NO WAY). OFF: ORBIT rescues and the game jumps as before." />
     </SettingsCard>
 
     <SettingsCard Title="Client-side settings"
