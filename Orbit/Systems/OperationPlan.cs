@@ -108,6 +108,8 @@ internal sealed class OperationPlan : IObjectiveWork
         _nativeInteraction.Poll();
         var delta = Mathf.Clamp(now - _lastTick, 0, 1);
         _lastTick = now;
+        // No attempt time runs while the operator waits for his buddy.
+        if (_actor != null && MovementSystem.IsTravelPaused(_actor)) delta = 0;
         if (!ServerConfig.MultiStep.Allows(squad.Leader?.BotCategory) || !Definition.AllowsCategory(squad.Leader?.BotCategory)
             || ServerConfig.MultiStep.Weight(Definition.Id) <= 0
             || (!Definition.Extraction && squad.ExtractRequested)) return End(squad, waypoints, "cancelled");
@@ -127,12 +129,8 @@ internal sealed class OperationPlan : IObjectiveWork
         }
         if (_paused)
         { _paused = false; _actor = null; _route.Reset(); _recorded.ResetSearch(); _searchingRecorded = false; Status = "approach"; LogStep(squad); }
-        // No attempt time runs while the operator waits for his buddy.
-        if (_actor == null || !MovementSystem.IsTravelPaused(_actor))
-        {
-            _elapsed += delta;
-            _stepActiveElapsed += delta;
-        }
+        _elapsed += delta;
+        _stepActiveElapsed += delta;
         if (Current.BestEffort && _stepActiveElapsed >= 12f)
         {
             Log.Info($"MULTISTEP OPTIONAL: {squad} operation={Definition.Id} step={Current.Label} skipped after local attempt budget");

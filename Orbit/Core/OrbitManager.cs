@@ -352,7 +352,7 @@ public class OrbitManager
             var moved = (agent.Position - agent.EmergencyExtractLastPos).sqrMagnitude > EmergencyExtractStuckMoveRadiusSqr;
             // Any state other than sitting still at the exfil resets the clock, so it's never despawned elsewhere.
             // A bot INK holds leaves only from inside its exit (ExtractAction), never from near it.
-            if (!atExfil || inCombat || moved || InkBridge.IsInkHeld(agent))
+            if (!atExfil || inCombat || moved || InkBridge.IsInkHeld(agent) || MovementSystem.IsTravelPaused(agent))
             {
                 agent.EmergencyExtractLastPos = agent.Position;
                 agent.EmergencyExtractStillSince = now;

@@ -80,6 +80,8 @@ internal sealed partial class SniperPlan : IObjectiveWork
         var now = Time.time;
         var dt = _lastTick > 0 ? Mathf.Clamp(now - _lastTick, 0, 1) : 0;
         _lastTick = now;
+        // No travel or stall time runs while the operator waits for his buddy.
+        if (_actor != null && MovementSystem.IsTravelPaused(_actor)) dt = 0;
         if (!ServerConfig.Rush.Allows(squad.Leader?.BotCategory) || squad.ExtractRequested && !_recorded.Active && !_departing)
             return End(squad, w, "cancelled for extraction or settings");
         if (_actor != null && (!squad.Members.Contains(_actor) || _actor.Bot.IsDead || _actor.SoloExtractRequested))

@@ -22,6 +22,8 @@ public partial class MovementSystem
         if (!movement.BuddyWait && Log.InfoEnabled) Log.Info($"BUDDY WAIT: {agent} for {buddy}");
         movement.BuddyWait = true;
         StandStill(agent, "buddy-wait");
+        // Standing for his buddy by an exit is no failed try at its trigger.
+        agent.Objective.ExfilOutsideTriggerSince = -1f;
         if (agent.Look.Target == null || agent.Look.Target == movement.BuddyLook)
         {
             movement.BuddyLook = buddy.Position + Vector3.up * 1.5f;

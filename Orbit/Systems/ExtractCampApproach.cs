@@ -44,6 +44,7 @@ internal sealed class ExtractCampApproach(MainObjective main) : IObjectiveWork
         var now = Time.time;
         var delta = _lastTick > 0 ? Mathf.Clamp(now - _lastTick, 0, 1) : 0;
         _lastTick = now;
+        if (_actor != null && MovementSystem.IsTravelPaused(_actor)) delta = 0;
         if (main.Completed || !main.CanPursue(squad.MainObjectives) || squad.Camp.Active || squad.Camp.PendingAirdrop != null)
         { Release(squad, waypoints); return false; }
         if (!ServerConfig.Ambush.Allows(squad.Leader?.BotCategory) || !ServerConfig.Ambush.Extracts.Enabled

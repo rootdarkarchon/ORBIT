@@ -108,6 +108,8 @@ internal sealed partial class RushPlan : IObjectiveWork
         var now = Time.time;
         var delta = _lastTick > 0 ? Mathf.Clamp(now - _lastTick, 0, 1) : 0;
         _lastTick = now;
+        // No time runs against an operator who waits for his buddy.
+        if (_actor != null && MovementSystem.IsTravelPaused(_actor)) delta = 0;
         if (!ServerConfig.Rush.Allows(squad.Leader?.BotCategory) || squad.ExtractRequested && !_recorded.Active)
             return End(squad, waypoints, "cancelled for extraction or settings");
         if (Kind == "Spawn" && WaypointSystem.RushRaidSeconds > ServerConfig.Rush.SpawnDeadline)
@@ -166,7 +168,7 @@ internal sealed partial class RushPlan : IObjectiveWork
             if (_roomEntryIdle >= RoomEntryStallSeconds)
                 return Skip(squad, waypoints, "room entrance stalled");
         }
-        if (Status != "looting" && !_customArrived && !MovementSystem.IsTravelPaused(_actor)) _elapsed += delta;
+        if (Status != "looting" && !_customArrived) _elapsed += delta;
         if (_elapsed > ServerConfig.Rush.TravelTimeout && Status != "searching" && Status != "looting")
             return Skip(squad, waypoints, "travel timeout");
         if (Status is "searching" or "looting") _held += delta;
