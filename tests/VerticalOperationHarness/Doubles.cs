@@ -208,6 +208,7 @@ namespace Orbit.Entities
     public class Agent
     {
         public Movement Movement = new();
+        internal bool InkHeld;
         public int Id;public Waypoint SoloExtractTarget;
         public float LastHpDropTime=-999;public EFT.InventoryLogic.Weapon GhostBestWeapon;
         public Squad Squad;
@@ -241,6 +242,10 @@ namespace Orbit.Systems
     {
         internal Func<Agent,Vector3[],bool> WalkSaferoom;
         internal List<Waypoint> SaferoomLoot = new();
+        internal static bool SiteAvoided(Squad squad, Vector3 site) => false;
+        internal static bool CampWaits(Squad squad, Vector3 site, Agent actor, bool everybody = false) => false;
+        internal static bool AvoidsPlace(Squad squad, Vector3 place) => false;
+        internal static bool PlanPausesForAreas(Squad squad, Vector3? step, bool extraction = false, Agent actor = null, bool everybody = false) => false;
         private readonly HashSet<SpatialAudioRoom> _mappedLootRooms = new();
         internal void RegisterUnlockedRoom(Agent agent, EFT.Interactive.Door door) { }
         internal Orbit.Sain.QuestMainPool BuildQuestDraw(Squad squad, List<Waypoint> points, ISet<int> reachable)
@@ -361,7 +366,7 @@ namespace EFT.InventoryLogic {
  public class Weapon { public string WeapClass="assaultRifle"; public List<SightComponent> Sights=new(){new()};public IEnumerable<T> GetItemComponentsInChildren<T>(bool v)=>Sights.Cast<T>(); }
 }
 namespace Orbit.Systems {
- public static class MovementSystem { internal static void StopSniperPostShift(Orbit.Entities.Agent a){}  public static int Calls;public static void ResetGait(Agent a,float pose){Calls++;} }
+ public static class MovementSystem { internal static void StopSniperPostShift(Orbit.Entities.Agent a){}  public static int Calls;public static void ResetGait(Agent a,float pose){Calls++;} internal static bool IsTravelPaused(Orbit.Entities.Agent a)=>false; }
  public static class LookSystem {public static void LookToPoint(Agent a,Vector3 v,float speed){Calls++;a.Look.Target=v;a.Look.Type=LookType.Position;} public static int Calls;public static void LookToDirection(Agent a,Vector3 v,float speed){Calls++;a.Look.Target=v;} }
 }
 

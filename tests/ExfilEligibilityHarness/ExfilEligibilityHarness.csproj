@@ -7,6 +7,8 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../Orbit/Navigation/FlareExfil.cs" Link="FlareExfil.cs" />
+    <Compile Remove="Eligibility.Generated.cs" />
+    <Compile Include="Eligibility.Generated.cs" />
   </ItemGroup>
   <ItemGroup>
     <Compile Remove="Eligibility.Generated.cs" />

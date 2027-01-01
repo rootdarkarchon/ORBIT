@@ -13,6 +13,7 @@
   <ItemGroup>
     <Compile Include="../../Orbit/Core/AgentRemoval.cs" Link="AgentRemoval.cs" />
     <Compile Include="../../Orbit/Navigation/LootProximity.cs" />
+    <Compile Include="../AvoidStubs.cs" />
     <None Update="VoronImonADDYS.tsv" CopyToOutputDirectory="PreserveNewest" />
     <None Update="OldGasPaths.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Update="WoodsLakePaths.txt" CopyToOutputDirectory="PreserveNewest" />
@@ -60,6 +61,7 @@
     <Compile Include="../../Orbit/Navigation/MemberWaypointRejections.cs" />
     <Compile Include="../../Orbit/Systems/OrbitMovementRecovery.cs" Link="OrbitMovementRecovery.cs" />
     <Compile Include="../NavigationHarness/Doubles.cs" Link="Doubles.cs" />
+    <Compile Include="../NavigationHarness/InkDoubles.cs" Link="InkDoubles.cs" />
     <Compile Include="../../Orbit/Tasks/Actions/ExtractAction.cs" Link="ExtractAction.cs" />
     <Compile Include="../../Orbit/Tasks/Actions/GuardAction.cs" />
     <Compile Include="../../Orbit/Navigation/ExtractAmbushWatch.cs" />
@@ -79,4 +81,5 @@
           Outputs="$(RecoverySlice)">
     <Exec WorkingDirectory="$(MSBuildProjectDirectory)" Command="python &quot;prepare_recovery.py&quot; &quot;$(RecoverySlice)&quot;" />
   </Target>
+  <ItemGroup><Compile Include="../JumpSightStubs.cs" /></ItemGroup>
 </Project>

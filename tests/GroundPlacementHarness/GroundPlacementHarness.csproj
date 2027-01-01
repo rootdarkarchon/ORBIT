@@ -20,4 +20,5 @@
     <Exec Command="python &quot;$(MSBuildProjectDirectory)/prepare_handoff.py&quot;" />
   </Target>
   <ItemGroup><Compile Include="../../Orbit/Brain/OrbitControlPolicy.cs" /></ItemGroup>
+  <ItemGroup><Compile Include="../JumpSightStubs.cs" /></ItemGroup>
 </Project>

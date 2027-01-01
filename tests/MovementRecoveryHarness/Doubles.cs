@@ -110,10 +110,11 @@ namespace Orbit.Entities
     public enum HardStuckStatus {None} public class Counter {public void Reset(){}} public class SoftStuck {public float StillSince=-1,DoorWindow;public Vector3 StillOrigin;public float NextEscapeAt,EscapeCheckAt=-1;public int EscapeTries;public Vector3 EscapeFrom,EscapeLanding;public Vector3 LastPosition;public float LastSpeed,LastUpdate,Timer;public SoftStuckStatus Status;public void Reset(){Status=SoftStuckStatus.None;Timer=0;}} public class HardStuck { public HardStuckStatus Status; public float Timer;public Counter AverageSpeed=new(),PositionHistory=new();public int TeleportCount,RescueStreak;public Vector3 LastTeleportPos; }
     public enum MovementStatus {Stopped,Moving,Failed} public enum MovementUrgency {Low,Medium,High}
     public class Movement {
+        public bool Errand; internal bool DoorsNearby;
         public ulong HeldCorners;
         public bool IsHeldCorner(int corner) => corner is >= 0 and < 64 && (HeldCorners & (1UL << corner)) != 0;
          internal readonly Orbit.Systems.SquadTravelMotion SquadTravel=new(); internal readonly Orbit.Systems.AwakeMotion AwakeMotion=new(); internal readonly Orbit.Systems.SprintControl SprintControl=new(); public Pacing VoxelUpdatePacing=new(); internal Orbit.Systems.TravelMotion Travel; internal readonly Orbit.Systems.MovementFailureHistory Failures=new(); public Vector3[] Path;public int CurrentCorner,Retry,PathRevision;public Vector3 Target; public bool HasPath=>Path is {Length:>0};public MovementStatus Status;public float DoorInteractHoldUntil,NextGhostDoorCheck,Pose=1,Speed=1;public bool Sprint,Prone;public MovementUrgency Urgency; }
-    public class Stuck {public float AvoidPinnedAt=-1; public bool IdleRescueNotStranded; internal readonly Orbit.Systems.TravelProgressWatch TravelProgress=new();internal Orbit.Systems.LocalEscapeSearch LocalEscape=new();public float IdleRescueLastObservedAt=-1;public bool IdleRescueIntent;internal readonly Orbit.Systems.SpawnRescueProgress SpawnProgress=new();public float SpawnIslandDisconnectedSince=-1;public float SpawnIslandSeenAt,SpawnIslandNextProbeAt;public bool SpawnIslandRescued;public int SpawnIslandAttempts;public int GhostInvalidPathStreak,SpawnIslandWaypointCursor;public Vector3 SpawnIslandPos;public SoftStuck Soft=new(); public HardStuck Hard=new(); internal Orbit.Systems.OrbitMovementRecovery Recovery=new();public Vector3 IdleRescueAnchor;public float IdleRescueSince=-1,IdleRescueLastMovingAt=-1;public bool IdleRescued; }
+    public class Stuck {public UnityEngine.Vector3? RescueHeldAt;public float AvoidPinnedAt=-1; public bool IdleRescueNotStranded; internal readonly Orbit.Systems.TravelProgressWatch TravelProgress=new();internal Orbit.Systems.LocalEscapeSearch LocalEscape=new();public float IdleRescueLastObservedAt=-1;public bool IdleRescueIntent;internal readonly Orbit.Systems.SpawnRescueProgress SpawnProgress=new();public float SpawnIslandDisconnectedSince=-1;public float SpawnIslandSeenAt,SpawnIslandNextProbeAt;public bool SpawnIslandRescued;public int SpawnIslandAttempts;public int GhostInvalidPathStreak,SpawnIslandWaypointCursor;public Vector3 SpawnIslandPos;public SoftStuck Soft=new(); public HardStuck Hard=new(); internal Orbit.Systems.OrbitMovementRecovery Recovery=new();public Vector3 IdleRescueAnchor;public float IdleRescueSince=-1,IdleRescueLastMovingAt=-1;public bool IdleRescued; }
     public enum ObjectiveStatus { None,Moving,Failed,Finished,Looting,Extracting }
     public class WallState {public Vector3? Stand;} public class Objective {public WallState WallApproach;public Vector3[] ArrivalPath; public ObjectiveStatus Status=ObjectiveStatus.Moving;public Location Location=new(); }
     public class Location { public int Id;public string Name;public float RadiusSqr;public Orbit.Navigation.WaypointCategory Category;public Vector3? ExfilInteriorPosition;public bool InterchangeWalk;public Vector3 Position=new(200,0,0); }
@@ -176,11 +177,12 @@ namespace Orbit.Systems
         }
         internal List<EFT.Player> _humanPlayers=new();internal static bool SourceSafe=true;
         private static UnityEngine.LayerMask TeleportVisLayerMask=new(){value=1};
-        private static bool TeleportSafe(Orbit.Entities.Agent agent,List<EFT.Player> players)=>SourceSafe;
+        private static bool TeleportSafe(Orbit.Entities.Agent agent,List<EFT.Player> players,bool bodyReturn=false)=>SourceSafe;
 
         private const float IdleRescueNoMoveRadiusSqr=9,IdleRescueThresholdSeconds=25,IdleRescueMinObjectiveDistSqr=144;
         private static readonly float[] IdleRescueRingRadii={4,8,16,28,45};
         private readonly UnityEngine.AI.NavMeshPath _rescuePath=new();
+        private readonly UnityEngine.AI.NavMeshPath _rescueLegPath=new();private UnityEngine.AI.NavMeshPathStatus _rescueStatus;private int _rescueQueries;
         internal void Verify(Orbit.Entities.Agent a,bool paused=false)=>ObserveRescueProgress(a,paused);
         internal void Idle(Orbit.Entities.Agent a){ObserveRescueProgress(a);TryIdleIslandRescue(a);}
         internal static void StopInput(Orbit.Entities.Agent a)=>StopAwakeInput(a);

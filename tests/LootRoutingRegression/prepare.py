@@ -14,7 +14,7 @@ def method(source, signature):
 start = strategy.index("            case MainObjectiveType.LootValue:", strategy.index("    private void CheckMainCompletion("))
 end = strategy.index("            case MainObjectiveType.Quest:", start)
 generated = [
-    "using Orbit.Entities; using Orbit.Navigation; using Orbit.Systems; using UnityEngine; using EFT.Interactive;",
+    "using Orbit.Entities; using Orbit.Interop; using Orbit.Navigation; using Orbit.Systems; using UnityEngine; using EFT.Interactive;",
     "namespace Orbit.Systems { public partial class WaypointSystem {",
     method(routing, "    internal Waypoint TryGetOwnKillCorpseForAgent("),
     method(routing, "    internal Waypoint TryGetNextOwnKillCorpseForAgent("),

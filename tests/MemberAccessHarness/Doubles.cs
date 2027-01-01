@@ -4,7 +4,7 @@ namespace UnityEngine {
  public record struct Vector2Int(int x,int y){public static Vector2Int operator +(Vector2Int a,Vector2Int b)=>new(a.x+b.x,a.y+b.y);}
  public partial record struct Vector3(float x,float y,float z){public float sqrMagnitude=>x*x+y*y+z*z;public static Vector3 operator -(Vector3 a,Vector3 b)=>new(a.x-b.x,a.y-b.y,a.z-b.z);}
  public static class Time{public static float time;public static int frameCount;}
- public static class Mathf{public static float Clamp01(float v)=>Math.Clamp(v,0,1);public static float Abs(float v)=>MathF.Abs(v);public static float Sqrt(float v)=>MathF.Sqrt(v);public static int Max(int a,int b)=>Math.Max(a,b);public static int CeilToInt(float v)=>(int)MathF.Ceiling(v);}
+ public static class Mathf{public static float Clamp01(float v)=>Math.Clamp(v,0,1);public static float Abs(float v)=>MathF.Abs(v);public static float Min(float a,float b)=>MathF.Min(a,b);public static float Max(float a,float b)=>MathF.Max(a,b);public static float Sqrt(float v)=>MathF.Sqrt(v);public static int Max(int a,int b)=>Math.Max(a,b);public static int CeilToInt(float v)=>(int)MathF.Ceiling(v);}
  public static class Random{public static int Range(int a,int b)=>a;public static Queue<float> Values=new();public static int Calls;public static float value{get{Calls++;return Values.Count>0?Values.Dequeue():.99f;}}}
 }
 namespace EFT.Interactive {
@@ -14,13 +14,13 @@ namespace EFT.Interactive {
 }
 namespace Orbit.Navigation {
  public enum WaypointCategory{ContainerLoot,LooseLoot,Corpse,Synthetic,Quest,Exfil}
- public class Waypoint{public EFT.Interactive.Door VoronLootDoor; public string Name="loot";public int Id;public Vector3 Position;public float RadiusSqr=1;public WaypointCategory Category=WaypointCategory.LooseLoot;public List<EFT.Interactive.Door> LockedDoorsOnPath=new();public object Target;public override string ToString()=>"Waypoint("+Id+")";}
+ public class Waypoint{public EFT.Interactive.Door VoronLootDoor; public string Name="loot";public int Id;public Vector3 Position;public float RadiusSqr=1;public WaypointCategory Category=WaypointCategory.LooseLoot;public List<EFT.Interactive.Door> LockedDoorsOnPath=new();public object Target;public bool IsStandSpot;public override string ToString()=>"Waypoint("+Id+")";}
 }
 namespace Orbit.Entities {
  public class Entity{}
  public enum PersonalityArchetype{Timmy,Other}
  public class Personality{public float LockedDoorUnlockProba=.45f;}
- public class Squad:Entity{public Objective Objective=new();public List<Agent> Members=new();public Agent Leader=new();public int Id=1; public bool ExtractRequested;public Waypoint NearestExfilCached;public bool Pmc=true,Main;public PersonalityArchetype Archetype=PersonalityArchetype.Other;public Personality Personality=new();public HashSet<int> FailedDoorUnlockIds=new(),ForceUnlockDoorIds=new(),CompletedPoiIds=new();public List<EFT.Interactive.Door> OpenCarverDoors=new();public Vector2Int? LastLootCell;public Dictionary<Vector2Int,float> LootCellCooldowns=new();public Dictionary<int,float> RecentlyVisitedPoiCooldowns=new();}
+ public class Squad:Entity{internal readonly Orbit.Interop.SquadAvoidState Avoid=new();public Objective Objective=new();public List<Agent> Members=new();public Agent Leader=new();public int Id=1; public bool ExtractRequested;public Waypoint NearestExfilCached;public bool Pmc=true,Main;public PersonalityArchetype Archetype=PersonalityArchetype.Other;public Personality Personality=new();public HashSet<int> FailedDoorUnlockIds=new(),ForceUnlockDoorIds=new(),CompletedPoiIds=new();public List<EFT.Interactive.Door> OpenCarverDoors=new();public Vector2Int? LastLootCell;public Dictionary<Vector2Int,float> LootCellCooldowns=new();public Dictionary<int,float> RecentlyVisitedPoiCooldowns=new();}
  public enum ObjectiveStatus{None,Moving,Looting,Finished,Failed}
  public class Objective{public Waypoint Location;public ObjectiveStatus Status;public bool RepickRequested;}
  public class TestStuckState { public DetourHistory Recovery = new(); }
@@ -28,8 +28,11 @@ namespace Orbit.Entities {
   public Vector3? FailedAt;
   public bool HasFailedDetour(Vector3 position) => FailedAt is Vector3 failed && (position-failed).sqrMagnitude < 1;
  }
- public class Agent{public TestStuckState Stuck=new();public Orbit.Navigation.MemberWaypointRejections AccessRejectedPoiIds=new();public int Id;public bool SoloExtractRequested;public Vector3 Position=>Bot.Position;public EFT.Player Player=new();public bool IsActive=true,IsDormant;public Objective Objective=new();public EFT.BotOwner Bot=new();public Squad Squad;public HashSet<int> ValueSkippedPoiIds=new();}
+ public class Agent{public string ProfileId=>Bot.ProfileId;internal readonly Orbit.Interop.AgentAvoidState Avoid=new();public TestStuckState Stuck=new();public Orbit.Navigation.MemberWaypointRejections AccessRejectedPoiIds=new();public int Id;public bool SoloExtractRequested;public Vector3 Position=>Bot.Position;public EFT.Player Player=new();public bool IsActive=true,IsDormant;public Objective Objective=new();public EFT.BotOwner Bot=new();public Squad Squad;public HashSet<int> ValueSkippedPoiIds=new();}
 }
+namespace Orbit.Interop{public static class InkBridge{public static Dictionary<string,float[]> Areas=new();public static int AvoidAreaStride=>6;
+ public static int CopyAvoidAreas(string id,float[] buffer){if(!Areas.TryGetValue(id,out var a))return 0;for(var i=0;i<a.Length/5;i++){System.Array.Copy(a,i*5,buffer,i*6,5);buffer[i*6+5]=6f;}return a.Length/5;}}}
+namespace Orbit.Interop{internal static class AvoidWalk{internal static UnityEngine.Vector3? Exit(Orbit.Entities.Agent agent,out int key){key=-1;return null;}}}
 namespace Orbit.Sain{public static class PersonalityFallback{public const float LockedDoorUnlockProba=.45f;}}
 namespace Orbit.Tasks{public static class QuestObjectiveRecovery{public static void Retire(Squad s,Waypoint p,string reason){}}}
 namespace Orbit.Systems {
@@ -83,4 +86,6 @@ namespace Orbit.Systems {
  }
 }
 
-namespace EFT {public class Health {public bool IsAlive=true;}public class Player {public Health HealthController=new();}public enum WildSpawnType {Pmc,Scav} public class BotOwner{public bool IsDead;public Vector3 Position;public Profile Profile=new();} public class Profile{public Info Info=new();}public class Info{public Settings Settings=new();}public class Settings{public WildSpawnType Role=WildSpawnType.Pmc;} public static class Roles{public static bool IsPMC(this WildSpawnType r)=>r==WildSpawnType.Pmc;}}
+namespace EFT {public class Health {public bool IsAlive=true;}public class Player {public Health HealthController=new();}public enum WildSpawnType {Pmc,Scav} public class BotOwner{public bool IsDead;public string ProfileId="bot";public Vector3 Position;public Profile Profile=new();} public class Profile{public Info Info=new();}public class Info{public Settings Settings=new();}public class Settings{public WildSpawnType Role=WildSpawnType.Pmc;} public static class Roles{public static bool IsPMC(this WildSpawnType r)=>r==WildSpawnType.Pmc;}}
+
+namespace Orbit.Navigation { public struct CoverPoint { } }

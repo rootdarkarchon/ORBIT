@@ -86,7 +86,7 @@ namespace Orbit.Systems
     {
         public int Routes;
         public Vector3 Target;
-        public void MoveToByPath(Agent agent, Vector3 target)
+        public void MoveToByPath(Agent agent, Vector3 target, bool errand = false)
         { Routes++; Target = target; agent.Movement.PathRevision++; agent.Movement.Status = MovementStatus.Moving; }
         public static void StopForPatrolSurgery(Agent agent)
         { agent.Movement.PathRevision++; agent.Movement.Status = MovementStatus.Stopped; }

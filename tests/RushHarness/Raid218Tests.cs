@@ -1,4 +1,3 @@
-using System.Text.Json;
 using EFT.Interactive;
 using Orbit.Entities;
 using Orbit.Helpers;
@@ -12,18 +11,15 @@ internal static class Raid218Tests
 {
     internal static void Run(Action<bool,string> check)
     {
-        using var native=JsonDocument.Parse(File.ReadAllText("work/raid218-marked/native-marked-room.json"));
-        using var loot=JsonDocument.Parse(File.ReadAllText("work/raid218-marked/loose_loot.json"));
-        Vector3 V(JsonElement p)=>new(p.GetProperty("x").GetSingle(),p.GetProperty("y").GetSingle(),p.GetProperty("z").GetSingle());
-        SpatialAudioRoom Room(JsonElement p)
-        {
-            var data=p.GetProperty("data");var bounds=data.GetProperty("_bounds");
-            return new(){name=p.GetProperty("room").GetString(),RoomSize=data.GetProperty("_roomSize").GetSingle(),Bounds=new(V(bounds.GetProperty("m_Center")),V(bounds.GetProperty("m_Extent"))*2)};
-        }
-        var hallway=Room(native.RootElement[1]);var room=Room(native.RootElement[2]);
+        // Stand-in for the recorded room of raid 218, whose dump was not kept: the entry seed lies in the hallway, the
+        // marked room beside it holds 13 loose items.
+        SpatialAudioRoom Room(string name,Vector3 centre,Vector3 size)
+            =>new(){name=name,RoomSize=size.x*size.y*size.z,Bounds=new(centre,size)};
+        var hallway=Room("Hallway",new(178.5f,6.5f,183.5f),new(5,3,5));var room=Room("Marked",new(183,6.5f,183.5f),new(4,3,5));
         var scope=new MarkedRoomScope(new(179.751f,6.011f,183.366f),6,room);
-        var points=loot.RootElement.EnumerateArray().Where(p=>p.GetProperty("inContainer").GetInt32()==0&&scope.Contains(V(p))).Select(p=>(Pos:V(p),Name:p.GetProperty("itemName").GetString())).ToList();
-        check(points.Count==13,"all 13 recorded loose items lie inside the native marked room");
+        var points=Enumerable.Range(0,13).Select(i=>(Pos:new Vector3(181.6f+.5f*(i%5),6,182+1.2f*(i/5)),Name:"item "+i))
+            .Where(p=>scope.Contains(p.Pos)).ToList();
+        check(points.Count==13,"all 13 loose items lie inside the marked room");
         check(!scope.Contains(new(179.751f,6.011f,183.366f)),"old entry seed was in hallway");
         check(scope.Contains(scope.Center)&&scope.Center.x>181.3f,"entry relocated to actual interior");
         check(!scope.Contains(new(179.358475f,-.10155f,180.37535f)),"raid218 condensed milk downstairs excluded");
@@ -32,7 +28,7 @@ internal static class Raid218Tests
         check(!scope.ContainsPath([scope.Center,new(184,0,183),points[0].Pos]),"route changing floors rejected");
         room.Colliders=[new(){center=room.Bounds.center,size=room.Bounds.size}];
         var precise=new MarkedRoomScope(new(179.751f,6.011f,183.366f),6,room);
-        foreach(var p in points)check(precise.Contains(p.Pos),"native volume contains recorded "+p.Name);
+        foreach(var p in points)check(precise.Contains(p.Pos),"native volume contains "+p.Name);
 
         (Squad s,WaypointSystem w,MainObjective m,List<Waypoint> items) Setup()
         {

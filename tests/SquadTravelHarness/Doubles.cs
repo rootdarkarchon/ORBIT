@@ -51,9 +51,10 @@ namespace UnityEngine
         public static int CeilToInt(float v) => (int)MathF.Ceiling(v);
         public static int Clamp(int value, int min, int max) => Math.Clamp(value, min, max);
         public static float Clamp01(float v) => Math.Clamp(v, 0, 1);
+        public static float MoveTowards(float a, float b, float step) => MathF.Abs(b - a) <= step ? b : a + MathF.Sign(b - a) * step;
     }
     public static class Random { public static float Range(float a, float b) => (a + b) * .5f; }
-    public static class Time { public static float time; public static int frameCount; }
+    public static class Time { public static float time, deltaTime; public static int frameCount; }
     public enum QueryTriggerInteraction { Ignore }
     public struct RaycastHit { }
     public static class Physics
@@ -72,7 +73,7 @@ namespace UnityEngine.AI
     {
         public const int AllAreas = -1;
         public static int Samples, Rays;
-        public static float Width = 99, Floor;
+        public static float Width = 99, Floor, RightWall = float.MaxValue;
         public static bool Disconnected, Missing;
 #if !SPT5
         public static bool Raycast(Vector3 from, Vector3 to, out NavMeshHit hit, int area)
@@ -91,9 +92,12 @@ namespace UnityEngine.AI
             hit = new() { position = p + Vector3.up * Floor };
             return !Missing && (!rayStep || (!Disconnected && MathF.Abs(p.x) <= Width));
         }
+        public static bool Raycast(Vector3 a, Vector3 b, out NavMeshHit hit, int area)
+        { Rays++; hit = default; return Disconnected || MathF.Abs(b.x) > Width || b.x > RightWall; }
     }
 }
 public static class LayersMaskController { public const int HighPolyWithTerrainMask = 1, DoorLayer = 4; }
+public class BotHeadData { public enum EHeadState { Disabled, Patrol, EnemyVisibility } public EHeadState State; }
 namespace Orbit.Tasks.Actions { public class GotoObjectiveAction { } public class GuardAction { } }
 namespace Orbit.Entities
 {
@@ -101,7 +105,11 @@ namespace Orbit.Entities
     public class Objective { public ObjectiveStatus Status; }
     public enum MovementStatus { Moving, Stopped, Failed }
     public enum LookType { Position, Direction }
-    public class Look { public Vector3? Target; public LookType Type; }
+    public class Look { public Vector3? Target; public LookType Type; internal readonly LookAroundState Around = new(); }
+    public enum SoftStuckStatus { None, Vaulting }
+    public class SoftStuck { public SoftStuckStatus Status; }
+    public class Stuck { public SoftStuck Soft = new(); }
+    public class Rush { public bool Owns(Agent agent) => true; }
     public class Travel { public bool Paused; }
     public class Movement
     {
@@ -116,7 +124,7 @@ namespace Orbit.Entities
         public Travel Travel;
         public float DoorInteractHoldUntil = -1;
     }
-    public class Squad { public int Id = 4; public List<Agent> Members = new(); public int Size => Members.Count; }
+    public class Squad { public int Id = 4; public Rush Rush; public List<Agent> Members = new(); public int Size => Members.Count; }
     public class Memory { public bool IsUnderFire; public object GoalEnemy; }
     public class Medicine { public bool Using; }
     public class DoorOpener { public bool Interacting; }
@@ -126,16 +134,29 @@ namespace Orbit.Entities
     {
         public int Calls;
         public Vector3 Direction;
-        public void LookToDirection(Vector3 direction, float speed) { Direction = direction; Calls++; }
-        public void LookToPoint(Vector3 point, float speed) { Direction = point; Calls++; }
+        public EFT.EBotSteering SteeringMode;
+        public Vector3 LookDirection = new(1, 1, 1);
+        /// <summary>Stands in for BotOwner.FixedUpdate: Direction mode applies the commanded direction to the live look vector.</summary>
+        public void Tick() { if (SteeringMode == EFT.EBotSteering.Direction) LookDirection = Direction; }
+        public void LookToDirection(Vector3 direction, float speed) { Direction = direction; SteeringMode = EFT.EBotSteering.Direction; Calls++; }
+        public void LookToPoint(Vector3 point, float speed) { Direction = point; SteeringMode = EFT.EBotSteering.ToCustomPoint; Calls++; }
+        public void LookToMovingDirection() { SteeringMode = EFT.EBotSteering.ToMovingDirection; Calls++; }
     }
     public class Bot
     {
         public Memory Memory = new(); public Medicine Medecine = new(); public DoorOpener DoorOpener = new();
         public AiData AIData = new(); public Profile Profile = new(); public Steering Steering = new();
+        public BotHeadData HeadData = new();
     }
     public class Physical { public bool Sprinting; }
-    public class Player { public Vector3 Velocity; public Physical Physical = new(); }
+    public class Player
+    {
+        public Vector3 Velocity; public Physical Physical = new(); public Vector2 Rotation;
+        public Vector3 HeadRotation;
+        /// <summary>Player.Look as far as the head's yaw goes: subtracts from it, clamped to the free-look limit.</summary>
+        public void Look(float deltaLookY, float deltaLookX, bool withReturn = true)
+            => HeadRotation.y = Math.Clamp(HeadRotation.y - deltaLookY, -40f, 40f);
+    }
     public class Assignment { public object Task = new Orbit.Tasks.Actions.GotoObjectiveAction(); }
     public class Agent
     {
@@ -145,10 +166,16 @@ namespace Orbit.Entities
         public Vector3 Position = new(0, 0, 20); public Bot Bot = new(); public Player Player = new();
         public Assignment TaskAssignment = new();
         public Objective Objective = new();
+        public Stuck Stuck = new();
     }
 }
 namespace Orbit.Helpers
 {
+    public static class ServerConfig
+    {
+        public sealed class GeneralSection { public bool PatrolLookAround; }
+        public static readonly GeneralSection General = new();
+    }
     public static class PathHelper
     {
         public static Vector3 CalcForwardPoint(Vector3[] path, Vector3 position, int corner, float distance) => path[corner];
@@ -171,4 +198,8 @@ namespace Orbit.Helpers
     {
         internal static IDisposable Measure(TransitionPhase phase) => null;
     }
+}
+namespace EFT
+{
+    public enum EBotSteering { ToDestPoint, ToMovingDirection, ToCustomPoint, Direction }
 }

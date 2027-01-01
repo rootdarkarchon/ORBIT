@@ -94,6 +94,7 @@ namespace Orbit.Entities
         public int PathRevision;
         public float DoorInteractHoldUntil;
         public MovementStatus Status;
+        internal bool BuddyWait;
     }
     public class Look { public UnityEngine.Vector3? Target;public LookType Type; }
     public class Resettable { public void Reset(){} public void Suspend(){} }

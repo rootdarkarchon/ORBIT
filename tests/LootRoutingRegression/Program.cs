@@ -60,6 +60,11 @@ Check(world.ReservedForFullLootSweep(squad, near) && !world.ReservedForFullLootS
 strategy.Tick(squad,main,10);
 Check(world.CoverageRolls == 0 && WaypointSystem.EngagedLootSweep(squad) == main, "full search starts once without a coverage roll");
 Check(world.FindSweepPoint(squad,main.CellCoords,leader) == near, "loose loot at the bot's feet is eligible");
+Orbit.Interop.AvoidAreas.Refused = point => point == near;
+Check(world.FindSweepPoint(squad,main.CellCoords,leader) != near && world.SweepPointOutstanding(squad,near),
+    "an avoided point is not offered to a member and stays on the sweep");
+Check(world.FindNearbySweepTarget(near.Position,leader,12) != near, "nor is it chained to");
+Orbit.Interop.AvoidAreas.Refused = null;
 squad.CompletedPoiIds.Add(near.Id);
 Check(world.FindSweepPoint(squad,main.CellCoords,leader) == far, "far corner and different floor stay eligible");
 Check(world.FindSweepPoint(squad,main.CellCoords,leader,[far.Id]) == null, "another member's destination is reserved");
@@ -74,6 +79,12 @@ squad.CombatCallerMemberIdx = -1;
 world._claims.Clear();
 strategy.Tick(squad,main,940);
 Check(!main.LootValueInterrupted && world.FindSweepPoint(squad,main.CellCoords)==far, "available target resumes after combat");
+var engaged = main.LootValueElapsedEngaged;
+Orbit.Interop.AvoidAreas.StubWaiting = true;
+strategy.Tick(squad,main,945);
+Check(main.LootValueInterrupted && main.LootValueElapsedEngaged == engaged, "waiting outside an avoided area spends none of the area's time");
+Orbit.Interop.AvoidAreas.StubWaiting = false;
+strategy.Tick(squad,main,940);
 leader.ValueSkippedPoiIds.Add(far.Id);
 Check(world.SweepPointOutstanding(squad,far), "one member's value threshold does not retire the squad's target");
 squad.Members[1].AccessRejectedPoiIds.Add(far.Id);

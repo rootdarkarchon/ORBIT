@@ -59,7 +59,7 @@ namespace Orbit.Entities
 #if SPT5
         internal readonly Orbit.Systems.TravelProgressWatch TravelProgress = new();
 #endif
-        internal readonly LocalEscapeSearch LocalEscape=new();public bool IdleRescueIntent;public bool IdleRescueNotStranded;public float IdleRescueLastObservedAt=-1;public float AvoidPinnedAt=-1f;
+        internal readonly LocalEscapeSearch LocalEscape=new();public bool IdleRescueIntent;public UnityEngine.Vector3? RescueHeldAt;public bool IdleRescueNotStranded;public float IdleRescueLastObservedAt=-1;public float AvoidPinnedAt=-1f;
         public HardStuck Hard=new();public SoftStuck Soft=new();public int GhostInvalidPathStreak;
         internal readonly OrbitMovementRecovery Recovery=new();
         public Vector3 IdleRescueAnchor;public float IdleRescueSince=-1,IdleRescueLastMovingAt=-1;
@@ -90,7 +90,8 @@ namespace Orbit.Systems
         private static bool IsNativeTraversal(Player player) => player.MovementContext.InNativeTraversal;
         internal bool LogStuckProbe(Agent agent, string source = "repath") => true;
         private readonly WaypointSystem _waypointSystem=new();
-        private bool IsPathComplete(Vector3 a,Vector3 b)=>NavMesh.CalculatePath(a,b,NavMesh.AllAreas,_rescuePath)&&_rescuePath.status==NavMeshPathStatus.PathComplete;
+        private bool IsPathComplete(Vector3 a,Vector3 b){var ok=NavMesh.CalculatePath(a,b,NavMesh.AllAreas,_rescuePath);_rescueStatus=_rescuePath.status;_rescueQueries=1;return ok&&_rescueStatus==NavMeshPathStatus.PathComplete;}
+        private NavMeshPathStatus _rescueStatus;private int _rescueQueries;
         private readonly NavMeshPath _rescuePath=new();
         private bool IsPathCompleteForAgent(Agent agent,Vector3 a,Vector3 b)=>IsPathComplete(a,b)&&!agent.Stuck.Recovery.Avoid.Touches(_rescuePath.corners,out _);
         private readonly List<Player> _humanPlayers=new();

@@ -105,6 +105,37 @@ Check(follower.Bot.Steering.Calls == calls, "inactive bot receives no steering c
 follower.IsActive = true; follower.Look.Target = new(8, 2, 8); LookSystem.Update([follower]);
 Check(follower.Bot.Steering.Calls == calls && follower.Look.Target.Value.x == 8, "interaction look is not overwritten");
 
+// An agent with neither path nor look target must never stay on BotSteering's default ToDestPoint mode (its _lookDirection starts at Vector3.one).
+group = Group(); follower = group[1]; follower.Movement.Path = null; follower.Player.Rotation = new(90, -35);
+LookSystem.Update([follower]);
+Check(follower.Bot.Steering.SteeringMode == EFT.EBotSteering.Direction && follower.Bot.Steering.Calls == 1, "idle agent leaves the default steering mode");
+Check(Near(follower.Bot.Steering.Direction, new(1, 0, 0)), "idle agent looks level along its current yaw");
+follower.Bot.Steering.Tick(); LookSystem.Update([follower]);
+Check(follower.Bot.Steering.Calls == 1, "a level look is issued once, not every frame");
+// A default (1,1,1) live look is repaired whatever mode holds it, but a legitimately level look in any mode is left alone.
+foreach (var mode in new[] { EFT.EBotSteering.Direction, EFT.EBotSteering.ToMovingDirection, EFT.EBotSteering.ToDestPoint })
+{
+    follower = Group()[1]; follower.Movement.Path = null; follower.Player.Rotation = new(90, -35);
+    follower.Bot.Steering.SteeringMode = mode;
+    LookSystem.Update([follower]);
+    Check(follower.Bot.Steering.Calls == 1 && follower.Bot.Steering.SteeringMode == EFT.EBotSteering.Direction && Near(follower.Bot.Steering.Direction, new(1, 0, 0)),
+        $"stale default look held by {mode} is repaired level");
+    follower.Bot.Steering.SteeringMode = mode; follower.Bot.Steering.LookDirection = new(0, 0, 1); follower.Bot.Steering.Calls = 0;
+    LookSystem.Update([follower]);
+    Check(follower.Bot.Steering.Calls == 0, $"a level look held by {mode} is not touched");
+}
+follower = Group()[1]; follower.Movement.Path = null; follower.Bot.Steering.SteeringMode = EFT.EBotSteering.ToCustomPoint;
+LookSystem.Update([follower]);
+Check(follower.Bot.Steering.Calls == 0, "a point look recomputes its own vector and is left alone");
+follower = Group()[1]; follower.Movement.Path = [new(0, 0, 20), new(5, 0, 20)]; follower.Position = new(0, 0, 20);
+follower.Movement.CurrentCorner = 0; follower.Bot.Steering.SteeringMode = EFT.EBotSteering.ToMovingDirection; follower.Player.Rotation = new(90, 0);
+LookSystem.Update([follower]);
+Check(follower.Bot.Steering.SteeringMode == EFT.EBotSteering.Direction && Near(follower.Bot.Steering.Direction, new(1, 0, 0)), "a zero look-ahead is never normalised into Direction mode");
+follower = Group()[1]; follower.Movement.Path = null; follower.IsDormant = true; LookSystem.Update([follower]);
+Check(follower.Bot.Steering.Calls == 0, "dormant idle agent receives no steering commands");
+follower = Group()[1]; follower.Movement.Path = null; follower.IsActive = false; LookSystem.Update([follower]);
+Check(follower.Bot.Steering.Calls == 0, "agent outside ORBIT's layer is left to the layer that drives it");
+
 group = Group(); follower = group[1]; Prepare(follower, sprint: true);
 Check(!SquadTravel.TryLook(follower, out _), "sprint request keeps forward vision");
 Prepare(follower); follower.Player.Physical.Sprinting = true;
@@ -218,4 +249,6 @@ group[0].Position = follower.Position; group[0].IsDormant = true; Time.time += 2
 Check(!follower.Movement.Spacing.TryStep(follower, follower.Squad.Members, Time.time, out _), "ghost has no physical body to avoid");
 follower.Objective.Status = ObjectiveStatus.Looting;
 Check(!BodySpacing.CanYield(follower), "active looter holds its interaction point");
+// patrol_look_around: everything above ran with the setting off.
+LookAroundChecks.Run(Check);
 Console.WriteLine($"PASS {checks} squad travel checks: production steering/look, corridor geometry, handoff, backwards input, probe budget and allocation/log limits. Unity animation remains a raid check.");

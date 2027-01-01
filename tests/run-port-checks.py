@@ -33,6 +33,9 @@ CASES = {
     "LootProgressHarness": [()],
     "MemberAccessHarness": [()],
     "SpawnContactHarness": [()],
+    "AvoidedAreaHarness": [()],
+    "AvoidedWayHarness": [()],
+    "JumpSightHarness": [()],
 }
 
 
@@ -76,7 +79,7 @@ def prepare_tree(root, version):
                 path.write_text(select_source(source, version), encoding="utf-8")
     tests = root / "tests"
     tests.mkdir()
-    for name in ("Directory.Build.props", "HarnessPaths.cs"):
+    for name in ("Directory.Build.props", "HarnessPaths.cs", "AvoidStubs.cs", "JumpSightStubs.cs"):
         shutil.copy2(ROOT / "tests" / name, tests)
     for name in (*CASES, "PortDoubles"):
         shutil.copytree(ROOT / "tests" / name, tests / name, ignore=ignore)

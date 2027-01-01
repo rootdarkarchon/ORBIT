@@ -75,6 +75,7 @@ namespace Orbit.Entities
         public ulong HeldCorners;
         internal bool RailGateRealigned;
 #endif
+        public bool Errand;
         internal readonly Systems.MovementFailureHistory Failures = new();
     }
     public partial class Bot { public CombatMemory Memory = new(); public TestMover Mover = new(); }
