@@ -12,6 +12,16 @@
                      Tooltip="ON (default): when a squadmate takes fire, the others break off and converge to support (ORBIT routes them in, SAIN fights). OFF: everyone fights their own fight." />
     </SettingsCard>
 
+    <SettingsCard Title="Patrol behaviour" OnReset="ResetPage">
+        <OrbitSwitch @bind-Value="Cfg.General.PatrolLookAround" Label="Patrols look around"
+                     Tooltip="ON (default): a walking bot on patrol turns its head to the sides while its body keeps to the way, and a waiting one looks around, as players do. The game's own aim and sight follow the body, so a walking head glance only shows; an AI that sees through the head (INK from 0.53.0) also sees more by it. OFF: they look along their path; squads keep their watch sectors." />
+    </SettingsCard>
+
+    <SettingsCard Title="Body jumps" OnReset="ResetPage">
+        <OrbitSwitch @bind-Value="Cfg.General.NoVisibleJumps" Label="No jumps in sight"
+                     Tooltip="ON (default): Neither ORBIT's rescues of stranded bots nor the game's jump of a bot that finds no way moves a body where you could see it (your own line of sight, the screen of your freecam or spectated view, or within 10 m); ORBIT also never moves one INK or a fight has. Falls and the short hop out of a wedge happen as before. Both are written to the log (NO WAY). OFF: ORBIT rescues and the game jumps as before." />
+    </SettingsCard>
+
     <SettingsCard Title="Client-side settings"
                   Subtitle="Log levels, quiet logging and performance logging stay in the in-game F12 menu: they are per-machine concerns, not bot behaviour.">
     </SettingsCard>
@@ -23,5 +33,7 @@
     {
         var d = new OrbitServerConfig();
         Cfg.General.SquadRally = d.General.SquadRally;
+        Cfg.General.PatrolLookAround = d.General.PatrolLookAround;
+        Cfg.General.NoVisibleJumps = d.General.NoVisibleJumps;
     }
 }

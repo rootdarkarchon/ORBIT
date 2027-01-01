@@ -2,6 +2,23 @@
 
 Changes on top of ORBIT 4.0.0-rc3 so it runs next to INK without SAIN.
 
+## Patrols look around
+
+- Bots on patrol no longer stare down their path. On the way they turn their head to one side or the other, as a player does with free look, while the body keeps to the way at the same speed. Waiting, they look around with the whole body, quicker and wider, also behind them. In a squad each follower leans to his own flank, the point man keeps to the front, and mates beside each other don't look the same way at once. They avoid glancing into a wall next to them.
+- They keep their eyes ahead while sprinting or about to, at doors, on stairs and in narrow ways. Loot, rushes, sniper spots, guard posts and combat are unaffected.
+- The game's own aim and sight follow the body, so a head glance shows but by itself sees nothing more; INK sees through the head from 0.53.0.
+- While this is on, the game's own random head turning is off for a patrolling bot, so the two don't fight over the head. The game still turns the head at an enemy it sees.
+- On by default. **General > Patrols look around** turns it off: bots look along their path again and squads keep their watch sectors.
+
+## No jumps in sight
+
+- ORBIT's own rescues of stranded bots no longer move a body where you could see it, and never one INK or a fight has.
+- For your own body a clear line counts, whichever way you face. The freecam and the view of a bot you spectate, also after your own death, count only for what is on screen. Within 10 m nothing is moved.
+- A body that falls, sinks through the floor or ends up off the mesh is put back as before, and the short hop that frees a wedged bot happens as before.
+- The jump the game itself makes when a bot finds no way follows the same sight rule: a bot someone could see stays where it is and jumps only once nobody is looking. An item it cannot reach is given up. A body off the mesh with nothing under it is put back whoever looks.
+- The log has `NO WAY` lines: every jump by the game, made or refused, with who, where, why and whether someone could see it, and for ORBIT's rescues the first time one is held back and the move itself.
+- On by default. **General > No jumps in sight** turns the rule off.
+
 ## Running with INK
 
 - SAIN stays optional on SPT 5.0. SPT 4.1 still needs SAIN, so this part does nothing there.

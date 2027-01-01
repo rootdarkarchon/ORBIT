@@ -78,6 +78,7 @@ public class Look
 {
     public Vector3? Target = null;
     public LookType Type = LookType.Position;
+    internal readonly Orbit.Systems.LookAroundState Around = new();
 }
 
 // ── Movement ──────────────────────────────────────────────────────────
@@ -280,6 +281,7 @@ public class Stuck
     // SPT 5.0 [2026-12-17]: last time the bot was boxed in at its own avoided place (AVOID PINNED); -1 = never
     public float AvoidPinnedAt = -1f;
 #endif
+    internal Vector3? RescueHeldAt; // where a held-back rescue was last logged
     internal readonly Orbit.Systems.LocalEscapeSearch LocalEscape = new();
 
     // Spawn-island rescue: keys off being parked near spawn while unable to path to any other agent, since such a
