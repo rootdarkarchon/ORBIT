@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using Orbit.Entities;
+using Orbit.Interop;
 using Orbit.Navigation;
 using UnityEngine;
 
@@ -135,6 +136,13 @@ public partial class WaypointSystem
             bool open=true;
             foreach(var door in pick.LockedDoorsOnPath)if(door!=null&&door.DoorState==EFT.Interactive.EDoorState.Locked){open=false;break;}
             if(open)member.AccessRejectedPoiIds.DoorOpened(pick.Id);
+        }
+        // Refused, not inaccessible: ask for another goal and note nothing.
+        if (squad != null && AvoidAreas.Refuses(squad, pick))
+        {
+            CancelMemberAccess(member);
+            RejectMemberAnchor(squad, pick);
+            return false;
         }
         if (MemberRejected(member, pick))
         {

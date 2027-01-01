@@ -18,7 +18,7 @@ public partial class MovementSystem
             && agent.Bot.Memory != null && !agent.Bot.Memory.HaveEnemy && !agent.Bot.Memory.IsUnderFire
             && agent.Bot.Memory.GoalEnemy == null && Time.time - agent.LastHpDropTime >= 5f
             && agent.Squad != null && agent.Squad.CombatCallerMemberIdx < 0 && Time.time >= agent.Squad.GhostFightUntil
-            && Time.time >= agent.Movement.DoorInteractHoldUntil && agent.Movement.Travel?.Paused != true
+            && Time.time >= agent.Movement.DoorInteractHoldUntil && !IsTravelPaused(agent)
             && !GhostBodyTransition.Busy(agent.Player);
 
     private bool TryEnterSniperPost(Agent agent, Vector3 post, MainObjective main)

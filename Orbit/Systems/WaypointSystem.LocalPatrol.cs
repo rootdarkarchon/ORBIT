@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using EFT;
 using Orbit.Entities;
 using Orbit.Helpers;
+using Orbit.Interop;
 using Orbit.Navigation;
 #if SPT5
 using Orbit.Zones;
@@ -81,6 +82,7 @@ public partial class WaypointSystem
             var doors = CollectNearbyLockedDoors(search.Origin, ScavPatrol.MaxRouteLength + 2f);
             if (doors != null && doors.Exists(door => LockedDoorPath.Crosses(door, corners))) continue;
             var target = CreateVirtualWaypoint(hit.position, ScavPatrol.Tag);
+            if (AvoidAreas.Refuses(search.Squad, target)) continue;
             var floor = ZoneFloorForCell(search.Squad, WorldToCell(hit.position));
             if (!MatchesDestinationFloor(floor, target))
             {

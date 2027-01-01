@@ -17,6 +17,7 @@ public class Squad(int id, float[] taskScores, int targetMembersCount) : Entity(
     public readonly SquadObjective Objective = new();
     internal bool PendingDispatchCompletedCurrent;
     internal readonly Orbit.Systems.TravelHold TravelHold = new();
+    internal readonly Orbit.Interop.SquadAvoidState Avoid = new();
     internal readonly Orbit.Systems.CorpseEscort CorpseEscort = new();
     internal readonly Orbit.Systems.BossRushLoot BossLoot = new();
     internal readonly Orbit.Systems.CampPlan Camp = new();
@@ -286,6 +287,13 @@ public class Squad(int id, float[] taskScores, int targetMembersCount) : Entity(
     /// supporter every tick for the whole fight.
     /// </summary>
     public Waypoint CombatCallerWaypoint;
+
+    /// <summary>
+    /// True once a member held for an INK-held squadmate (<see cref="Agent.InkHoldWaypoint"/>). Cleared on the first
+    /// dispatch with no living INK-held member, when every active member drops its stored per-member objective and
+    /// re-aligns to the squad objective.
+    /// </summary>
+    /// <summary>When the strategy last read which members INK holds, 0 before the first time.</summary>
 
     /// <summary>
     /// ProfileId of a squad member who just died WITH meaningful loot — the surviving members should

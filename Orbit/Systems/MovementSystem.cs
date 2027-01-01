@@ -5,6 +5,7 @@ using EFT;
 using EFT.Interactive;
 using Orbit.Entities;
 using Orbit.Helpers;
+using Orbit.Interop;
 using Orbit.Navigation;
 using UnityEngine;
 using UnityEngine.AI;
@@ -123,7 +124,9 @@ public partial class MovementSystem
                 ObserveAwakeRecovery(agent, CanRecoverAirborneFall(agent.Player));
                 continue;
             }
-            if (agent.GrenadeInterruptions?.Waiting(agent.Movement.PathRevision, Time.time) == true)
+            RejudgeForAreas(agent);
+            var waitsForArea = AvoidWalk.Waiting(agent);
+            if (waitsForArea || agent.GrenadeInterruptions?.Waiting(agent.Movement.PathRevision, Time.time) == true)
             {
                 // A deliberate wait for a route must not arm an island rescue.
                 ObserveRescueProgress(agent, paused: true);
@@ -131,7 +134,7 @@ public partial class MovementSystem
                 agent.Stuck.IdleRescueIntent = false;
                 agent.Stuck.Recovery.Suspend();
                 agent.Stuck.TravelProgress.Reset();
-                StopAwakeInput(agent, "grenade-detour");
+                if (!agent.IsDormant) StopAwakeInput(agent, waitsForArea ? "avoided-area" : "grenade-detour");
                 continue;
             }
             if (HoldForDoorRecovery(agent)) continue;
@@ -272,7 +275,18 @@ public partial class MovementSystem
                     _moveJobs.Enqueue((agent, job, revision));
                     continue;
                 }
-                // After the grenade detour: the avoided-edge check judges the corners the bot will actually walk.
+                var avoided = ResolveAvoidedRoute(agent, job, revision);
+                if (avoided != AvoidedRoute.Walk)
+                {
+                    if (avoided == AvoidedRoute.Wait) _moveJobs.Enqueue((agent, job, revision));
+                    else
+                    {
+                        agent.Movement.Target = job.Target;
+                        ResetPath(agent, MovementStatus.Failed);
+                    }
+                    continue;
+                }
+                // After the detours: the avoided-edge check judges the corners the bot will actually walk.
                 if (!AvoidRescuedEdges(agent, job, out var defer))
                 {
                     if (defer) _moveJobs.Enqueue((agent, job, revision));
@@ -302,13 +316,14 @@ public partial class MovementSystem
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void MoveToByPath(
         Agent agent, Vector3 destination, float pose = 1f, float speed = 1f, bool prone = false, bool sprint = false,
-        MovementUrgency urgency = MovementUrgency.Medium, bool styledTravel = false)
+        MovementUrgency urgency = MovementUrgency.Medium, bool styledTravel = false, bool errand = false)
     {
         if (NavMesh.SamplePosition(destination, out var hit, TargetEps, NavMesh.AllAreas))
             destination = hit.position;
 
         // Set the target up-front so callers' "is the target current?" checks see the new value immediately.
         agent.Movement.Target = destination;
+        agent.Movement.Errand = errand;
         // Origin recovery can use a corner of the previous path. Scheduling supersedes older jobs;
         // clearing the path afterwards must retain the new request's revision.
         ScheduleMoveJob(agent, destination, styledTravel);
@@ -361,6 +376,7 @@ public partial class MovementSystem
             || (corners[corners.Length - 1] - destination).sqrMagnitude > 1f
             || agent.GrenadeInterruptions?.Armed(Time.time) == true || agent.Squad?.Rush?.Sniper?.IsPostShift(agent) == true
             || agent.Stuck.Recovery.Avoid.Active && agent.Stuck.Recovery.Avoid.Touches(corners, out _)
+            || !AvoidWalk.Walkable(agent, agent.Position, corners)
 #if SPT5
             || !physicalOrigin && NavMeshCompat.Raycast(agent.Position, corners[0], out _, NavMesh.AllAreas))
 #else
@@ -371,6 +387,7 @@ public partial class MovementSystem
         var job = new NavJob(corners[0], destination) { Path = corners, Status = NavMeshPathStatus.PathComplete };
         StartMovement(agent, job, continuing: true);
         if (job.Status == NavMeshPathStatus.PathInvalid) return false;
+        agent.Movement.Errand = false;
         agent.Movement.PathRevision++;
         agent.Movement.Retry = 0;
         ResetGait(agent, sprint: sprint);
@@ -1316,7 +1333,7 @@ public partial class MovementSystem
             // and BSG silently no-ops a second ExecuteInteraction call against an in-flight transition. The
             // DoorWatch diagnostic on Woods saw 3/3 interactions hit doors already in the Interacting
             // state, all 3 watch-timeouts at 3s with state still=Interacting. InteractingPlayer is NOT a guard: the game
-            // never clears it, so a Shut door a player once used keeps a user for the rest of the raid. A door is
+            // never clears it, so a Shut door a player once used keeps a user for the rest of the raid (raid 30). A door is
             // busy only while Interacting (IsHeldByPlayer tells a live user from a leaf nobody operates) or while a
             // multistep OperationInteraction owns it (its unlock runs on a Locked door, so the state alone does not show it).
             if (door.DoorState == EDoorState.Interacting)
@@ -1334,7 +1351,7 @@ public partial class MovementSystem
             // the door is within voxel range. See IsBotApproachingDoor for the rationale (the old
             // segment-intersection test missed ~80 % of doors in practice).
             // A soft-stuck bot pressed against a shut leaf on its path opens it without needing speed: the forward
-            // test can't see a door the bot is wedged on (observed: 221 s against a double-door leaf).
+            // test can't see a door the bot is wedged on (raid 15: 221 s against a double-door leaf).
             if (!IsBotApproachingDoor(agent, doorLink) && !WantsPassDoor(agent, doorLink) && !IsStuckAgainstDoor(agent, doorLink))
             {
                 if (IsNearOrStuckAtDoor(agent, door)) LogDoorSkip(agent, door, "not-approaching");
@@ -2082,15 +2099,15 @@ public partial class MovementSystem
             return;
         }
 #endif
+        var deferred = stuck.Recovery.TeleportCheckDeferred;
         var nearby = TryNearbyEscape(agent, target, out var landing);
-        if (nearby == EscapeResult.Pending) return;
+        var moved = false;
         if (nearby == EscapeResult.Found)
         {
 #if SPT5
             LogStuckProbe(agent, "idle-island");
 #endif
-            CompleteNearbyEscape(agent, landing);
-            return;
+            moved = CompleteNearbyEscape(agent, landing);
         }
         // All nearby same-floor and supported adjacent-floor candidates were checked before the
         // older, wider same-floor search is allowed to run. No target is abandoned by either path.
@@ -2114,7 +2131,7 @@ public partial class MovementSystem
         return IsRescueDestinationHidden(point);
     }
 
-    private bool IsRescueDestinationHidden(Vector3 point)
+    private bool IsRescueDestinationHidden(Vector3 point, bool bodyReturn = false)
     {
         foreach (var human in _humanPlayers)
         {
@@ -2263,7 +2280,7 @@ public partial class MovementSystem
                 ReportAnchorReturnBlocked(agent, trigger, "human-near-or-watching");
                 return;
             }
-            if (!IsRescueDestinationHidden(point))
+            if (!IsRescueDestinationHidden(point, bodyReturn: true))
             {
                 ReportAnchorReturnBlocked(agent, trigger, "destination-visible");
                 return;
@@ -2525,6 +2542,7 @@ public partial class MovementSystem
         var nearby = TryNearbyEscape(agent, target, out var localDest);
         if (nearby == EscapeResult.Exhausted) return false;
         var stuck = agent.Stuck;
+        var from = agent.Position;
         if (nearby == EscapeResult.Pending) stuck.SpawnIslandNextProbeAt = Time.time + .25f;
 #if SPT5
         else if (LogStuckProbe(agent, "spawn-island") && CompleteNearbyEscape(agent, localDest, resume: false))
@@ -2746,7 +2764,7 @@ public partial class MovementSystem
             switch (stuck.Status)
             {
                 // Vault and jump only from a grounded body: from one in the air they start a second,
-                // uncontrolled fall (Customs, jumps at the pit floor). IsGrounded rather than the strict
+                // uncontrolled fall (Customs raid 18, jumps at the pit floor). IsGrounded rather than the strict
                 // HasSupport gap, which stairs and rubble can miss.
                 case SoftStuckStatus.None when stuck.Timer >= VaultAttemptDelay && agent.Player.MovementContext?.IsGrounded == true:
                     stuck.Status = SoftStuckStatus.Vaulting;

@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using Orbit.Entities;
+using Orbit.Interop;
 using Orbit.Helpers;
 using Orbit.Navigation;
 using UnityEngine;
@@ -43,13 +44,15 @@ internal sealed class ExtractCampApproach(MainObjective main) : IObjectiveWork
         var now = Time.time;
         var delta = _lastTick > 0 ? Mathf.Clamp(now - _lastTick, 0, 1) : 0;
         _lastTick = now;
+        if (_actor != null && MovementSystem.IsTravelPaused(_actor)) delta = 0;
         if (main.Completed || !main.CanPursue(squad.MainObjectives) || squad.Camp.Active || squad.Camp.PendingAirdrop != null)
         { Release(squad, waypoints); return false; }
         if (!ServerConfig.Ambush.Allows(squad.Leader?.BotCategory) || !ServerConfig.Ambush.Extracts.Enabled
             || !waypoints.IsAmbushSiteAvailable(main.CampSite, squad.Leader?.BotCategory))
             return Fail(squad, waypoints, "target unavailable");
-        if (!AmbushDirector.Available(squad))
+        if (!AmbushDirector.Available(squad) || WaypointSystem.SiteAvoided(squad, main.CampSite.Position))
         { Release(squad, waypoints); return false; }
+        if (WaypointSystem.CampWaits(squad, main.CampSite.Position, _actor)) return true;
         if (_actor == null || !squad.Members.Contains(_actor) || !_actor.IsActive || _actor.SoloExtractRequested)
         {
             Release(squad, waypoints);
@@ -102,6 +105,12 @@ internal sealed class ExtractCampApproach(MainObjective main) : IObjectiveWork
             }
             if (_actor.Objective.Status == ObjectiveStatus.Failed)
             {
+                // No way past an avoided area is no failed leg.
+                if (AvoidAreas.Refuses(squad, _actor.Objective.Location))
+                {
+                    AvoidAreas.NoteNoWaySite(squad, main.CampSite.Position);
+                    Release(squad, waypoints); return false;
+                }
                 OperationRouteSearch.Remember(_approachHistory, _anchor);
                 ClearLeg(squad, waypoints); return Retry(squad, waypoints, "leg failed");
             }
@@ -116,6 +125,7 @@ internal sealed class ExtractCampApproach(MainObjective main) : IObjectiveWork
         if (guide.HasValue && Vector3.Distance(guide.Value, main.Position) <= near) guide = null;
         // Retry navigation around obstacles, without enlarging the destination's cover ring.
         OperationRouteSearch.Remember(_approachHistory, _actor.Position);
+        _route.LeftOut = AvoidAreas.LegsOf(squad);
         if (!_route.Find(_actor.Position, guide ?? target, out _anchor, out var final, _failures, _approachHistory,
                 floorAware: guide.HasValue, onwardDestination: guide.HasValue ? target : null,
                 avoidRetracing: guide.HasValue && _failures < 2))
@@ -174,7 +184,7 @@ internal sealed class ExtractCampApproach(MainObjective main) : IObjectiveWork
         foreach (var pair in _orders)
         {
             var member = pair.Key;
-            if (member.Objective.Location == pair.Value)
+            if (!Orbit.Interop.InkBridge.IsInkHeld(member) && member.Objective.Location == pair.Value)
             {
                 member.Objective.Location = null; member.Objective.SplinterParent = null;
                 member.Objective.Status = ObjectiveStatus.None; member.Guard.CoverPoint = null; member.Look.Target = null;

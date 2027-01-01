@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using Orbit.Entities;
 using Orbit.Helpers;
+using Orbit.Interop;
 using Orbit.Navigation;
 using UnityEngine;
 using Random = UnityEngine.Random;
@@ -34,6 +35,13 @@ public partial class WaypointSystem
         internal MainObjective Sweep;
         internal bool LocalPatrol;
         internal Waypoint Result;
+        /// <summary>The first goal left out only because it lies in an avoided area.</summary>
+        internal Waypoint Avoided;
+        /// <summary>The squad's own kill left out for the same reason.</summary>
+        internal Waypoint AvoidedKill;
+        /// <summary>The avoided goal the squad walks to after all.</summary>
+        internal Waypoint WalkThrough;
+        internal bool WentFarther, LeftSweep;
         internal bool Done;
         internal float RequestedAt;
         internal int Queries, Slices;
@@ -168,13 +176,19 @@ public partial class WaypointSystem
         _cachedDispatchPick = true;
         try
         {
-            result = search.Sweep != null ? FindSweepPoint(search.Squad, search.Sweep.CellCoords)
+            result = search.WalkThrough != null ? EligibleButForAreas(search.Squad, search.WalkThrough) ? search.WalkThrough : null
+                : search.Sweep != null ? FindSweepPoint(search.Squad, search.Sweep.CellCoords)
                 : cell.HasValue ? PickFromCell(_cells[cell.Value.x, cell.Value.y], entity, cell.Value)
                 : TryPickOwnKillCorpse(entity as Squad);
             if (result != null)
             {
                 var assigned = cell.HasValue ? CommitWaypoint(entity, cell.Value, result) : result;
-                if (assigned != null) return assigned;
+                if (assigned != null)
+                {
+                    if (search.WentFarther) search.Squad.Avoid.FartherGoalId = assigned.Id;
+                    if (search.LeftSweep) search.Squad.Avoid.SweepLeftGoalId = assigned.Id;
+                    return assigned;
+                }
             }
         }
         finally { _cachedDispatchPick = false; }
@@ -199,7 +213,13 @@ public partial class WaypointSystem
             var delta = cell - leaderCell;
             if (Mathf.Abs(delta.x) > OwnKillCorpseMaxCellDistance || Mathf.Abs(delta.y) > OwnKillCorpseMaxCellDistance) continue;
             foreach (var point in _cells[cell.x, cell.y].Waypoints)
-                if (point.Id == pair.Key && NeedsDispatchPath(point, squad)) { corpses.Add(point); break; }
+            {
+                if (point.Id != pair.Key) continue;
+                if (AvoidAreas.Refuses(squad, point))
+                    _dispatchSearches[squad].AvoidedKill ??= EligibleButForAreas(squad, point) ? point : null;
+                else if (NeedsDispatchPath(point, squad)) corpses.Add(point);
+                break;
+            }
         }
         foreach (var point in corpses)
         {
@@ -240,6 +260,19 @@ public partial class WaypointSystem
             var point = points[i];
             if ((i & 31) == 0) yield return null;
             if (search.Sweep != null && !SweepPointOutstanding(squad, point)) continue;
+            // A side no try got past is closed: the goals behind it aren't offered one after another.
+            if (squad != null && AvoidAreas.SideClosed(squad) && !AvoidAreas.Refuses(squad, point)
+                && EligibleButForAreas(squad, point))
+            {
+                yield return null;
+                search.Queries++;
+                JudgeWayTo(squad, point);
+            }
+            if (squad != null && AvoidAreas.Refuses(squad, point))
+            {
+                search.Avoided ??= EligibleButForAreas(squad, point) ? point : null;
+                continue;
+            }
             if (squad == null || !NeedsDispatchPath(point, squad) || _claims.ContainsKey(point.Id)
                 || point.Category == WaypointCategory.Quest && !SquadOwnsQuest(squad, point)
                 || !SquadCanUseWaypoint(squad, IsSquadPmc(squad), point)) continue;
@@ -349,15 +382,19 @@ public partial class WaypointSystem
         search.Sweep = EngagedLootSweep(search.Squad);
         if (search.Sweep != null)
         {
-            foreach (var point in SearchCell(search, entity, search.Sweep.CellCoords)) yield return point;
-            yield break;
+            foreach (var point in SearchCell(search, entity, search.Sweep.CellCoords))
+            { yield return point; if (point != null) yield break; }
+            if (search.Avoided == null) yield break;
+            // What is left of the swept cell is avoided: leave the sweep for this choice.
+            search.Sweep = null;
+            search.LeftSweep = true;
         }
 
         var requestCoords = WorldToCell(worldPos);
 
         if (!IsValidCell(requestCoords))
         {
-            foreach (var point in SearchAfterLocalCells(search, entity)) yield return point;
+            foreach (var point in SearchBeyond(search, entity)) yield return point;
             yield break;
         }
 
@@ -392,8 +429,7 @@ public partial class WaypointSystem
 #if SPT5
             Log.Debug($"{entity} pinned to cell {requestCoords} but it has nothing left: widening to the neighbour scan");
 #else
-            if (CanPatrolLocally(search))
-                foreach (var point in SearchLocalPatrol(search)) yield return point;
+            foreach (var point in SearchBeyond(search, entity, roams: false)) yield return point;
             yield break;
 #endif
         }
@@ -461,7 +497,7 @@ public partial class WaypointSystem
                 foreach (var point in SearchCell(search, entity, requestCoords))
                 { yield return point; if (point != null) yield break; }
             }
-            foreach (var point in SearchAfterLocalCells(search, entity)) yield return point;
+            foreach (var point in SearchBeyond(search, entity)) yield return point;
             yield break;
         }
 
@@ -491,7 +527,7 @@ public partial class WaypointSystem
             foreach (var point in SearchCell(search, entity, requestCoords))
             { yield return point; if (point != null) yield break; }
         }
-        foreach (var point in SearchAfterLocalCells(search, entity)) yield return point;
+        foreach (var point in SearchBeyond(search, entity)) yield return point;
     }
 
 

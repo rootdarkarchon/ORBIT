@@ -166,7 +166,7 @@ public static class InkBridge
             var copy = telemetry.GetMethod("CopyAvoidAreas", BindingFlags.Public | BindingFlags.Static, null,
                 new[] { typeof(string), typeof(float[]) }, null) ?? throw new MissingMethodException(TelemetryTypeName, "CopyAvoidAreas");
             var floats = (int)stride.GetValue(null);
-            if (floats < 6) throw new NotSupportedException($"AvoidAreaStride is {floats}");
+            if (floats < AvoidAreas.Floats) throw new NotSupportedException($"AvoidAreaStride is {floats}");
             _copyAvoidAreas = (Func<string, float[], int>)Delegate.CreateDelegate(typeof(Func<string, float[], int>), copy);
             _avoidAreaStride = floats;
         }

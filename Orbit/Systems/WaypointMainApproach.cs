@@ -1,4 +1,5 @@
 using Orbit.Entities;
+using Orbit.Interop;
 using Orbit.Navigation;
 using UnityEngine;
 
@@ -19,8 +20,7 @@ public partial class WaypointSystem
         var best = float.MaxValue;
         foreach (var point in _cells[main.CellCoords.x, main.CellCoords.y].Waypoints)
         {
-            if (point.Category is not (WaypointCategory.ContainerLoot or WaypointCategory.LooseLoot
-                or WaypointCategory.Synthetic)) continue;
+            if (!IsApproachAnchor(point.Category)) continue;
             if (IsSquadKnownUnreachable(squad, point.Id) || !CanSelectMemberDoorTarget(squad, point)) continue;
             var gap = (point.Position - squad.Leader.Position).sqrMagnitude;
             if (gap >= best) continue;
@@ -31,5 +31,22 @@ public partial class WaypointSystem
         if (nearest == null) return false;
         destination = nearest.Position;
         return true;
+    }
+
+    private static bool IsApproachAnchor(WaypointCategory category)
+        => category is WaypointCategory.ContainerLoot or WaypointCategory.LooseLoot or WaypointCategory.Synthetic;
+
+    /// <summary>True when every place the approach to this main could travel to lies in an avoided area: it pauses, it has not failed.</summary>
+    internal bool MainApproachAvoided(Squad squad, MainObjective main)
+    {
+        if (!AvoidAreas.Any(squad) || !main.HasAreaAnchor || !IsValidCell(main.CellCoords)) return false;
+        var avoided = false;
+        foreach (var point in _cells[main.CellCoords.x, main.CellCoords.y].Waypoints)
+        {
+            if (!IsApproachAnchor(point.Category)) continue;
+            if (!AvoidAreas.Refuses(squad, point)) return false;
+            avoided = true;
+        }
+        return avoided;
     }
 }

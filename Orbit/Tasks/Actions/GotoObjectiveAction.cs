@@ -311,7 +311,9 @@ public class GotoObjectiveAction(AgentData dataset, MovementSystem movementSyste
                     var destination = objective.Location.Category == WaypointCategory.Exfil
                         ? objective.Location.ExfilInteriorPosition ?? objective.Location.Position
                         : goalPosition;
-                    movementSystem.MoveToByPath(agent, destination, sprint: shouldSprint, styledTravel: true);
+                    // A wait's way out was judged: a plain walk to the same point, not one that picks another route.
+                    movementSystem.MoveToByPath(agent, destination, sprint: shouldSprint,
+                        styledTravel: !Orbit.Interop.AvoidAreas.IsWaitGoal(agent));
                     objective.Status = ObjectiveStatus.Moving;
                     break;
                 case ObjectiveStatus.Moving:
@@ -341,7 +343,9 @@ public class GotoObjectiveAction(AgentData dataset, MovementSystem movementSyste
                     // "Moving but not advancing" limbo at an off-navmesh loot spot where the Status-gated
                     // arrival-fail below never fires. Only accumulates while ORBIT drives the bot: when yielded
                     // to SAIN / vanilla the bot may sit still legitimately (combat, cover), so reset instead.
-                    if (!agent.IsActive || MovementSystem.IsTravelPaused(agent))
+                    // A bot waiting outside an avoided area is not on a trip either.
+                    if (!agent.IsActive || MovementSystem.IsTravelPaused(agent) || Orbit.Interop.AvoidAreas.IsWaitGoal(agent)
+                        || Orbit.Interop.AvoidWalk.Waiting(agent))
                     {
                         _stuckEnRouteTracker.Remove(agent.Id);
                     }
@@ -683,6 +687,12 @@ public class GotoObjectiveAction(AgentData dataset, MovementSystem movementSyste
                     if (agent.Movement.Status == MovementStatus.Failed
                         || objective.CorpseProbing && objective.CorpseProbeIndex >= CorpseApproach.Samples)
                     {
+                        // No way past an avoided area: nothing is counted against the goal.
+                        if (Orbit.Interop.AvoidAreas.Refuses(agent.Squad, objective.Location))
+                        {
+                            objective.Status = ObjectiveStatus.Failed;
+                            break;
+                        }
                         if (TryStartVoronLoot(agent)) break;
                         if (waypointSystem.DeferRefusedLoot(agent, objective.Location)) break;
                         // A refused ledge, a partial route and exhausted corpse probes can all end here.
@@ -828,7 +838,7 @@ public class GotoObjectiveAction(AgentData dataset, MovementSystem movementSyste
     // outside arrival radius" (navmesh sample lands 4m+ off) AND HardStuck "giving up" (bot jammed en-route).
     private void TrackArrivalFailure(Agent agent, Waypoint location)
     {
-        if (location == null || agent?.Squad == null) return;
+        if (location == null || agent?.Squad == null || Orbit.Interop.AvoidAreas.IsWaitGoal(agent)) return;
         var locId = location.Id;
         var distance = Vector3.Distance(agent.Position, location.Position);
         var strikes = agent.ArrivalFailures.Record(locId, distance, Time.time, out var progress);
@@ -905,7 +915,7 @@ public class GotoObjectiveAction(AgentData dataset, MovementSystem movementSyste
 
     // Register participants only for the supported SharedTimer car flow. Payment registration
     // subscribes to despawn and closes an empty queue, so it must never be used by a foot exit.
-    private static void ActivateExfilForBot(ExfiltrationPoint exfil, Agent agent)
+    internal static void ActivateExfilForBot(ExfiltrationPoint exfil, Agent agent)
     {
         if (Orbit.Systems.MultiStepAccess.IsConditional(exfil) || NoBackpackExfil.RequiresDrop(exfil)) return;
         if (exfil.Settings?.ExfiltrationType != EExfiltrationType.SharedTimer)

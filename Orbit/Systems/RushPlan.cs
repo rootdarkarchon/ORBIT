@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using EFT;
 using EFT.Interactive;
+using Orbit.Interop;
 using Orbit.Entities;
 using Orbit.Helpers;
 using Orbit.Navigation;
@@ -87,6 +88,16 @@ internal sealed partial class RushPlan : IObjectiveWork
         if (kind == "Marked") _roomProgress = new();
         if (kind == "Sniper") Sniper = new SniperPlan(sites[0], style ?? new()); }
 
+    /// <summary>True when the goal is the order to a sniper post: <paramref name="post"/> the post, <paramref
+    /// name="there"/> once it is occupied.</summary>
+    internal bool TryPost(Agent agent, Waypoint goal, out Vector3 post, out bool there)
+    {
+        if (Sniper != null) return Sniper.TryPost(agent, goal, out post, out there);
+        post = default;
+        there = false;
+        return false;
+    }
+
     internal bool Owns(Agent agent) => Sniper != null ? Sniper.Owns(agent) : !Main.Completed && !_paused && !agent.SoloExtractRequested
         && (!_orders.TryGetValue(agent, out var point) || agent.Objective.Location == point);
     internal bool CollectingMarkedRoom => Kind == "Marked" && !Main.Completed && _inside;
@@ -125,7 +136,9 @@ internal sealed partial class RushPlan : IObjectiveWork
                 return false;
             }
         }
-        if (combat || now < squad.GhostFightUntil)
+        if (combat || now < squad.GhostFightUntil
+            || WaypointSystem.PlanPausesForAreas(squad, _current < 0 ? null : Position(_sites[_current]),
+                actor: _actor ?? NextActor(squad)))
             return Pause(squad, waypoints, "paused");
         // Recheck here as well as in the strategy: queued route work can resume between
         // strategy ticks. A kill's approach must survive the end of the combat pause.
@@ -145,13 +158,10 @@ internal sealed partial class RushPlan : IObjectiveWork
             _recorded.ResetSearch(); _searchingRecorded = false; _voron = null;
             if (CollectingMarkedRoom) _attempted.Clear();
             if (_current < 0) ResetRanking();
+            _actor = NextActor(squad);
             var livingMember = false;
             foreach (var member in squad.Members)
-            {
-                if (member.Bot.IsDead || member.SoloExtractRequested) continue;
-                livingMember = true;
-                if (member.IsActive && !CorpseEscort.InFlight(member)) { _actor = member; break; }
-            }
+                livingMember |= !member.Bot.IsDead && !member.SoloExtractRequested;
             if (_actor == null) return livingMember ? Pause(squad, waypoints, "waiting for available member")
                 : End(squad, waypoints, "no remaining member");
         }
@@ -283,6 +293,7 @@ internal sealed partial class RushPlan : IObjectiveWork
                 ReportInvalidDestination(squad, site, target);
                 return Skip(squad, waypoints, "no NavMesh near configured point");
             }
+            _route.LeftOut = AvoidAreas.LegsOf(squad);
             var found = !_searchingRecorded && FindLeg(waypoints, site, door, _actor.Position, target,
                 _retries, staging, out _anchor, out final);
             if (_route.InvalidDestination)
@@ -617,6 +628,14 @@ internal sealed partial class RushPlan : IObjectiveWork
         return false;
     }
 
+    private static Agent NextActor(Squad squad)
+    {
+        foreach (var member in squad.Members)
+            if (!member.Bot.IsDead && !member.SoloExtractRequested && member.IsActive && !CorpseEscort.InFlight(member))
+                return member;
+        return null;
+    }
+
     private bool Pause(Squad squad, WaypointSystem waypoints, string reason)
     {
         waypoints.CancelOperationWork(this);
@@ -904,7 +923,9 @@ internal sealed partial class RushPlan : IObjectiveWork
     {
         foreach (var member in squad.Members)
         {
-            if (member == _actor || !member.IsActive || member.SoloExtractRequested || CorpseEscort.InFlight(member)) continue;
+            // One walking out of an avoided area gets his order again once he is out.
+            if (member == _actor || !member.IsActive || member.SoloExtractRequested || CorpseEscort.InFlight(member)
+                || AvoidAreas.LeavingFirst(squad, member)) continue;
             if (!_orders.TryGetValue(member, out var order) || member.Objective.Location != order)
                 SetOrder(member, Point(waypoints, _room.Center, "Hold marked room"), waypoints);
         }
@@ -928,7 +949,7 @@ internal sealed partial class RushPlan : IObjectiveWork
                 pair.Key.Objective.RoomLootTarget = null;
                 pair.Key.Objective.RoomLootStand = null;
             }
-            if (pair.Key.Objective.Location == pair.Value)
+            if (!Orbit.Interop.InkBridge.IsInkHeld(pair.Key) && pair.Key.Objective.Location == pair.Value)
             { pair.Key.Objective.Location = null; pair.Key.Objective.SplinterParent = null; pair.Key.Objective.Status = ObjectiveStatus.None; pair.Key.Guard.CoverPoint = null; pair.Key.Look.Target = null; }
             if (squad.Objective.Location == pair.Value) squad.Objective.Location = null;
             w.ReleaseClaim(pair.Value.Id, pair.Key.Id);

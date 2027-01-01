@@ -59,6 +59,8 @@ public class Waypoint(
     /// </summary>
     public readonly MonoBehaviour Target = target;
     internal bool IsAirdrop;
+    /// <summary>A place to stand by something else (a corpse escort's spot), not a goal of its own.</summary>
+    internal bool IsStandSpot;
     internal Door VoronLootDoor;
 
     /// <summary>

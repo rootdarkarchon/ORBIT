@@ -17,6 +17,16 @@ internal sealed class OperationProgress
         _legRemaining = float.MaxValue;
         _legProgressAt = activeElapsed - 7f;
     }
+    /// <summary>
+    /// The leg is walked along other corners than planned, such as a way round: progress counts along these. The time
+    /// without progress runs on.
+    /// </summary>
+    internal void Follow(Vector3[] corners)
+    {
+        if (ReferenceEquals(_leg, corners)) return;
+        _leg = corners;
+        _legRemaining = float.MaxValue;
+    }
     internal void ObserveLeg(Vector3 position, float activeElapsed)
     {
         if (_leg == null || _leg.Length < 2) return;

@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using Comfort.Common;
 using EFT.Interactive;
 using Orbit.Core;
+using Orbit.Interop;
 using Orbit.Looting;
 using Orbit.Tasks;
 using Orbit.Tasks.Actions;
@@ -41,6 +42,7 @@ public partial class WaypointSystem
                     || loc.Target is not LootItem loot || loot == null || loot.Item == null
                     || sweep.Attempted.Contains(loc.Id) || _claims.ContainsKey(loc.Id)
                     || sweep.Squad.CompletedPoiIds.Contains(loc.Id) || agent.ValueSkippedPoiIds.Contains(loc.Id)
+                    || AvoidAreas.Refuses(sweep.Squad, loc)
                     || (loc.Position - sweep.Center).sqrMagnitude > LootExtractSweep.Radius * LootExtractSweep.Radius
                     || Mathf.Abs(loc.Position.y - sweep.Center.y) > LootExtractSweep.FloorTolerance) continue;
                 var price = ItemPriceLookup.GetPrice(loot.Item);

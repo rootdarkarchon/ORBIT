@@ -158,6 +158,22 @@ public partial class MovementSystem
             return false;
         }
         state.Paused = true;
+        StandStill(agent, "travel-observation");
+        if (agent.Look.Target == null || agent.Look.Target == state.OwnedLook)
+        {
+            var forward = (agent.Movement.Target - agent.Position).normalized;
+            var scan = Quaternion.Euler(0f, Mathf.Sin((now - hold.Started) * 2f) * 50f, 0f) * forward;
+            state.OwnedLook = agent.Position + Vector3.up * 1.5f + scan * 12f;
+            agent.Look.Type = LookType.Position;
+            agent.Look.Target = state.OwnedLook;
+        }
+        return true;
+    }
+
+    // A stop on purpose: nothing may read it as being stuck.
+    private void StandStill(Agent agent, string reason)
+    {
+        var now = Time.time;
         agent.Stuck.Soft.Reset();
         agent.Stuck.Soft.LastUpdate = now;
         agent.Stuck.Hard.Timer = 0f;
@@ -168,20 +184,9 @@ public partial class MovementSystem
         agent.Stuck.Recovery.Suspend();
         agent.Stuck.IdleRescueSince = -1f;
         agent.Stuck.IdleRescueIntent = false;
-        if (!agent.IsDormant)
-        {
-            StopAwakeInput(agent, "travel-observation");
-            agent.Bot.Mover.SetTargetMoveSpeed(0f);
-        }
-        if (agent.Look.Target == null || agent.Look.Target == state.OwnedLook)
-        {
-            var forward = (agent.Movement.Target - agent.Position).normalized;
-            var scan = Quaternion.Euler(0f, Mathf.Sin((now - hold.Started) * 2f) * 50f, 0f) * forward;
-            state.OwnedLook = agent.Position + Vector3.up * 1.5f + scan * 12f;
-            agent.Look.Type = LookType.Position;
-            agent.Look.Target = state.OwnedLook;
-        }
-        return true;
+        if (agent.IsDormant) return;
+        StopAwakeInput(agent, reason);
+        agent.Bot.Mover.SetTargetMoveSpeed(0f);
     }
 
     private static bool NearShelteredSample(TravelRoute route, Vector3 position)

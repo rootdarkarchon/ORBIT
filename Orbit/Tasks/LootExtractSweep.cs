@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using Orbit.Entities;
+using Orbit.Interop;
 using Orbit.Navigation;
 using Orbit.Systems;
 using UnityEngine;
@@ -56,6 +57,7 @@ internal sealed class LootExtractSweep
             : !Owner.SoloExtractRequested || Owner.SoloExtractReason != _reason || Squad.ExtractRequested)
             return "departure changed";
         if ((Owner.Position - Center).sqrMagnitude > Radius * Radius) return "left collection area";
+        if (_target != null && AvoidAreas.Refuses(Squad, _target)) return "avoided area";
         if (Time.time < Squad.GhostFightUntil || Squad.CombatCallerMemberIdx >= 0) return "combat";
         for (var i = 0; i < Squad.Members.Count; i++)
         {

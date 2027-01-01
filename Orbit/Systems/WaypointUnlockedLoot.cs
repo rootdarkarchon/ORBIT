@@ -3,6 +3,7 @@ using Audio.SpatialSystem;
 using EFT.Interactive;
 using Orbit.Entities;
 using Orbit.Helpers;
+using Orbit.Interop;
 using Orbit.Looting;
 using Orbit.Navigation;
 using Orbit.Tasks.Actions;
@@ -260,17 +261,20 @@ public partial class WaypointSystem
         if (Time.time < job.NextClaimCheck) return true;
         Waypoint next = null;
         float nearest = float.PositiveInfinity;
+        var avoided = 0;
         for (int i = job.Remaining.Count - 1; i >= 0; i--)
         {
             var p = job.Remaining[i];
             if (!EligibleUnlockedLoot(agent, job, p)) { job.Remaining.RemoveAt(i); continue; }
+            // Skipped, not forgotten: the area may be gone while the job still runs.
+            if (AvoidAreas.Refuses(agent.Squad, p)) { avoided++; continue; }
             if (IsClaimedByOther(p.Id, agent.Id)) continue;
             var distance = (p.Position - agent.Position).sqrMagnitude;
             if (distance < nearest) { next = p; nearest = distance; }
         }
         if (next == null)
         {
-            if (job.Remaining.Count != 0)
+            if (job.Remaining.Count > avoided)
             {
                 // Leave the existing claim with its owner, without dispatching another
                 // trip or retrying the last completed order while it is being looted.
