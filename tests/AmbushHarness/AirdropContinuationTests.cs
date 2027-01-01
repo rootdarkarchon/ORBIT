@@ -53,6 +53,20 @@ static class AirdropContinuationTests
     }
     public static void Run()
     {
+        foreach (var stage in new[] { "pending", "approach", "holding" })
+        {
+            var (s, w, site, d) = Setup();
+            if (stage != "pending") Begin(s, w, site);
+            if (stage == "holding") { Arrive(s); s.Camp.Tick(s, w); }
+            WaypointSystem.Avoided = _ => true;
+            if (s.Camp.Active) s.Camp.Tick(s, w); else d.TryStartPending(s);
+            Check(s.Camp.AirdropPaused && !s.Camp.ReservesPendingAirdrop && s.Camp.PendingAirdrop == site && w.Claims.Count == 0,
+                stage + ": an avoided area sets the drop aside and frees the members");
+            Time.time += 30;
+            Check(!d.TryStartPending(s) && s.Camp.AirdropPaused && !s.Camp.VisitedAirdrops.Contains(site), stage + ": it waits, not visited");
+            WaypointSystem.Avoided = null;
+            Resume(s, w, site, d);
+        }
         foreach (var stage in new[] { "pending", "approach", "holding", "loot" })
         {
             var (s, w, site, d) = Setup();

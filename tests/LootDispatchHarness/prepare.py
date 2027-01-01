@@ -50,6 +50,16 @@ if not baseline:
     parts.append(method('    private bool TryContinueLootExtractSweep('))
     parts.append(method('    private void TickMainObjectives('))
     parts.append('public void CheckMains(Squad s) => TickMainObjectives(s); private void CheckMainCompletion(Squad s,MainObjective m,float now) { }')
+if 'private const float InkRejoin' in source:
+    # Constants up to the first block-bodied INK hold helper.
+    parts.append(source[source.index('    private const float InkRejoin'):source.index('    private static bool AnyInkHeldMember(')])
+    parts += [method(s) for s in ['    private static bool AnyInkHeldMember(', '    private void HoldForInkSquadmate(',
+                                  '    private static void ResumeAfterInkHold(']]
+if not baseline:
+    parts += [method(s) for s in ['    private static bool MustHold(', '    private static bool HoldIsCurrent(', '    private void RefuseAvoidedSquadGoal(', '    private void DropAvoidedMemberGoals(',
+                                  '    private bool WaitsOutsideAvoidedArea(', '    private void HoldOutsideAvoidedArea(', '    private Waypoint HoldAt(',
+                                  '    private void SendOutFirst(', '    private void LeaveAvoidedArea(', '    private void ResumeAfterLeaving(',
+                                  '    private void NoteInkHolds(', '    private static void DropEndedGoal(', '    private static void TakeSquadExit(']]
 header = '''using System;
 using System.Collections.Generic;
 using Orbit.Entities;
@@ -57,6 +67,7 @@ using Orbit.Navigation;
 using Orbit.Systems;
 using Orbit.Tasks.Actions;
 using Orbit.Helpers;
+using Orbit.Interop;
 using UnityEngine;
 using Random = UnityEngine.Random;
 using Range = Orbit.Config.Range;
@@ -73,6 +84,7 @@ public class GotoObjectiveStrategy(WaypointSystem waypointSystem)
     private Range _scavSyntheticIdleDuration = new(65,65);
     private const int UnreachableBlacklistThreshold = 5;
     private void UpdateEmergencyExtract(Agent a) { }
+    public bool UpdateFinished(Squad squad, out int finished) { finished = UpdateAgents(squad, out _); return true; }
     public void Tick(Squad squad)
     {
         for (var pass = 0; pass < 1; pass++)
@@ -80,16 +92,25 @@ public class GotoObjectiveStrategy(WaypointSystem waypointSystem)
             var squadObjective = squad.Objective;
 '''
 if not baseline:
+    header += '            NoteInkHolds(squad);\n            SendOutFirst(squad);\n'
     header += '            var escortingCorpse = squad.CorpseEscort.Maintain(squad, waypointSystem, SquadAnyMemberInCombat(squad));\n            if (TryContinueLootExtractSweep(squad)) return;\n'
     extract_start=source.index('            if (squad.ExtractRequested\n')
     extract_end=source.index('            // Opportunistic corpse interrupt:',extract_start)
+    header += '            DropAvoidedMemberGoals(squad);\n'
     header += source[extract_start:extract_end]
+    # The goal picking runs only where an area stands or the goal is gone; older cases keep their goal as it is.
+    header += '''            if (AvoidAreas.Any(squad) || squadObjective.Location == null)
+            {
+'''
+    pick_start=source.index('            if (squadObjective.Location == null)\n')
+    pick_end=source.index('            var finishedCount = UpdateAgents(',pick_start)
+    header += source[pick_start:pick_end].replace('continue;','return;') + '            }\n'
 (out/'StrategyMethods.cs').write_text(header + tick + '\n        }\n    }\n' + '\n'.join(parts) + '\n}\n', encoding='utf-8')
 print('Prepared actual strategy methods and post-dispatch update block:', 'HEAD baseline' if baseline else 'working tree')
 
 source = (root/'Orbit/Systems/WaypointSystem.cs').read_text(encoding='utf-8-sig')
 parts = [method(s) for s in ['    internal Waypoint TryGetOwnKillCorpseForAgent(', '    internal Waypoint TryGetNextOwnKillCorpseForAgent(']]
-(out/'OwnKill.Generated.cs').write_text('using Orbit.Entities;using Orbit.Navigation;using UnityEngine;namespace Orbit.Systems;public partial class WaypointSystem {\n'+ '\n'.join(parts)+'\n}', encoding='utf-8')
+(out/'OwnKill.Generated.cs').write_text('using Orbit.Entities;using Orbit.Interop;using Orbit.Navigation;using UnityEngine;namespace Orbit.Systems;public partial class WaypointSystem {\n'+ '\n'.join(parts)+'\n}', encoding='utf-8')
 
 source=(root/'Orbit/Navigation/ExfilArrival.cs').read_text(encoding='utf-8-sig')
 (out/'Abandon.Generated.cs').write_text('using Orbit.Entities;using UnityEngine;namespace Orbit.Navigation;public static partial class ExfilArrival {\n'+method('    internal static void Abandon(')+'\n}',encoding='utf-8')

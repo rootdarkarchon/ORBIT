@@ -9,11 +9,11 @@ def method(signature):
         depth+=(source[end]=='{')-(source[end]=='}');end+=1
     return source[start:end]
 names=['    private Waypoint AssignWaypoint(', '    private Vector2Int ChooseAssignmentCell(', '    private Waypoint CommitWaypoint(', '    private '+('bool' if 'private bool RollForceUnlockForPick' in source else 'void')+' RollForceUnlockForPick(',
-       '    internal bool TryPrepareMemberWaypoint(', '    private static bool MemberRejected(', '    private static bool CanSelectMemberDoorTarget(',
+       '    internal bool TryPrepareMemberWaypoint(', '    private static bool MemberRejected(', '    private static bool CanSelectMemberDoorTarget(', '    private static bool HasMemberAccess(',
        '    private static bool HasFailedDoorOnPath(', '    public Waypoint FindLootSplinterForFollower(',
        '    public Waypoint FindNearbySweepTarget(', '    public Waypoint FindRoamSplinterForMember(',
        '    private Waypoint PickFromCell(in Cell cell, Entity entity, Vector2Int coords, HashSet<float> exhaustedFloors)']
-(Path(__file__).parent/'Selection.Generated.cs').write_text('using EFT;using Orbit.Entities;using Orbit.Navigation;using EFT.Interactive;using UnityEngine;using Random=UnityEngine.Random;namespace Orbit.Systems;public partial class WaypointSystem {\n'+'\n'.join(method(n) for n in names)+'\n}',encoding='utf-8')
+(Path(__file__).parent/'Selection.Generated.cs').write_text('using EFT;using Orbit.Entities;using Orbit.Interop;using Orbit.Navigation;using EFT.Interactive;using UnityEngine;using Random=UnityEngine.Random;namespace Orbit.Systems;public partial class WaypointSystem {\n'+'\n'.join(method(n) for n in names)+'\n}',encoding='utf-8')
 print('Prepared actual assignment, door policy and nearby selection from',path)
 
 source=(root/'Orbit/Tasks/Strategies/GotoObjectiveStrategy.cs').read_text(encoding='utf-8-sig')

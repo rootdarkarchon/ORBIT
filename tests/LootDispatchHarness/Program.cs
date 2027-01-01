@@ -56,12 +56,15 @@ static class Program
         if(args.Contains("--boss-loot")){BossEscortTests.Run(Check);Console.WriteLine($"Boss loot integration: {checks} checks passed.");return;}
         if(args.Contains("--squad-loot-wait")){SquadLootWaitTests.Run(Check);Console.WriteLine($"Squad loot wait: {checks} checks passed.");return;}
         if(args.Contains("--lowich")){LowichTests.Run(Check);Console.WriteLine($"Lowich: {checks} checks passed.");return;}
+        if(args.Contains("--errands")){ErrandTests.Run(Check);Console.WriteLine($"Errands: {checks} checks passed.");return;}
         if(args.Contains("--corpse-escort")){CorpseEscortTests.Run(Check);Console.WriteLine($"Corpse escort: {checks} checks passed.");return;}
         if(args.Contains("--dispatch-backoff")){DispatchBackoffTests.Run(Check);Console.WriteLine($"Dispatch backoff: {checks} checks passed.");return;}
         if(args.Contains("--marked-room")){MarkedRoomDispatchTests.Run(Check);Console.WriteLine($"Marked room dispatch: {checks} checks passed.");return;}
         if(args.Contains("--blast-baseline")){OwnKillTests.Baseline(Check);Console.WriteLine("Baseline reproduced: unreached own-kill corpse is falsely completed on forced timer expiry.");return;}
         if(args.Contains("--member-doors")){MemberDoorTests.Run(Check);Console.WriteLine($"Member door dispatch: {checks} checks passed.");return;}
         if(args.Contains("--synthetic-loop")){SyntheticLoopTests.Run(Check);Console.WriteLine($"Synthetic loops: {checks} checks passed.");return;}
+        if(args.Contains("--ink-hold")){InkSquadHoldTests.Run(Check);Console.WriteLine($"INK squad hold: {checks} checks passed.");return;}
+        if(args.Contains("--buddies")){BuddyTests.Run(Check);Console.WriteLine($"Buddies: {checks} checks passed.");return;}
         baseline=args.Contains("--baseline");Craink(true);Craink(false);
         if(baseline){Console.WriteLine($"Baseline reproduced: {checks} checks.");return;}
         foreach(var ghost in new[]{true,false})
@@ -188,6 +191,9 @@ static class Program
         LowichTests.Run(Check);
         // Exfil selection is covered by the dedicated current harness.
         DispatchBackoffTests.Run(Check);
+        InkSquadHoldTests.Run(Check);
+        ErrandTests.Run(Check);
+        BuddyTests.Run(Check);
         {
             var (s,wp,strategy,anchor)=Setup(size:2);
             foreach(var a in s.Members)a.SoloExtractRequested=true;

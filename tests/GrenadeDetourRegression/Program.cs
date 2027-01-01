@@ -82,7 +82,7 @@ internal static class Program
         var destination = new Vector3(244, 8.48f, -571.25f);
         var job = new NavJob(agent.Position, destination);
         Check(Finish(movement, agent, job), "Woods approach can bypass a persistent hazard");
-        Check(job.Path[^1].Equals(destination) && GrenadeDetourPlan.Clears(agent.Position, job.Path, tracker.DangerPoint),
+        Check(job.Path[^1].Equals(destination) && GrenadeInterruptions.Clears(agent.Position, job.Path, tracker.DangerPoint),
             "arrive at the original Woods objective without cutting back through the danger");
         var quiet = new Agent();
         var logged = Log.Lines.Count;
@@ -121,10 +121,10 @@ internal static class Program
     private static void RouteGeometry()
     {
         var far = new Vector3(-40, 0, 0);
-        Check(!GrenadeDetourPlan.Clears(far, [far, Target], default), "check segments, not just endpoints");
-        Check(!GrenadeDetourPlan.Clears(Origin, [new(-12, 0, 0), far], default), "no inward step during an escape");
-        Check(GrenadeDetourPlan.Clears(Origin, [Origin, far], default), "allow an outward escape from just inside");
-        Check(GrenadeDetourPlan.Clears(new(-40, 25, 0), [new(40, 25, 0)], default), "a route on a clear upper floor can proceed");
+        Check(!GrenadeInterruptions.Clears(far, [far, Target], default), "check segments, not just endpoints");
+        Check(!GrenadeInterruptions.Clears(Origin, [new(-12, 0, 0), far], default), "no inward step during an escape");
+        Check(GrenadeInterruptions.Clears(Origin, [Origin, far], default), "allow an outward escape from just inside");
+        Check(GrenadeInterruptions.Clears(new(-40, 25, 0), [new(40, 25, 0)], default), "a route on a clear upper floor can proceed");
         var moving = new MovementSystem();
         var agent = ArmedAgent();
         var clear = new NavJob(Origin, far);

@@ -15,7 +15,14 @@ namespace UnityEngine
         public static Vector3 operator *(Vector3 a, float f) => new(a.x * f, a.y * f, a.z * f);
         public override readonly string ToString() => $"({x},{y},{z})";
     }
-    internal static class Mathf { public static float Clamp01(float n) => Math.Clamp(n, 0, 1); }
+    internal static class Mathf
+    {
+        public static float Clamp01(float n) => Math.Clamp(n, 0, 1);
+        public static float Sqrt(float n) => MathF.Sqrt(n);
+        public static float Abs(float n) => MathF.Abs(n);
+        public static float Min(float a, float b) => MathF.Min(a, b);
+        public static float Max(float a, float b) => MathF.Max(a, b);
+    }
     internal static class Time { public static int frameCount; public static float time; }
 }
 namespace UnityEngine.AI
@@ -77,6 +84,13 @@ namespace Orbit
         internal static readonly List<string> Lines = new();
         internal static void Info(string line) => Lines.Add(line);
         internal static void Warning(string line) => Lines.Add(line);
+    }
+}
+namespace Orbit.Interop
+{
+    internal static class AvoidWalk
+    {
+        internal static bool Walkable(Orbit.Entities.Agent agent, UnityEngine.Vector3 start, UnityEngine.Vector3[] corners) => true;
     }
 }
 namespace Orbit.Entities

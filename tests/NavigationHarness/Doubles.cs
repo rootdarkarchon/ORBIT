@@ -194,6 +194,7 @@ namespace Orbit
     public static class Log
     {
         public static readonly List<string> Messages = new();
+        public static bool DebugEnabled = true;
         public static void Debug(string s) => Messages.Add(s);
         public static void Info(string s) => Messages.Add(s);
         public static void Warning(string s) => Messages.Add(s);
@@ -256,7 +257,8 @@ namespace Orbit.Entities
 #endif
         public Agent() : base(1,new float[4]) { }
         public readonly HashSet<int> ValueSkippedPoiIds = new();
-        public bool IsActive=true,IsDormant,SoloExtractRequested;
+        public bool IsActive=true,IsDormant,SoloExtractRequested,SoloExtractIsEmergency,ExitTimerStrict,ExitTimerLoose;
+        public float ExitTimerStart=-1;public Waypoint ExitTimerGoal,LeavingAt;
         public float PostCombatHoldUntil;
         internal bool ExtractionInProgress;
         public string SoloExtractReason;public Waypoint SoloExtractTarget;
@@ -269,7 +271,7 @@ namespace Orbit.Entities
     }
     public partial class Player { public Transform Transform = new(); public Bones PlayerBones = new(); public string ProfileId="bot"; }
     public class Bones { public Transform Head = new(); }
-    public partial class Bot { public Player GetPlayer = new(); public Sensor LookSensor; public Profile Profile = new(); public LeaveData LeaveData=new(); public void SetPose(float v) {} }
+    public partial class Bot { public Player GetPlayer = new(); public Sensor LookSensor; public Profile Profile = new(); public LeaveData LeaveData=new(); public int Poses; public void SetPose(float v) => Poses++; }
     public class LeaveData
     {
         public int Removals;
@@ -301,7 +303,7 @@ namespace Orbit.Systems
     public partial class MovementSystem
     {
         public int Orders; public Vector3 Destination;
-        public void MoveToByPath(Agent a,Vector3 p,float pose=1,float speed=1,bool prone=false,bool sprint=false,MovementUrgency urgency=MovementUrgency.Low,bool styledTravel=false)
+        public void MoveToByPath(Agent a,Vector3 p,float pose=1,float speed=1,bool prone=false,bool sprint=false,MovementUrgency urgency=MovementUrgency.Low,bool styledTravel=false,bool errand=false)
         { Orders++;Destination=p;a.Movement.Target=p;a.Movement.Status=MovementStatus.Moving;a.Movement.Sprint=sprint;a.Movement.Pose=pose;a.Movement.HasPath=true;a.Movement.Path=new[]{a.Position,p}; }
         public void Step(Agent a,float distance)
         {

@@ -129,6 +129,8 @@ namespace Orbit.Navigation
     internal static class DangerZones { internal static bool IsInside(Vector3 v) => false; }
     internal class OperationRouteSearch
     {
+        public Func<Vector3, Vector3, bool> LeftOut;
+        public bool ExitWay;
         public bool Pending => false;
         public string Diagnostics => "test route";
         public Vector3[] RouteCorners;

@@ -116,7 +116,7 @@ namespace Orbit.Systems
         private bool HasFailedDoorOnPath(Squad squad,Waypoint point) => false;
         private bool IsSquadPmc(Squad squad) => true;
         private bool CanSelectMemberDoorTarget(Squad squad,Waypoint point) =>
-            squad.Members.Any(m => !m.AccessRejectedPoiIds.Contains(point.Id));
+            !Orbit.Interop.AvoidAreas.Refuses(squad,point) && squad.Members.Any(m => !m.AccessRejectedPoiIds.Contains(point.Id));
         public static bool AllAliveMembersValueSkipped(Squad squad,int id) =>
             squad.Members.Where(m => !m.Bot.IsDead).All(m => m.ValueSkippedPoiIds.Contains(id));
         public void ApplyLootCoverageRollForCell(Squad squad,Vector2Int cell) => CoverageRolls++;

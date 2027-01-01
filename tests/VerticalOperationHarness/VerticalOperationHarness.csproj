@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><MainApproachSource Condition="'$(MainApproachSource)'==''">$(MSBuildProjectDirectory)/../../Orbit/Systems/MainObjectiveApproach.cs</MainApproachSource></PropertyGroup>
   <PropertyGroup><TargetFramework>net10.0</TargetFramework><OutputType>Exe</OutputType><ImplicitUsings>enable</ImplicitUsings><Nullable>disable</Nullable><NoWarn>CS0649;CS9113</NoWarn></PropertyGroup>
   <PropertyGroup><RushPlanSource Condition="'$(RushPlanSource)'==''">$(MSBuildProjectDirectory)/../../Orbit/Systems/RushPlan.cs</RushPlanSource></PropertyGroup>
-  <ItemGroup>
+  <ItemGroup><Compile Include="$(MSBuildProjectDirectory)/../AvoidStubs.cs" /></ItemGroup><ItemGroup>
     <Compile Include="$(MSBuildProjectDirectory)/../../Orbit/Navigation/HermeticSwitchRecovery.cs" />
     <Compile Include="../../Orbit/Navigation/TarconeWalk.cs" />
     <Compile Include="../../Orbit/Systems/RushPlan.Tarcone.cs" />

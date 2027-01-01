@@ -29,11 +29,21 @@ namespace Orbit.Navigation
     {
         public enum Preparation { Ready, Rejected, Waiting }
         public static void PauseRecovery(Agent a) { }
-        public static bool CanRecover(Agent a, Waypoint p) => false;
-        public static bool RecoveryDue(Agent a, Waypoint p) => false;
-        public static bool CanFinish(Agent a, Waypoint p) => true;
-        public static bool RequiresDrop(EFT.Interactive.ExfiltrationPoint e) => false;
-        public static Preparation Prepare(Agent a, Waypoint p) => Preparation.Ready;
+        public static bool Recover;
+        public static bool CanRecover(Agent a, Waypoint p) => Recover;
+        public static bool RecoveryDue(Agent a, Waypoint p) => Recover;
+        // An exit that wants the backpack dropped: off by default. Preparing throws it, the next look finds it gone.
+        public static bool Drops, Bag;
+        public static int Prepares;
+        public static bool CanFinish(Agent a, Waypoint p) => !Drops || !Bag && ExfilArrival.IsInside(a, p);
+        public static bool RequiresDrop(EFT.Interactive.ExfiltrationPoint e) => Drops;
+        public static Preparation Prepare(Agent a, Waypoint p)
+        {
+            Prepares++;
+            if (!Drops || !Bag) return Preparation.Ready;
+            Bag = false;
+            return Preparation.Waiting;
+        }
         public static bool RetainAfterDrop(Agent a, Waypoint p) => false;
     }
 }
@@ -41,12 +51,17 @@ namespace Orbit.Systems
 {
     public static class MultiStepAccess
     {
-        public static bool IsConditional(EFT.Interactive.ExfiltrationPoint e) => e?.name == "ex_interchange_pmc_saferoom";
-        public static bool ExitActive(EFT.Interactive.ExfiltrationPoint e, Agent a) => !IsConditional(e)
+        public static bool Conditional, Active = true;
+        public static bool IsConditional(EFT.Interactive.ExfiltrationPoint e) => Conditional || e?.name == "ex_interchange_pmc_saferoom";
+        public static bool ExitActive(EFT.Interactive.ExfiltrationPoint e, Agent a) => Conditional ? Active : !IsConditional(e)
             || e.Status is EFT.Interactive.EExfiltrationStatus.RegularMode or EFT.Interactive.EExfiltrationStatus.Countdown;
     }
     public partial class MovementSystem { public static bool IsTravelPaused(Agent a) => false; }
-    public partial class WaypointSystem { public bool HasReachedObjectiveFloor(Agent a, Waypoint p, Vector3 feet) => FloorReached; }
+    public partial class WaypointSystem
+    {
+        public bool HasReachedObjectiveFloor(Agent a, Waypoint p, Vector3 feet) => FloorReached;
+        public string ExplainObjectiveFloor(Agent a, Waypoint p, Vector3 feet) => "floor-double";
+    }
 #if !EXTRACTION_HARNESS
     // Refused-edge loot recovery is exercised by ExtractionHarness with the real implementation.
     public partial class WaypointSystem { internal bool WaitForUnlockedDoorEntry(Agent a, MovementSystem m) => false; internal bool DeferRefusedLoot(Agent agent, Waypoint point) => false; }

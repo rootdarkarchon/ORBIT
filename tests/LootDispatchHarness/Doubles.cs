@@ -6,8 +6,10 @@ using UnityEngine;
 
 namespace UnityEngine
 {
-    public static class Time { public static float time; }
+    public static class Time { public static float time; public static int frameCount; }
     public class MonoBehaviour { }
+    public struct Bounds { public Vector3 min,max; public Vector3 size=>max-min; }
+    public class Collider { public Bounds bounds; }
     public struct Vector3(float x,float y,float z)
     {
         public float x=x,y=y,z=z;
@@ -17,16 +19,24 @@ namespace UnityEngine
         public static Vector3 operator +(Vector3 a,Vector3 b)=>new(a.x+b.x,a.y+b.y,a.z+b.z);
         public static Vector3 operator *(Vector3 a,float b)=>new(a.x*b,a.y*b,a.z*b);
         public static Vector3 zero=>new();
+        public static Vector3 up=>new(0,1,0);
+        public static float Dot(Vector3 a,Vector3 b)=>a.x*b.x+a.y*b.y+a.z*b.z;
+        public static float Distance(Vector3 a,Vector3 b)=>(a-b).magnitude;
+        public static Vector3 right=>new(1,0,0);
         public static Vector3 operator -(Vector3 a,Vector3 b)=>new(a.x-b.x,a.y-b.y,a.z-b.z);
     }
+    public static class Physics { public static Func<Vector3,Vector3,bool> Blocked=(a,b)=>false; public static bool Linecast(Vector3 a,Vector3 b,int mask)=>Blocked(a,b); }
     public record struct Vector2Int(int x,int y) { public static Vector2Int operator -(Vector2Int a,Vector2Int b)=>new(a.x-b.x,a.y-b.y); }
     public static class Mathf {
         public static float Min(float a, float b)=>Math.Min(a,b);
         public const float PI=(float)Math.PI;
+        public const float Deg2Rad=PI/180f;
+        public static float Clamp01(float v)=>Math.Clamp(v,0,1);
         public static int Abs(int n)=>Math.Abs(n); public static float Abs(float n)=>Math.Abs(n);
         public static float Max(float a,float b)=>Math.Max(a,b);
         public static float Clamp(float v,float lo,float hi)=>Math.Clamp(v,lo,hi);
         public static float Cos(float n)=>(float)Math.Cos(n); public static float Sin(float n)=>(float)Math.Sin(n);
+        public static float Sqrt(float n)=>(float)Math.Sqrt(n);
     }
     public static class Random {
         public static float value=.999f;
@@ -38,8 +48,8 @@ namespace UnityEngine
 namespace EFT
 {
     public enum WildSpawnType { Pmc,Scav }
-    public class BotOwner { public bool IsDead; public Memory Memory=new();public Profile Profile=new();public Vector3 Position; }
-    public class Memory { public bool HaveEnemy,IsUnderFire; }
+    public class BotOwner { public bool IsDead; public Memory Memory=new();public Profile Profile=new();public Vector3 Position;public string ProfileId; }
+    public class Memory { public bool HaveEnemy,IsUnderFire;public object GoalEnemy; }
     public class Profile { public Info Info=new();public bool PlayerScav; }
     public class Info { public Settings Settings=new(); }
     public class Settings { public WildSpawnType Role=WildSpawnType.Pmc; }
@@ -48,7 +58,7 @@ namespace EFT.Interactive
 {
     public enum EDoorState { Locked, Open }
     public class Door { public EDoorState DoorState; }
-    public class ExfiltrationPoint : MonoBehaviour { public string name="car"; }
+    public class ExfiltrationPoint : MonoBehaviour { public string name="car"; public Collider Trigger; }
 }
 namespace Orbit.Navigation
 {
@@ -66,6 +76,8 @@ namespace Orbit.Navigation
     {
         public static bool IsSharedTimer(EFT.Interactive.ExfiltrationPoint e)=>e.name==InterchangeExitWalk.Car;
         public static bool IsUnavailable(EFT.Interactive.ExfiltrationPoint e)=>e.name==InterchangeExitWalk.Car;
+        internal const float NoTriggerRadius=15f;
+        internal static Collider BunkerVolume(EFT.Interactive.ExfiltrationPoint e)=>e.Trigger;
 
     }
 }
@@ -78,6 +90,7 @@ namespace Orbit.Helpers
         public static bool WillBeAPlayerScav(this EFT.Profile p)=>p.PlayerScav;
     }
 }
+public static class LayersMaskController { public const int HighPolyWithTerrainMask = 0; }
 namespace Orbit.Config { public class Range(float a,float b) { public float SampleGaussian()=>(a+b)/2; } }
 namespace Orbit.Sain
 {
@@ -94,6 +107,7 @@ namespace Orbit
     public static class Log
     {
         public static List<string> Messages=new();
+        public static bool DebugEnabled=true;
         public static void Debug(string s)=>Messages.Add(s);
         public static void Info(string s)=>Messages.Add(s);
         public static void Warning(string s)=>Messages.Add(s);
@@ -107,12 +121,52 @@ namespace Orbit
     }
 }
 namespace Orbit.Looting { public class OrbitLootHandler { public bool LootTaskRunning;public void Cancel()=>LootTaskRunning=false; } }
+namespace Orbit.Tasks { internal static class RaidTimeExtraction { internal static float? Seconds;internal static float? SecondsUntilDeparture(Orbit.Entities.Squad squad)=>Seconds; } }
+namespace Orbit.Interop
+{
+    public static class InkBridge
+    {
+        public static HashSet<string> Controlled=new();
+        public static bool IsControlled(string profileId)=>profileId!=null && Controlled.Contains(profileId);
+        /// <summary>Who INK pairs each bot with.</summary>
+        public static Dictionary<string,string> Pairs=new();
+        internal static string BuddyProfileId(string profileId)=>profileId!=null && Pairs.TryGetValue(profileId,out var buddy)?buddy:null;
+        internal static bool IsInkHeld(Orbit.Entities.Agent agent)
+            => agent.Player?.HealthController is { IsAlive: true } && IsControlled(agent.Bot.ProfileId);
+        /// <summary>INK's errand API: off as with no INK or an old one.</summary>
+        public static bool TakesErrands,RefusesErrands;
+        public static readonly List<(string Bot,byte Kind,Vector3 Point,float Radius,float Weight,bool Running,bool Alone)> Errands=new();
+        public static int ErrandTries;
+        internal static bool TryPushErrand(string profileId,byte kind,Vector3 point,float radius,float weight,bool running,bool alone)
+        {
+            ErrandTries++;
+            if(RefusesErrands) return false;
+            Errands.Add((profileId,kind,point,radius,weight,running,alone));return true;
+        }
+        /// <summary>INK's avoided areas per bot: five floats each.</summary>
+        public static Dictionary<string,float[]> Areas=new();
+        public static int AvoidAreaStride=>6;
+        public static int CopyAvoidAreas(string profileId,float[] buffer)
+        {
+            if(profileId==null || !Areas.TryGetValue(profileId,out var areas)) return 0;
+            for(var i=0;i<areas.Length/5;i++){Array.Copy(areas,i*5,buffer,i*6,5);buffer[i*6+5]=6f;}return areas.Length/5;
+        }
+    }
+}
 namespace Orbit.Entities
 {
-    public class CampPort { public object PendingAirdrop,RetryMain; public bool AirdropPaused; public bool ReservesPendingAirdrop => PendingAirdrop != null && !AirdropPaused; public bool Owns(Agent agent) => false; }
+    public class CampPort { public object PendingAirdrop,RetryMain; public bool AirdropPaused; public bool ReservesPendingAirdrop => PendingAirdrop != null && !AirdropPaused; public Waypoint Slot; public bool Owns(Agent agent) => Slot != null && agent.Objective.Location == Slot; public CampPort Approach; }
+    public enum MovementStatus { Failed, Moving, Stopped }
+    public class Movement { public MovementStatus Status;public Vector3[] Path;public int CurrentCorner;public bool HasPath=>Path is {Length:>0};internal bool BuddyWait; }
+    public enum HardStuckStatus { None, Retrying, Teleport, Failed }
+    public class HardStuck { public HardStuckStatus Status; }
+    public class Stuck { public HardStuck Hard=new(); }
     public class Agent
     {
+        public string ProfileId => Bot.ProfileId;
         public object UnlockedRooms;
+        public Movement Movement=new();
+        public Stuck Stuck=new();
         public int Id;public Squad Squad;
         public int LoSBlockedPoiId=-1; public float LoSBlockedSinceTime=-1;
         public string BotCategory="PMC"; public Look Look=new();
@@ -129,6 +183,11 @@ namespace Orbit.Entities
         internal readonly Orbit.Navigation.EscortProgress EscortProgress=new();
         public readonly Orbit.Navigation.MemberWaypointRejections AccessRejectedPoiIds=new();
         public Orbit.Looting.OrbitLootHandler LootHandler;
+        internal Waypoint InkHoldWaypoint;internal bool InkHoldRejoin;
+        internal bool InkHeld;public bool IsLeader;
+        internal Waypoint KeptGoal,KeptSplinterParent,LeavingAt;
+        internal readonly Orbit.Interop.AgentErrandState Errand=new();
+        internal readonly Orbit.Interop.AgentAvoidState Avoid=new();
         public Vector3 Position { get=>Bot.Position;set=>Bot.Position=value; }
         public override string ToString()=>$"Agent(Id: {Id}, BsgId: {Id}, Name: test{Id})";
     }
@@ -137,6 +196,7 @@ namespace Orbit.Entities
     public class Squad
     {
         public bool ObjectiveSuspendedForSoloExtraction;
+        internal readonly Orbit.Interop.SquadAvoidState Avoid=new();
         public float CorpseWatchdogSince;
         public Orbit.Systems.OperationPlan Operation;public Orbit.Systems.RushPlan Rush;
         public readonly Orbit.Systems.MainApproachPort MainApproach=new();
@@ -147,7 +207,7 @@ namespace Orbit.Entities
         public readonly CampPort Camp=new();
         public SquadObjective Objective=new();
         public List<Agent> Members=new();
-        public int Size=>Members.Count;public Agent Leader=>Members[0];public int TargetMembersCount=3;
+        public int Size=>Members.Count;private Agent _leader;public Agent Leader { get=>_leader??Members[0]; set=>_leader=value; }public int TargetMembersCount=3;
         public List<MainObjective> MainObjectives=new();
         public int CombatCallerMemberIdx=-1,ConsecutiveFailedDispatches,ConsecutiveDispatchFailures;
         public void ReleaseIslandPin(){ConsecutiveDispatchFailures=0;NextDispatchAttemptAt=0f;}
@@ -157,6 +217,8 @@ namespace Orbit.Entities
         internal bool RaidTimeDeparture;
         internal Orbit.Tasks.LootExtractSweep LootExtractSweep;
         public float GhostFightUntil=-999;
+        internal bool InkHoldActive;
+        internal float InkNotedAt;
         public HashSet<int> CompletedPoiIds=new();
         public Dictionary<int,float> RecentlyVisitedPoiCooldowns=new();
         public Sain.Personality Personality=new();
@@ -175,11 +237,16 @@ namespace Orbit.Systems
 {
     public partial class WaypointSystem
     {
+        internal string DescribeDispatchStarvation(Squad squad, Vector3 requestPos) => "starvation-double";
         public bool ReadyUnlockedRoom(Agent agent) => agent.UnlockedRooms != null;
         public bool TickUnlockedRoom(Agent agent) => ReadyUnlockedRoom(agent);
+        public List<CoverPoint> TravelCover = new();
+        public void CollectTravelCover(Vector3 center, List<CoverPoint> result) { result.Clear(); result.AddRange(TravelCover); }
         public void CancelUnlockedRooms(Agent agent) => agent.UnlockedRooms = null;
-        public bool IsLocalKillRoam(Agent a,MainObjective m)=>false;
-        public Waypoint FindKillPatrolForMember(Agent a,MainObjective m,out bool pending){pending=false;return null;}
+        public bool KillRoam;
+        public bool IsLocalKillRoam(Agent a,MainObjective m)=>KillRoam;
+        public Func<Agent,Waypoint> Patrol;
+        public Waypoint FindKillPatrolForMember(Agent a,MainObjective m,out bool pending){pending=false;return Patrol?.Invoke(a);}
         public Waypoint Roam,Next,OwnKill,Exfil,Follower,EscortPick;
         public void CancelMemberAccess(Agent member) => PendingPick=null;
         public Waypoint FindNearbySweepTarget(Vector3 center, Agent agent, float radius, bool escort)

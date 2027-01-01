@@ -208,6 +208,7 @@ namespace Orbit.Entities
     }
     public class Agent
     {
+        internal bool InkHeld;
         internal Queue<Orbit.Systems.UnlockedRoomSearch> UnlockedRooms;
         internal Orbit.Systems.SniperReturnRecovery SniperReturn;
         internal float NextSniperRelocationDiagnosticAt;
@@ -249,6 +250,10 @@ namespace Orbit.Systems
     public struct Cell { public List<Waypoint> Waypoints; public bool HasWaypoints => Waypoints.Count > 0; }
     public partial class WaypointSystem
     {
+        internal static bool SiteAvoided(Squad squad, Vector3 site) => false;
+        internal static bool CampWaits(Squad squad, Vector3 site, Agent actor, bool everybody = false) => false;
+        internal static bool AvoidsPlace(Squad squad, Vector3 place) => false;
+        internal static bool PlanPausesForAreas(Squad squad, Vector3? step, bool extraction = false, Agent actor = null, bool everybody = false) => false;
         internal Orbit.Sain.QuestMainPool BuildQuestDraw(Squad squad, List<Waypoint> points, ISet<int> reachable)
         {
             var spawn = squad.SpawnPosition;
@@ -371,7 +376,7 @@ namespace EFT.InventoryLogic {
  public class Weapon { public string WeapClass="assaultRifle"; public List<SightComponent> Sights=new(){new()};public IEnumerable<T> GetItemComponentsInChildren<T>(bool v)=>Sights.Cast<T>(); }
 }
 namespace Orbit.Systems {
- public partial class MovementSystem { public static int Calls;public static void ResetGait(Agent a,float pose){Calls++;} }
+ public partial class MovementSystem { public static int Calls;public static void ResetGait(Agent a,float pose){Calls++;} internal static bool IsTravelPaused(Agent a)=>false; }
  public static class LookSystem { public static void LookToPoint(Agent a,Vector3 p,float speed=0){}public static int Calls;public static void LookToDirection(Agent a,Vector3 v,float speed){Calls++;a.Look.Target=v;} }
 }
 

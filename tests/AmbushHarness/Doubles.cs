@@ -155,6 +155,7 @@ namespace Orbit.Entities
     public class Agent
     {
         public Movement Movement = new();
+        internal bool InkHeld;
         public readonly List<int> OwnKillCorpseIds = new();
         public int Id;
         public Squad Squad;
@@ -185,6 +186,11 @@ namespace Orbit.Systems
     public struct Cell { public List<Waypoint> Waypoints; public bool HasWaypoints => Waypoints.Count > 0; }
     public partial class WaypointSystem
     {
+        internal static System.Func<Vector3, bool> Avoided;
+        internal static bool SiteAvoided(Squad squad, Vector3 site) => Avoided?.Invoke(site) == true;
+        internal static bool PlanPausesForAreas(Squad squad, Vector3? step, bool extraction = false, Agent actor = null, bool everybody = false) => false;
+        internal static bool CampWaits(Squad squad, Vector3 site, Agent actor, bool everybody = false) => false;
+        internal static bool AvoidsPlace(Squad squad, Vector3 place) => Avoided?.Invoke(place) == true;
         internal Orbit.Sain.QuestMainPool BuildQuestDraw(Squad squad, List<Waypoint> points, ISet<int> reachable)
         {
             var spawn = squad.SpawnPosition;
@@ -283,6 +289,7 @@ namespace EFT.Interactive {
 }
 
 namespace Orbit.Systems {
+ internal static class MovementSystem { internal static bool IsTravelPaused(Orbit.Entities.Agent a)=>false; }
  internal static class MultiStepAccess {
   internal static bool IsConditional(EFT.Interactive.ExfiltrationPoint exit)=>exit.Conditional;
   internal static bool ExitActive(EFT.Interactive.ExfiltrationPoint exit)=>exit.Status is EFT.EExfiltrationStatus.RegularMode or EFT.EExfiltrationStatus.Countdown;

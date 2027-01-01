@@ -12,6 +12,8 @@
     <Compile Include="../../Orbit/Systems/SquadTravel.cs" Link="SquadTravel.cs" />
     <Compile Include="../../Orbit/Systems/SquadTravelMotion.cs" Link="SquadTravelMotion.cs" />
     <Compile Include="../../Orbit/Systems/LookSystem.cs" Link="LookSystem.cs" />
+    <Compile Include="../../Orbit/Systems/LookSystem.Around.cs" Link="LookSystem.Around.cs" />
+    <Compile Include="../../Orbit/Systems/LookAroundState.cs" Link="LookAroundState.cs" />
     <Compile Remove="NativeMovement.Generated.cs" />
     <Compile Include="$(MovementSlice)" />
   </ItemGroup>

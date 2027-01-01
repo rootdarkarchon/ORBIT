@@ -103,6 +103,13 @@ static class OwnKillTests
                 w.OwnKills.Clear();w.Loot=null;
                 for(var i=0;i<50;i++)Tick(s,w);
                 Check(r.CollectingMarkedRoom&&!r.Main.Completed&&r.Status=="looting","same room collection resumes after corpse detour");
+                var walker=s.Members[1];var wayOut=new Waypoint(902,WaypointCategory.Synthetic,"AvoidExit",new(150,0,0),1,new(),new(),null);
+                walker.Objective.Location=wayOut;Orbit.Interop.AvoidAreas.Leaving=a=>a==walker;
+                for(var i=0;i<10;i++)Tick(s,w);
+                Check(walker.Objective.Location==wayOut,"one walking out of an avoided area gets no room order meanwhile");
+                Orbit.Interop.AvoidAreas.Leaving=null;
+                for(var i=0;i<10;i++)Tick(s,w);
+                Check(walker.Objective.Location?.Name=="Hold marked room","and gets it once he is out");
             }
         }
         Console.WriteLine($"PASS {checks} own-kill Rush checks");

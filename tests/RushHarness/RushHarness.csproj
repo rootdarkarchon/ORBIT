@@ -39,7 +39,7 @@
   <ItemGroup><Compile Include="../../Orbit/Systems/VoronEntranceRoute.cs" /><Compile Include="../../Orbit/Systems/RushPlan.VoronEntrance.cs" /></ItemGroup>
   <ItemGroup>
     <Compile Include="../../Orbit/Navigation/UnlockedLootArea.cs" />
-    <Compile Include="../../Orbit/Systems/WaypointUnlockedLoot.cs" />
+    <Compile Include="../../Orbit/Systems/WaypointUnlockedLoot.cs" /><Compile Include="../AvoidStubs.cs" />
     <Compile Include="../../Orbit/Navigation/LootProximity.cs" />
   </ItemGroup>
   <ItemGroup>

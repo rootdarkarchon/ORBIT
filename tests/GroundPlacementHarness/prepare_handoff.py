@@ -15,9 +15,13 @@ if '    private static bool IsCombatLayer(' in source:
     combat = source[source.index('    private static bool IsCombatLayer('):]
     combat = combat[:combat.index('\n    }')+6]
     priority = next(line for line in source.splitlines() if 'const int NativeCombatPriority' in line)
-header = '''using UnityEngine;using Orbit.Systems;using EFT;
+header = '''using UnityEngine;using Orbit.Systems;using EFT;using Orbit.Interop;
 public enum BotLogicDecision { Idle }
 public class AICoreLayer<T>(string name) { public int Priority=20; public string Name()=>name; }
+namespace Orbit.Interop {
+internal static class InkBridge { internal static bool IsInkBot(string id)=>false; }
+internal static class Errands { internal static void Push(object agent) {} }
+}
 namespace Orbit.Brain {
 internal static class Plugin { internal static bool SainLoaded=true; }
 internal class HandoffAgent {
@@ -36,6 +40,7 @@ internal class OrbitBrainLayer(HandoffAgent agent) {
  private readonly HandoffBrain _brain = agent.Bot.Brain.BaseBrain;
  private readonly NativeDangerGrace _nativeDangerGrace = new();
  private bool _nativeDangerLayer;
+ private const string _profileId = "bot";
  private HandoffAgent _agent=agent;private bool _sainCombatActive;private float _sainCombatEndedAt,_nextHandoffWarningAt;
  internal const string LayerName="OrbitBrainLayer",SainCombatLayerName="SAIN : Combat Layer";
  internal void Handoff(string name=SainCombatLayerName)=>OnLayerChanged(new(name));

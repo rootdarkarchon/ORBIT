@@ -11,6 +11,7 @@
     <Compile Include="../../Orbit/Navigation/MemberWaypointRejections.cs" />
     <Compile Include="../../Orbit/Navigation/CorpseApproach.cs" />
     <Compile Include="../../Orbit/Tasks/Actions/CorpseLootRecovery.cs" />
+    <Compile Include="../AvoidStubs.cs" />
     <Compile Remove="baseline/**/*.cs" />
     <Compile Include="$(ActionSourceRoot)/LootContainerAction.cs" Link="LootContainerAction.cs" />
     <Compile Include="../../Orbit/Systems/WaypointLootReservations.cs" />
