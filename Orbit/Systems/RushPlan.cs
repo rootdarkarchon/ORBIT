@@ -120,6 +120,8 @@ internal sealed partial class RushPlan : IObjectiveWork
         var now = Time.time;
         var delta = _lastTick > 0 ? Mathf.Clamp(now - _lastTick, 0, 1) : 0;
         _lastTick = now;
+        // No time runs against an operator who waits for his buddy.
+        if (_actor != null && MovementSystem.IsTravelPaused(_actor)) delta = 0;
         if (!ServerConfig.Rush.Allows(squad.Leader?.BotCategory) || squad.ExtractRequested && !_recorded.Active)
             return End(squad, waypoints, "cancelled for extraction or settings");
         if (Kind == "Spawn" && WaypointSystem.RushRaidSeconds > ServerConfig.Rush.SpawnDeadline)

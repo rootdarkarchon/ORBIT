@@ -95,7 +95,8 @@ internal static class Errands
         if (agent.InkHeld && goal == agent.Errand.Goal) return agent.Errand.OfGoal;
         if (!IsMadeUp(goal)) return Of(agent, goal, agent.Objective.Status, own: true);
         var state = agent.Errand;
-        if (state.Goal is { } last && !Ended(squad, last)) return state.OfGoal;
+        // A wait by the buddy gave up the goal before it.
+        if (state.Goal is { } last && goal.Name != Systems.Buddies.WaitName && !Ended(squad, last)) return state.OfGoal;
         var shared = squad.Objective.Location;
         return shared != null && !IsMadeUp(shared) && !Ended(squad, shared)
             ? Of(agent, shared, ObjectiveStatus.None, own: false) : default;
@@ -105,9 +106,9 @@ internal static class Errands
     internal static bool Ended(Squad squad, Waypoint goal) => squad.CompletedPoiIds.Contains(goal.Id)
         || goal.Category == WaypointCategory.LooseLoot && goal.Target == null;
 
-    // A rally on a mate, a hold by him, a wait outside an avoided area: never a goal of the bot.
+    // A rally on a mate, a hold by him, a wait for a buddy or outside an avoided area: never a goal of the bot.
     internal static bool IsMadeUp(Waypoint goal) => goal.Category == WaypointCategory.Synthetic
-        && goal.Name is "CombatCaller" or "InkHold" or "InkRejoin" or "AvoidWait" or "AvoidExit";
+        && goal.Name is "CombatCaller" or "InkHold" or "InkRejoin" or "AvoidWait" or "AvoidExit" or Systems.Buddies.WaitName;
 
     // The exit is derived from the wish to leave, so it is never kept as the last goal; a goal that is gone or failed
     // was given up.

@@ -126,6 +126,8 @@ internal sealed partial class OperationPlan : IObjectiveWork
         _nativeInteraction.Poll();
         var delta = Mathf.Clamp(now - _lastTick, 0, 1);
         _lastTick = now;
+        // No attempt time runs while the operator waits for his buddy.
+        if (_actor != null && MovementSystem.IsTravelPaused(_actor)) delta = 0;
         if (!ServerConfig.MultiStep.Allows(squad.Leader?.BotCategory) || !Definition.AllowsCategory(squad.Leader?.BotCategory)
             || ServerConfig.MultiStep.Weight(Definition.Id) <= 0
             || (!Definition.Extraction && squad.ExtractRequested)) return End(squad, waypoints, "cancelled");

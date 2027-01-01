@@ -138,7 +138,7 @@ public partial class MovementSystem
                 continue;
             }
             if (HoldForDoorRecovery(agent)) continue;
-            if (HoldForTravelObservation(agent)) { ObserveRescueProgress(agent, paused: true); continue; }
+            if (HoldForTravelObservation(agent) || HoldForBuddy(agent)) { ObserveRescueProgress(agent, paused: true); continue; }
             if (agent.SniperReturn?.Tick(this, _waypointSystem) == true) { ObserveRescueProgress(agent, paused: true); continue; }
 
             // Optional roof movement never invokes island, jump or teleport recovery.
@@ -946,6 +946,7 @@ public partial class MovementSystem
 
         // Door handling
         var doorsNearby = HandleDoors(agent);
+        movement.DoorsNearby = doorsNearby;
         if (doorsNearby && !(movement.IsHeldCorner(movement.CurrentCorner)
             && RailGate?.WalkThroughOpening(agent.Position) == true))
             moveSpeedMult = 0.25f;

@@ -84,7 +84,9 @@ public partial class MovementSystem
         return ordinary || (state.ExposedSprint && state.Exposed && (agent.Position - agent.Movement.Target).sqrMagnitude > 100f);
     }
 
-    internal static bool IsTravelPaused(Agent agent) => agent.Movement.Travel?.Paused == true && agent.IsActive;
+    /// <summary>He stands on purpose in the middle of a walk: no progress clock runs against him.</summary>
+    internal static bool IsTravelPaused(Agent agent)
+        => (agent.Movement.Travel?.Paused == true || agent.Movement.BuddyWait) && agent.IsActive;
 
     private static bool CanObserve(Agent agent)
         => agent.IsActive && agent.Movement.Travel != null && agent.Movement.HasPath

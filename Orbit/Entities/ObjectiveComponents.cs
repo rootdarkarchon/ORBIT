@@ -32,6 +32,9 @@ public class Objective
     /// </summary>
     public Waypoint SplinterParent;
 
+    /// <summary>Where the buddy was, or was headed, when this member's wait by him was chosen.</summary>
+    internal Vector3 WaitsBy;
+
     /// <summary>
     /// Time.time when this objective was assigned. The arrival-failure check needs a grace window after
     /// dispatch — without it, an agent transitioning from Guard (Movement.Status == Stopped) directly into
