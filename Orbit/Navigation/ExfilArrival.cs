@@ -65,6 +65,9 @@ internal static class ExfilArrival
     private static readonly ConditionalWeakTable<ExfiltrationPoint, Trigger> Triggers = new();
 #endif
 
+    /// <summary>The arrival radius of an exit without a trigger.</summary>
+    internal const float NoTriggerRadius = 15f;
+
     internal const string WoodsBunkerKey = "591afe0186f77431bd616a11";
     internal static bool RequiresOpenGate(Waypoint location) =>
         location?.Target is ExfiltrationPoint exit && (location.FactoryKeyedExit
@@ -162,7 +165,7 @@ internal static class ExfilArrival
 #endif
         }
         // Match navigation's trigger bounds. A missing collider still requires the normal 15m arrival radius.
-        return (agent.Position - location.Position).sqrMagnitude <= 225f;
+        return (agent.Position - location.Position).sqrMagnitude <= NoTriggerRadius * NoTriggerRadius;
     }
 
     internal static float OutsideTriggerWait(Agent agent)
@@ -185,7 +188,7 @@ internal static class ExfilArrival
             || !Triggers.TryGetValue(exfil, out var trigger)) return false;
         return trigger.Collider != null
             ? trigger.HasBounds && trigger.LastBounds.Contains(agent.Position)
-            : (agent.Position - location.Position).sqrMagnitude <= 225f;
+            : (agent.Position - location.Position).sqrMagnitude <= NoTriggerRadius * NoTriggerRadius;
     }
 
     internal static void Abandon(Agent agent, Waypoint location, bool squadWide = true)

@@ -192,7 +192,7 @@ internal sealed class BossRushLoot
     private static void ClearOrder(Agent member, Waypoint point, WaypointSystem waypoints)
     {
         if (!member.Bot.IsDead && member.Player?.HealthController?.IsAlive == true && CorpseEscort.InFlight(member)) return;
-        if (!Orbit.Interop.InkBridge.IsInkHeld(member) && member.Objective.Location == point)
+        if (!member.InkHeld && member.Objective.Location == point)
         {
             member.Objective.Location = null; member.Objective.SplinterParent = null;
             member.Objective.Status = ObjectiveStatus.None; member.Guard.CoverPoint = null; member.Look.Target = null;

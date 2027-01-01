@@ -44,6 +44,8 @@ public class Waypoint(
 #endif
     // Keep the original approach for selection and local fallback; navigation can aim inside a bunker.
     public Vector3? ExfilInteriorPosition;
+    /// <summary>Radius of the errand of this exit, 0 until asked for.</summary>
+    internal float ExfilErrandRadius;
     internal Door ExfilGate;
     internal bool FactoryKeyedExit;
     internal Vector3? ExfilGateApproach;

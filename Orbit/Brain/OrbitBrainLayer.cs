@@ -419,6 +419,8 @@ public class OrbitBrainLayer : CustomLayer
                 }
 #endif
                 _agent.IsActive = true;
+                // Handed back: INK reads the goal that counts from now on at once.
+                Errands.Push(_agent);
             }
             else
             {

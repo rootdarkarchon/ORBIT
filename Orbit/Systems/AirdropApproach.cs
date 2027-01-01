@@ -204,7 +204,7 @@ internal sealed class AirdropApproach(Squad squad, AmbushSite site, WaypointSyst
         foreach (var pair in _members)
         {
             var agent = pair.Key;
-            if (!Owns(agent) || Orbit.Interop.InkBridge.IsInkHeld(agent)) continue;
+            if (!Owns(agent) || agent.InkHeld) continue;
             Forget(agent, pair.Value);
             agent.Objective.Location = null;
             agent.Objective.SplinterParent = null;

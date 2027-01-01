@@ -3,6 +3,7 @@ using Comfort.Common;
 using EFT.Interactive;
 using Orbit.Core;
 using Orbit.Entities;
+using Orbit.Interop;
 using Orbit.Navigation;
 using UnityEngine;
 
@@ -21,6 +22,9 @@ namespace Orbit.Tasks.Actions;
 /// whole squad. At the end every member at the V-Ex despawns simultaneously and the exfil is flipped to
 /// NotPresent so the human player can't use it after the car has "left". A real player extract triggers the
 /// car to leave for good, so we match that.
+///
+/// A bot INK holds has no task here. A second pass lets it leave as well, from inside its exit, and gives it no
+/// order. The foot timer is kept on the bot, so it runs on when INK takes it or hands it back.
 /// </summary>
 public class ExtractAction(AgentData dataset, float hysteresis) : Task<Agent>(hysteresis)
 {
@@ -37,14 +41,13 @@ public class ExtractAction(AgentData dataset, float hysteresis) : Task<Agent>(hy
     // countdown.
     private const float VExCountdownSeconds = 60f;
 
+    // A mate fighting within this of the exit is one the bot is with (the squad's rejoin distance, 40 m).
+    private const float MateFightDistanceSqr = 40f * 40f;
+
     // Max time the squad will wait at a V-Ex for the LAST member to arrive before starting the countdown
     // anyway. Without this cap a single straggler (stuck on geometry, killed mid-route without us noticing
     // yet) blocks the rest of the squad's extract.
     private const float VExWaitTimeout = 90f;
-
-    // Per-agent kneel-start timestamp for foot exfils. V-Ex uses a per- squad shared timer instead (VExState
-    // below).
-    private readonly Dictionary<int, float> _footExtractStartTime = new();
 
     // Per-squad shared timer for V-Ex extracts.
     private sealed class VExState
@@ -78,37 +81,120 @@ public class ExtractAction(AgentData dataset, float hysteresis) : Task<Agent>(hy
 
     public override void Update()
     {
+        // A bot with a task here is steered by ORBIT: INK's layer is current before it takes a bot, and until it lets go.
         for (var i = 0; i < ActiveEntities.Count; i++)
-            UpdateAgent(ActiveEntities[i]);
+            UpdateAgent(ActiveEntities[i], held: false);
+        UpdateInactive();
     }
 
-    private void UpdateAgent(Agent agent)
+    // Bots ORBIT doesn't steer: one INK holds may leave from inside its exit, one anybody else has drops its timer.
+    private void UpdateInactive()
     {
-        if (!agent.IsActive || agent.Objective.Status != ObjectiveStatus.Extracting) return;
-        if (RejectFlareExit(agent))
+        var agents = dataset.Entities.Values;
+        // Backwards: who leaves is taken off the list, and a departing car takes several.
+        for (var i = agents.Count - 1; i >= 0; i--)
         {
-            _footExtractStartTime.Remove(agent.Id);
+            if (i >= agents.Count) continue;
+            var agent = agents[i];
+            var goal = agent.Objective.Location;
+            if (agent.ExitTimerStart >= 0f && agent.ExitTimerGoal != goal
+                || agent.LeavingAt != null && agent.LeavingAt != goal) StopLeaving(agent);
+            if (agent.IsActive)
+            {
+                agent.ExitTimerLoose = false;
+                continue;
+            }
+            if (goal is not { Category: WaypointCategory.Exfil, Target: ExfiltrationPoint exit }) continue;
+            if (!InkBridge.IsInkHeld(agent))
+            {
+                // INK's layer takes over before INK takes the bot: one pass later it is held, or another mod has it.
+                if (agent.ExitTimerStart < 0f && agent.LeavingAt == null) continue;
+                if (agent.ExitTimerLoose) StopLeaving(agent);
+                else agent.ExitTimerLoose = true;
+                continue;
+            }
+            agent.ExitTimerLoose = false;
+            // Without a wish to leave the exit goal is left over: the squad called it off, or the emergency ended.
+            if (!agent.SoloExtractRequested && agent.Squad?.ExtractRequested != true)
+            {
+                StopLeaving(agent);
+                if (agent.Objective.Status == ObjectiveStatus.Extracting) agent.Objective.Status = ObjectiveStatus.None;
+                continue;
+            }
+            if (agent.Objective.Status != ObjectiveStatus.Extracting)
+            {
+                if (MayStartLeaving(agent, goal, exit, held: true) != ExitEntry.Yes)
+                {
+                    StopLeaving(agent);
+                    continue;
+                }
+                GotoObjectiveAction.ActivateExfilForBot(exit, agent);
+                agent.Objective.Status = ObjectiveStatus.Extracting;
+            }
+            UpdateAgent(agent, held: true);
+        }
+    }
+
+    internal enum ExitEntry : byte { Yes, Outside, BagWaiting, BagRefused, Inactive, Gone, Flare }
+
+    /// <summary>
+    /// Whether a bot with this exit as its goal may start leaving here. A bot ORBIT steers drops its backpack for
+    /// this; the hands of a held one belong to INK, so it counts only once the exit would let it go as it is.
+    /// </summary>
+    internal static ExitEntry MayStartLeaving(Agent agent, Waypoint goal, ExfiltrationPoint exit, bool held)
+    {
+        if (FlareExfil.RequiresSignal(exit)) return ExitEntry.Flare;
+        if (NoBackpackExfil.RequiresDrop(exit))
+        {
+            if (held)
+            {
+                if (!NoBackpackExfil.CanFinish(agent, goal)) return ExitEntry.BagWaiting;
+            }
+            else
+            {
+                var preparation = NoBackpackExfil.Prepare(agent, goal);
+                if (preparation == NoBackpackExfil.Preparation.Rejected) return ExitEntry.BagRefused;
+                if (preparation == NoBackpackExfil.Preparation.Waiting) return ExitEntry.BagWaiting;
+            }
+        }
+        if (Orbit.Systems.MultiStepAccess.IsConditional(exit) && !Orbit.Systems.MultiStepAccess.ExitActive(exit, agent))
+            return ExitEntry.Inactive;
+        if (ExfilArrival.IsSharedTimer(exit) && ExfilArrival.IsUnavailable(exit)) return ExitEntry.Gone;
+        return ExfilArrival.IsInside(agent, goal) ? ExitEntry.Yes : ExitEntry.Outside;
+    }
+
+    private void UpdateAgent(Agent agent, bool held)
+    {
+        if (!held && !agent.IsActive || agent.Objective.Status != ObjectiveStatus.Extracting) return;
+        var loc = agent.Objective.Location;
+        if (loc?.Target is ExfiltrationPoint flare && FlareExfil.RequiresSignal(flare))
+        {
+            StopLeaving(agent);
+            if (!held) RejectFlareExit(agent);
             return;
         }
-        var loc = agent.Objective.Location;
         if (loc == null || loc.Category != WaypointCategory.Exfil
             || loc.Target is not ExfiltrationPoint exfil)
         {
             // Defensive: agent in Extracting state without a valid exfil POI. Should not happen; fall back to
             // the foot-extract path so we don't strand the bot.
-            UpdateFootExtract(agent);
+            UpdateFootExtract(agent, held);
             return;
         }
 
         if (NoBackpackExfil.RequiresDrop(exfil))
         {
-            var preparation = NoBackpackExfil.Prepare(agent, loc);
-            if (preparation == NoBackpackExfil.Preparation.Rejected)
-            { _footExtractStartTime.Remove(agent.Id); ExfilArrival.Abandon(agent, loc); return; }
-            if (TryRecoverNoBackpack(agent)) return;
+            var preparation = NoBackpackExfil.Preparation.Ready;
+            if (!held)
+            {
+                preparation = NoBackpackExfil.Prepare(agent, loc);
+                if (preparation == NoBackpackExfil.Preparation.Rejected)
+                { StopLeaving(agent); ExfilArrival.Abandon(agent, loc); return; }
+                if (TryRecoverNoBackpack(agent)) return;
+            }
             if (preparation != NoBackpackExfil.Preparation.Ready || !NoBackpackExfil.CanFinish(agent, loc))
             {
-                _footExtractStartTime.Remove(agent.Id);
+                StopLeaving(agent);
                 // Stay committed while native backpack bookkeeping catches up. If displaced,
                 // resume the same approach instead of releasing the exit to normal dispatch.
                 if (!ExfilArrival.IsInside(agent, loc))
@@ -123,7 +209,7 @@ public class ExtractAction(AgentData dataset, float hysteresis) : Task<Agent>(hy
         if (exfil.Settings != null
             && exfil.Settings.ExfiltrationType == EExfiltrationType.SharedTimer)
         {
-            UpdateVExExtract(agent, exfil);
+            UpdateVExExtract(agent, exfil, held);
             return;
         }
 
@@ -132,49 +218,97 @@ public class ExtractAction(AgentData dataset, float hysteresis) : Task<Agent>(hy
         {
             if (ExfilArrival.CompletingRoom(agent, exfil))
             {
-                _footExtractStartTime.Remove(agent.Id);
+                agent.ExitTimerStart = -1f;
                 Log.Info($"{agent} ExtractAction: 11SR native departure confirmed inside room");
                 DespawnAgent(agent);
                 return;
             }
-            if (exfil.Status == EExfiltrationStatus.Countdown && ExfilArrival.IsInside(agent, loc))
+            if (!held && exfil.Status == EExfiltrationStatus.Countdown && ExfilArrival.IsInside(agent, loc))
                 ExfilArrival.BoardRoom(agent, exfil);
         }
 #endif
-        if (((ExfilArrival.RequiresOpenGate(loc) || Zb013Walk.Matches(loc.Name)) && !ExfilArrival.IsInside(agent, loc))
+        // A held bot leaves only from inside, and so does one INK held since its timer started. One ORBIT steers
+        // may have been let in from near the trigger.
+        var mustBeInside = held || agent.ExitTimerStrict || ExfilArrival.RequiresOpenGate(loc) || Zb013Walk.Matches(loc.Name);
+        if ((mustBeInside && !ExfilArrival.IsInside(agent, loc))
             || (Orbit.Systems.MultiStepAccess.IsConditional(exfil)
                 && (!Orbit.Systems.MultiStepAccess.ExitActive(exfil, agent) || !ExfilArrival.IsInside(agent, loc))))
         {
-            _footExtractStartTime.Remove(agent.Id);
+            StopLeaving(agent);
             agent.Objective.Status = ObjectiveStatus.None;
             agent.Objective.DispatchTime = Time.time;
             return;
         }
 
-        UpdateFootExtract(agent);
+        UpdateFootExtract(agent, held);
     }
 
-    private void UpdateFootExtract(Agent agent)
+    private void UpdateFootExtract(Agent agent, bool held)
     {
         var now = Time.time;
-        if (!_footExtractStartTime.TryGetValue(agent.Id, out var startedAt))
+        var loc = agent.Objective.Location;
+        var started = agent.ExitTimerStart < 0f || agent.ExitTimerGoal != loc;
+        if (started)
         {
-            _footExtractStartTime[agent.Id] = now;
-            try { agent.Bot.SetPose(0.25f); } catch { /* some boss followers don't expose pose */ }
+            agent.ExitTimerGoal = loc;
+            agent.ExitTimerStart = now;
+            agent.ExitTimerStrict = false;
+            if (!held)
+                try { agent.Bot.SetPose(0.25f); } catch { /* some boss followers don't expose pose */ }
             Log.Info($"{agent} ExtractAction: stand at {agent.Position} for {FootExtractStandTime}s before despawn");
-            return;
         }
+        agent.ExitTimerStrict |= held;
+        SetLeaving(agent, loc != null && ExfilArrival.IsInside(agent, loc) ? loc : null);
+        if (started) return;
 
-        var seconds = agent.Objective.Location?.Target is ExfiltrationPoint point
-                      && (Orbit.Systems.MultiStepAccess.IsConditional(point) || ExfilArrival.RequiresOpenGate(agent.Objective.Location))
+        var seconds = loc?.Target is ExfiltrationPoint point
+                      && (Orbit.Systems.MultiStepAccess.IsConditional(point) || ExfilArrival.RequiresOpenGate(loc))
             ? Mathf.Max(FootExtractStandTime, point.Settings.ExfiltrationTime) : FootExtractStandTime;
-        if (now - startedAt < seconds) return;
+        if (now - agent.ExitTimerStart < seconds || StaysForMate(agent)) return;
 
-        _footExtractStartTime.Remove(agent.Id);
-        DespawnAgent(agent);
+        agent.ExitTimerStart = -1f;
+        if (!DespawnAgent(agent)) StopLeaving(agent);
     }
 
-    private void UpdateVExExtract(Agent agent, ExfiltrationPoint exfil)
+    // Everybody helps a mate under fire: while INK holds one near it, a bot that isn't badly hurt stays in its exit on
+    // foot, and goes when the fight is over. A car doesn't wait, a mate who is leaving himself needs nobody, and once the
+    // raid's time is low everybody goes.
+    private static bool StaysForMate(Agent agent)
+    {
+        if (agent.SoloExtractIsEmergency || agent.Squad == null
+            || RaidTimeExtraction.SecondsUntilDeparture(agent.Squad) == 0f) return false;
+        var members = agent.Squad.Members;
+        for (var i = 0; i < members.Count; i++)
+        {
+            var mate = members[i];
+            if (mate != null && mate != agent && mate.LeavingAt == null
+                && (mate.Position - agent.Position).sqrMagnitude <= MateFightDistanceSqr && InkBridge.IsInkHeld(mate))
+                return true;
+        }
+        return false;
+    }
+
+    // The exit's timer or countdown stops for him; INK hears it before whatever comes next.
+    private static void StopLeaving(Agent agent)
+    {
+        agent.ExitTimerStart = -1f;
+        agent.ExitTimerGoal = null;
+        agent.ExitTimerStrict = false;
+        agent.ExitTimerLoose = false;
+        SetLeaving(agent, null);
+    }
+
+    private static void SetLeaving(Agent agent, Waypoint exit)
+    {
+        if (agent.LeavingAt == exit) return;
+        agent.LeavingAt = exit;
+        Errands.Push(agent);
+    }
+
+    // Steered by ORBIT or held by INK; another combat mod's bot doesn't take part in a departure.
+    private static bool Present(Agent agent) => agent.IsActive || InkBridge.IsInkHeld(agent);
+
+    private void UpdateVExExtract(Agent agent, ExfiltrationPoint exfil, bool held)
     {
         var squad = agent.Squad;
         var solo = agent.SoloExtractRequested || squad == null;
@@ -199,6 +333,8 @@ public class ExtractAction(AgentData dataset, float hysteresis) : Task<Agent>(hy
             state?.Unsubscribe();
             states.Remove(owner.Id);
             if (departed && state.Departing.Contains(agent)) return;
+            StopLeaving(agent);
+            if (held) return;
             Log.Info($"{agent} ExtractAction: V-Ex {exfil.name} unavailable, selecting another exfil");
             ExfilArrival.Abandon(agent, location);
             return;
@@ -222,11 +358,12 @@ public class ExtractAction(AgentData dataset, float hysteresis) : Task<Agent>(hy
 
         if (!ExfilArrival.IsInside(agent, location))
         {
+            StopLeaving(agent);
             agent.Objective.Status = ObjectiveStatus.None;
             agent.Objective.ArrivalPath = null;
             agent.Objective.ExfilOutsideTriggerSince = -1f;
             agent.Objective.DispatchTime = now;
-            Log.Info($"{agent} ExtractAction: outside V-Ex {exfil.name}, returning to trigger ({Vector3.Distance(agent.Position, location.Position):F1}m from anchor)");
+            if (!held) Log.Info($"{agent} ExtractAction: outside V-Ex {exfil.name}, returning to trigger ({Vector3.Distance(agent.Position, location.Position):F1}m from anchor)");
             return;
         }
 
@@ -251,7 +388,9 @@ public class ExtractAction(AgentData dataset, float hysteresis) : Task<Agent>(hy
                 Log.Info($"{squad}: first member {agent} arrived at V-Ex {exfil.name}, waiting up to {VExWaitTimeout:F0}s for the rest of the squad");
         }
 
-        try { agent.Bot.SetPose(0.25f); } catch { /* pose hook missing on some specialisations */ }
+        SetLeaving(agent, location);
+        if (!held)
+            try { agent.Bot.SetPose(0.25f); } catch { /* pose hook missing on some specialisations */ }
 
         if (state.CountdownStartTime >= 0f) return;
 
@@ -273,7 +412,7 @@ public class ExtractAction(AgentData dataset, float hysteresis) : Task<Agent>(hy
             if (member == null) continue;
             if (member.Objective.Status != ObjectiveStatus.Extracting) return false;
             if (member.Objective.Location?.Target != exfil) return false;
-            if (!member.IsActive || member.SoloExtractRequested
+            if (!Present(member) || member.SoloExtractRequested
                 || !ExfilArrival.IsInside(member, member.Objective.Location)) return false;
         }
         return true;
@@ -289,7 +428,7 @@ public class ExtractAction(AgentData dataset, float hysteresis) : Task<Agent>(hy
         for (var i = 0; i < snapshot.Count; i++)
         {
             var member = snapshot[i];
-            if (member == null || !member.IsActive || member.SoloExtractRequested) continue;
+            if (member == null || !Present(member) || member.SoloExtractRequested) continue;
             if (member.Objective.Location?.Target != exfil) continue;
             FinishCarParticipant(member, exfil);
         }
@@ -313,7 +452,7 @@ public class ExtractAction(AgentData dataset, float hysteresis) : Task<Agent>(hy
 
         void Capture(Agent member)
         {
-            if (member?.IsActive == true && member.Objective.Status == ObjectiveStatus.Extracting
+            if (member != null && Present(member) && member.Objective.Status == ObjectiveStatus.Extracting
                 && member.Objective.Location?.Target == exfil
                 && ExfilArrival.IsInsideDepartingCar(member, member.Objective.Location))
                 state.Departing.Add(member);
@@ -329,7 +468,7 @@ public class ExtractAction(AgentData dataset, float hysteresis) : Task<Agent>(hy
         for (var i = state.Departing.Count - 1; i >= 0; i--)
         {
             var member = state.Departing[i];
-            if (!member.IsActive || member.Objective.Status != ObjectiveStatus.Extracting
+            if (!Present(member) || member.Objective.Status != ObjectiveStatus.Extracting
                 || member.Objective.Location?.Target != exfil
                 || !ExfilArrival.IsInsideDepartingCar(member, member.Objective.Location))
             {
@@ -347,10 +486,12 @@ public class ExtractAction(AgentData dataset, float hysteresis) : Task<Agent>(hy
         if (agent.Objective.Status == ObjectiveStatus.Extracting
             && ExfilArrival.IsInside(agent, agent.Objective.Location))
         {
-            _footExtractStartTime.Remove(agent.Id);
-            DespawnAgent(agent);
+            if (!DespawnAgent(agent)) StopLeaving(agent);
             return;
         }
+        StopLeaving(agent);
+        // A held bot outside keeps its goal: the car is found gone once ORBIT walks it there.
+        if (InkBridge.IsInkHeld(agent)) return;
         Log.Info($"{agent} ExtractAction: missed V-Ex {exfil.name} departure, selecting another exfil");
         ExfilArrival.Abandon(agent, agent.Objective.Location);
     }
@@ -372,7 +513,7 @@ public class ExtractAction(AgentData dataset, float hysteresis) : Task<Agent>(hy
 
     internal static bool TryRecoverNoBackpack(Agent agent)
     {
-        if (!NoBackpackExfil.RecoveryDue(agent, agent.Objective.Location)) return false;
+        if (!NoBackpackExfil.RecoveryDue(agent, agent.Objective.Location) || StaysForMate(agent)) return false;
         Log.Warning($"{agent} NO-BACKPACK: recovery despawn at {agent.Objective.Location} after confirmed drop and local wait");
         NoBackpackExfil.PauseRecovery(agent);
         agent.Objective.Status = ObjectiveStatus.Extracting;
@@ -421,6 +562,7 @@ public class ExtractAction(AgentData dataset, float hysteresis) : Task<Agent>(hy
         agent.ExtractionInProgress = true;
         try
         {
+            if (InkBridge.IsInkHeld(agent)) Log.Info($"{agent} ExtractAction: leaving the map while INK holds it, at {loc}");
             using (Orbit.Helpers.NativeExtractionDiagnostics.Begin(agent.Player?.ProfileId))
                 agent.Bot.LeaveData.RemoveFromMap();
         }
@@ -439,12 +581,15 @@ public class ExtractAction(AgentData dataset, float hysteresis) : Task<Agent>(hy
             agent.ExtractionInProgress = false;
         }
 
+        // Gone: nothing left to tell INK when its task is deactivated with it.
+        agent.ExitTimerStart = -1f;
+        agent.LeavingAt = null;
         // No synchronous callback on some paths. RemoveAgent ignores an already retired registration.
         manager?.RemoveAgent(agent, AgentRemoval.Extracted);
         return true;
     }
 
-    private static bool RejectFlareExit(Agent agent)
+    internal static bool RejectFlareExit(Agent agent)
     {
         var location = agent.Objective.Location;
         if (location?.Target is not ExfiltrationPoint exit || !FlareExfil.RequiresSignal(exit)) return false;
@@ -470,10 +615,13 @@ public class ExtractAction(AgentData dataset, float hysteresis) : Task<Agent>(hy
     protected override void Deactivate(Agent entity)
     {
         NoBackpackExfil.PauseRecovery(entity);
-        // Combat takeover or external state change mid-extract — drop the per-agent foot tracker. The V-Ex
+        // Out of ORBIT's hands: the timer runs on until UpdateInactive sees whether INK takes the bot.
+        if (!entity.IsActive) return;
+        // External state change mid-extract — drop the per-agent foot timer. The V-Ex
         // squad timer is intentionally NOT cleared here: if a member temporarily exits Extracting (combat,
         // takeover), the squad-wide countdown keeps ticking so the rest of the squad isn't stranded.
-        if (_footExtractStartTime.Remove(entity.Id))
+        if (entity.ExitTimerStart >= 0f)
             Log.Debug($"{entity} ExtractAction.Deactivate: foot-extract timer cancelled");
+        StopLeaving(entity);
     }
 }
