@@ -8,6 +8,7 @@ using EFT;
 using Orbit.Core;
 using Orbit.Entities;
 using Orbit.Helpers;
+using Orbit.Interop;
 using UnityEngine;
 
 namespace Orbit.Brain;
@@ -62,6 +63,7 @@ public class OrbitBrainLayer : CustomLayer
     private Agent _agent;
     private readonly bool _excluded;
     private Collider _botCollider;
+    private readonly string _profileId;
     private readonly System.Action _restoreControl;
     private readonly BaseBrain _brain;
 
@@ -111,6 +113,8 @@ public class OrbitBrainLayer : CustomLayer
     public static bool InCombatLayer(BotOwner bot)
 #if SPT5
     {
+        // INK first: its bots never have a GoalEnemy and its layer name is a setting, so neither says anything.
+        if (InkBridge.Loaded && InkBridge.IsControlled(bot?.ProfileId)) return true;
         var layer = bot?.Brain?.BaseBrain?.CurLayerInfo; // SAIN-OPTIONAL
         return layer != null && IsCombatLayer(bot, layer.Name(), layer.Priority);
     }
@@ -122,7 +126,8 @@ public class OrbitBrainLayer : CustomLayer
             : priority >= NativeCombatPriority && bot.Memory?.GoalEnemy != null;
     }
 #else
-        => bot?.Brain?.BaseBrain?.CurLayerInfo?.Name() == SainCombatLayerName;
+        => InkBridge.Loaded && InkBridge.IsControlled(bot?.ProfileId)
+           || bot?.Brain?.BaseBrain?.CurLayerInfo?.Name() == SainCombatLayerName;
 #endif
 
     public static void AddExcludedRoleSubstring(string sub)
@@ -165,8 +170,14 @@ public class OrbitBrainLayer : CustomLayer
         if (!role.HasValue) return false;
 
         // A player scav may borrow Killa's brain. Never claim its native owner or other roles.
+#if SPT5
         if (botOwner.Brain?.BaseBrain?.ShortName() == nameof(Orbit.Interop.BsgBrain.Killa) &&
             (role.Value != EFT.WildSpawnType.assault || !IsPlayerScav(botOwner.Profile))) return true;
+#else
+        // SPT 4.1 lends it the boss's role too while its brain is built, which is when this runs: the name tells.
+        if (botOwner.Brain?.BaseBrain?.ShortName() == nameof(Orbit.Interop.BsgBrain.Killa))
+            return !IsPlayerScav(botOwner.Profile);
+#endif
 
         // White Tusks always keep ISB's behaviour, independently of the takeover toggle.
         if (IsbRolePolicy.IsWhiteTusk((int)role.Value))
@@ -259,6 +270,7 @@ public class OrbitBrainLayer : CustomLayer
         _orbit = Singleton<OrbitManager>.Instance;
 #endif
         _brain = botOwner.Brain.BaseBrain;
+        _profileId = botOwner.ProfileId;
         _restoreControl = AttachAgent;
 #if SPT5
         // SPT 5.0: no runtime (a scripted map, see ScriptedMaps): stay off for good so the bot keeps the game's AI.
@@ -399,7 +411,8 @@ public class OrbitBrainLayer : CustomLayer
                 mover.Stop();
 #if SPT5
                 const float PostCombatHoldSeconds = 5f;
-                if (Time.time - _sainCombatEndedAt < 1f)
+                // INK releases a bot when it is done with the fight: nothing to wait out.
+                if (Time.time - _sainCombatEndedAt < 1f && !InkBridge.IsInkBot(_profileId))
                 {
                     _agent.PostCombatHoldUntil = Time.time + PostCombatHoldSeconds;
                     Log.Debug($"{_agent} post-combat hold {PostCombatHoldSeconds:F0}s: no task, path or turn until SAIN stays out");
@@ -491,18 +504,22 @@ public class OrbitBrainLayer : CustomLayer
                 return false;
             }
         }
-        var timeSinceSainCombatEnded = _sainCombatActive ? 0f : Time.time - _sainCombatEndedAt;
+        // INK is read live: it can let a bot go without a layer change. It releases explicitly, so its bots have no
+        // post-combat window; SAIN keeps its sticky enemy memory, hence its grace.
+        var combat = _sainCombatActive || InkBridge.IsControlled(_profileId);
+        var timeSinceSainCombatEnded = combat ? 0f
+            : InkBridge.IsInkBot(_profileId) ? float.PositiveInfinity : Time.time - _sainCombatEndedAt;
         var medicineUsing = BotOwner.Medecine?.Using == true;
         var medicalHands = PatrolMedicalCare.HasMedicalHands(BotOwner.GetPlayer);
         _agent.PatrolCare.ObserveHands(medicineUsing, medicalHands);
         var underFire = BotOwner.Memory.IsUnderFire;
-        var active = OrbitControlPolicy.CanTakeControl(false, _sainCombatActive, underFire,
+        var active = OrbitControlPolicy.CanTakeControl(false, combat, underFire,
             timeSinceSainCombatEnded, medicineUsing, medicalHands, (handoff & Orbit.Interop.HandoffCapabilities.Recovery) != 0, _agent.PatrolCare.OwnsTreatment);
 
         if (active != _lastIsActive || !active && Time.time - _lastIsActiveDiagAt > 5f)
         {
             // Read need flags only for the throttled diagnostic, never as control gates.
-            Log.Debug($"{_agent} IsActive={active}: sainCombatActive={_sainCombatActive}, timeSinceSainEnd={timeSinceSainCombatEnded:F1}s, IsUnderFire={underFire}, medicalUsing={medicineUsing}, medicalHands={medicalHands}, surgeryNeeded={BotOwner.Medecine?.SurgicalKit?.HaveWork}, firstAidNeeded={BotOwner.Medecine?.FirstAid?.Have2Do}");
+            Log.Debug($"{_agent} IsActive={active}: sainCombatActive={combat}, timeSinceSainEnd={timeSinceSainCombatEnded:F1}s, IsUnderFire={underFire}, medicalUsing={medicineUsing}, medicalHands={medicalHands}, surgeryNeeded={BotOwner.Medecine?.SurgicalKit?.HaveWork}, firstAidNeeded={BotOwner.Medecine?.FirstAid?.Have2Do}");
             _lastIsActiveDiagAt = Time.time;
         }
         if (active != _lastIsActive)

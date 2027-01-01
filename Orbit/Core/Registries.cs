@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using EFT;
 using Orbit.Entities;
 using Orbit.Sain;
+using Orbit.Interop;
 using Orbit.Systems;
 using Orbit.Tasks.Actions;
 using Orbit.Helpers;
@@ -218,7 +219,7 @@ public class SquadRegistry(SquadData squadData, StrategyManager strategyManager,
     {
         if (squad == null || !squad.SainResolutionPending) return;
 
-        var brainName = SainPersonality.GetBrainName(squad.Leader.Bot);
+        var brainName = CombatAiMods.PersonalityName(squad.Leader.Bot);
         var resolved = !string.IsNullOrEmpty(brainName);
         if (!resolved && !AnyMemberActive(squad))
         {
@@ -226,8 +227,8 @@ public class SquadRegistry(SquadData squadData, StrategyManager strategyManager,
             return;
         }
 #if SPT5
-        // SAIN-OPTIONAL: without SAIN there is nothing to wait for.
-        var timedOut = !Plugin.SainLoaded || UnityEngine.Time.time >= squad.SainResolveDeadline;
+        // SAIN-OPTIONAL: without SAIN or INK there is nothing to wait for.
+        var timedOut = !Plugin.SainLoaded && !InkBridge.Loaded || UnityEngine.Time.time >= squad.SainResolveDeadline;
 #else
         var timedOut = UnityEngine.Time.time >= squad.SainResolveDeadline;
 #endif
@@ -237,7 +238,8 @@ public class SquadRegistry(SquadData squadData, StrategyManager strategyManager,
         squad.Personality = PersonalityProfile.Roll(squad.Archetype);
         squad.SainResolutionPending = false;
 #if SPT5
-        var reason = resolved ? "SAIN resolved" : Plugin.SainLoaded ? "timeout, lock to Average" : "no SAIN, lock to Average"; // SAIN-OPTIONAL
+        var reason = resolved ? Plugin.SainLoaded ? "SAIN resolved" : "INK resolved"
+            : Plugin.SainLoaded || InkBridge.Loaded ? "timeout, lock to Average" : "no SAIN or INK, lock to Average"; // SAIN-OPTIONAL
 #else
         var reason = resolved ? "SAIN resolved" : "timeout, lock to Average";
 #endif

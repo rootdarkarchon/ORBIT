@@ -18,6 +18,8 @@ namespace Orbit.Entities;
 public class Agent(int id, BotOwner bot, float[] taskScores) : Entity(id, taskScores)
 {
     internal readonly Orbit.Brain.PatrolMedicalCare PatrolCare = new();
+    /// <summary>The bot's profile id, read once: every read of it from the game is a new string on SPT 5.0.</summary>
+    internal readonly string ProfileId = bot.ProfileId;
     public bool IsActive;
 #if SPT5
     internal Orbit.Brain.BirdEyePatrol BirdEyePatrol;

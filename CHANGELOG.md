@@ -1,3 +1,16 @@
+# ORBIT 4.0.0-rc2 for INK (branch `ink-spt5`)
+
+Changes on top of ORBIT 4.0.0-rc2 so it runs next to INK without SAIN.
+
+## Running with INK
+
+- SAIN stays optional on SPT 5.0. SPT 4.1 still needs SAIN, so this part does nothing there.
+- ORBIT reads INK's read API (`INK.Api.InkTelemetry`) by reflection once the INK plugin is found. If INK is loaded but the API cannot be resolved, one line is logged and ORBIT behaves as if INK were absent.
+- Combat layer: ORBIT yields to the layer `SAIN : Combat Layer` (INK's default layer name) or to any layer INK currently steers the bot with. A custom INK layer name needs no ORBIT setting.
+- Post-combat grace is 0 s for a bot INK registered: ORBIT is selectable the moment INK lets go. SAIN's 15 s stays for every other bot. INK treats its own bots (vanilla healing never runs for them), so ORBIT waits only while medicine is in use or in the bot's hands.
+- PMC squad personality: with SAIN, as upstream. Without SAIN and with INK, ORBIT reads the squad leader's INK personality (same names as SAIN's, mapped by the F12 brain-name lists) and keeps the resolution deferred until INK has drawn it, up to the usual 30 s, then locks Average. With neither SAIN nor INK the squad locks Average at once.
+- A player scav that SPT 4.1 gives Killa's brain stays under ORBIT. Real bosses and their guards stay with the game.
+
 # ORBIT 4.0.0-rc2 | Ghost Mode controls, squad extractions and first aid
 
 ORBIT now ships from one codebase for SPT 4.1 and 5.0. Thanks to Fums for the SPT 5 port and the first round of testing. Pick the ZIP for your version and update the client and server together. You can keep your presets.
