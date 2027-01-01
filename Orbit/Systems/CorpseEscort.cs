@@ -521,7 +521,7 @@ internal sealed class CorpseEscort
 
     private static void Resume(Squad squad, Agent agent, WaypointSystem waypoints)
     {
-        if (Orbit.Interop.InkBridge.IsInkHeld(agent)) return;
+        if (agent.InkHeld) return;
         var index = squad.Members.IndexOf(agent);
         var goal = squad.Objective.Location;
         // A refused mission is not handed back; the ordinary dispatch decides what he does instead.

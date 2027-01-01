@@ -602,18 +602,16 @@ public class GotoObjectiveAction(AgentData dataset, MovementSystem movementSyste
                         else if (objective.Location.Category == WaypointCategory.Exfil
                                  && objective.Location.Target is ExfiltrationPoint exfil)
                         {
-                            if (NoBackpackExfil.RequiresDrop(exfil))
-                            {
-                                var preparation = NoBackpackExfil.Prepare(agent, objective.Location);
-                                if (preparation == NoBackpackExfil.Preparation.Rejected)
-                                { ExfilArrival.Abandon(agent, objective.Location); break; }
-                                // Keep the real approach active while waiting to reach the entrance or finish the throw.
-                                if (preparation == NoBackpackExfil.Preparation.Waiting) break;
-                            }
-                            if (Orbit.Systems.MultiStepAccess.IsConditional(exfil)
-                                && !Orbit.Systems.MultiStepAccess.ExitActive(exfil, agent))
+                            var entry = ExtractAction.MayStartLeaving(agent, objective.Location, exfil, held: false);
+                            if (entry == ExtractAction.ExitEntry.Flare)
+                            { ExtractAction.RejectFlareExit(agent); break; }
+                            if (entry == ExtractAction.ExitEntry.BagRefused)
+                            { ExfilArrival.Abandon(agent, objective.Location); break; }
+                            // Keep the real approach active while waiting to reach the entrance or finish the throw.
+                            if (entry == ExtractAction.ExitEntry.BagWaiting) break;
+                            if (entry == ExtractAction.ExitEntry.Inactive)
                             { objective.Status = ObjectiveStatus.Failed; break; }
-                            if (ExfilArrival.IsSharedTimer(exfil) && ExfilArrival.IsUnavailable(exfil))
+                            if (entry == ExtractAction.ExitEntry.Gone)
                             {
                                 Log.Info($"{agent} V-Ex {exfil.name} unavailable on arrival, selecting another exfil");
                                 ExfilArrival.Abandon(agent, objective.Location);
@@ -621,7 +619,7 @@ public class GotoObjectiveAction(AgentData dataset, MovementSystem movementSyste
                             }
                             // The loose radius can include the surface above an underground exit.
                             // Keep walking to the interior target until arrival or a local fallback.
-                            if (!ExfilArrival.IsInside(agent, objective.Location))
+                            if (entry == ExtractAction.ExitEntry.Outside)
                             {
                                 // The bunker approach owns both the gate and room legs and validates physical entry.
                                 if (ExfilArrival.RequiresOpenGate(objective.Location)) break;

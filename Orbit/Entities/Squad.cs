@@ -282,7 +282,9 @@ public class Squad(int id, float[] taskScores, int targetMembersCount) : Entity(
     /// dispatch with no living INK-held member, when every active member drops its stored per-member objective and
     /// re-aligns to the squad objective.
     /// </summary>
+    internal bool InkHoldActive;
     /// <summary>When the strategy last read which members INK holds, 0 before the first time.</summary>
+    internal float InkNotedAt;
 
     /// <summary>
     /// ProfileId of a squad member who just died WITH meaningful loot — the surviving members should

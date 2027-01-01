@@ -936,7 +936,7 @@ internal sealed partial class RushPlan : IObjectiveWork
         _preview = Preview.None;
         foreach (var pair in _orders)
         {
-            if (!Orbit.Interop.InkBridge.IsInkHeld(pair.Key) && pair.Key.Objective.Location == pair.Value)
+            if (!pair.Key.InkHeld && pair.Key.Objective.Location == pair.Value)
             { pair.Key.Objective.Location = null; pair.Key.Objective.SplinterParent = null; pair.Key.Objective.Status = ObjectiveStatus.None; pair.Key.Guard.CoverPoint = null; pair.Key.Look.Target = null; }
             if (squad.Objective.Location == pair.Value) squad.Objective.Location = null;
             w.ReleaseClaim(pair.Value.Id, pair.Key.Id);

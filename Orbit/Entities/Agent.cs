@@ -39,6 +39,22 @@ public class Agent(int id, BotOwner bot, float[] taskScores) : Entity(id, taskSc
     /// GotoObjectiveStrategy; <see cref="InkHoldRejoin"/> tells which of the two it is.
     /// </summary>
     internal Waypoint InkHoldWaypoint;
+    /// <summary>INK held the bot at this strategy tick: nothing gives it a new goal or takes its goal away.</summary>
+    internal bool InkHeld;
+    /// <summary>The foot timer of an exit (ExtractAction): the exit it runs for and since when, below 0 while none
+    /// runs. It outlives a take by INK and the hand-back.</summary>
+    internal Waypoint ExitTimerGoal;
+    internal float ExitTimerStart = -1f;
+    /// <summary>INK held him while the timer ran: from then on he has to stand inside, wherever he was let in.</summary>
+    internal bool ExitTimerStrict;
+    /// <summary>The last pass found neither ORBIT steering him nor INK holding him.</summary>
+    internal bool ExitTimerLoose;
+    /// <summary>The exit he stands in while its timer or countdown runs, as INK is told.</summary>
+    internal Waypoint LeavingAt;
+    /// <summary>The goal the bot was handed back with while a mate stayed held, and its splinter parent: given back when
+    /// the hold that took its place ends.</summary>
+    internal Waypoint KeptGoal, KeptSplinterParent;
+    internal readonly Orbit.Interop.AgentErrandState Errand = new();
     internal readonly Orbit.Interop.AgentAvoidState Avoid = new();
 
     /// <summary>True when <see cref="InkHoldWaypoint"/> is at the INK-held squadmate (rejoin), false when it is at the
