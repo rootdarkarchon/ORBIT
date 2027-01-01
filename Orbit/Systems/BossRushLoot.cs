@@ -64,7 +64,9 @@ internal sealed class BossRushLoot
         { _holding = !combat; return true; }
         if (squad.ExtractRequested || !ServerConfig.Rush.Allows(squad.Leader?.BotCategory))
         { Cancel(squad, waypoints, "extraction or settings"); return false; }
-        if (combat || Time.time < squad.GhostFightUntil)
+        if (combat || Time.time < squad.GhostFightUntil
+            || WaypointSystem.PlanPausesForAreas(squad, corpse.Position,
+                actor: _owner ?? Candidate(squad, waypoints, corpse, out _)))
         {
             Release(squad, waypoints);
             _holding = false;
@@ -93,22 +95,7 @@ internal sealed class BossRushLoot
 
         if (_owner == null)
         {
-            Agent candidate = null;
-            var canWait = false;
-            foreach (var member in squad.Members)
-            {
-                if (!Present(squad, member) || member.SoloExtractRequested || _attempted.Contains(member)
-                    || member.ValueSkippedPoiIds.Contains(corpse.Id)
-                    || !GotoObjectiveAction.IsLootableForAgent(member, corpse)) continue;
-                canWait = true;
-                if (!member.IsActive || CorpseEscort.InFlight(member) || member.LootExtractSweep != null
-                    || waypoints.IsClaimedByOther(corpse.Id, member.Id)) continue;
-                // Preserve a member already approaching this body. Otherwise give
-                // the nearest eligible survivor one ordinary Goto/loot attempt.
-                if (member.Objective.Location == corpse) { candidate = member; break; }
-                if (candidate == null || (member.Position - corpse.Position).sqrMagnitude
-                    < (candidate.Position - corpse.Position).sqrMagnitude) candidate = member;
-            }
+            var candidate = Candidate(squad, waypoints, corpse, out var canWait);
             if (candidate == null)
             {
                 if (!canWait) return Finish(squad, waypoints, "no eligible survivor");
@@ -167,6 +154,27 @@ internal sealed class BossRushLoot
         member.Objective.DispatchTime = Time.time; member.Guard.CoverPoint = null; member.Look.Target = null;
     }
 
+    // Who collects next: a member already approaching this body, else the nearest eligible survivor. CanWait: somebody
+    // could collect it later.
+    private Agent Candidate(Squad squad, WaypointSystem waypoints, Waypoint corpse, out bool canWait)
+    {
+        Agent candidate = null;
+        canWait = false;
+        foreach (var member in squad.Members)
+        {
+            if (!Present(squad, member) || member.SoloExtractRequested || _attempted.Contains(member)
+                || member.ValueSkippedPoiIds.Contains(corpse.Id)
+                || !GotoObjectiveAction.IsLootableForAgent(member, corpse)) continue;
+            canWait = true;
+            if (!member.IsActive || CorpseEscort.InFlight(member) || member.LootExtractSweep != null
+                || waypoints.IsClaimedByOther(corpse.Id, member.Id)) continue;
+            if (member.Objective.Location == corpse) return member;
+            if (candidate == null || (member.Position - corpse.Position).sqrMagnitude
+                < (candidate.Position - corpse.Position).sqrMagnitude) candidate = member;
+        }
+        return candidate;
+    }
+
     private void ReleaseOwner(Squad squad, WaypointSystem waypoints)
     {
         // Clear the corpse anchor before ending the escort, so its normal resume
@@ -184,7 +192,7 @@ internal sealed class BossRushLoot
     private static void ClearOrder(Agent member, Waypoint point, WaypointSystem waypoints)
     {
         if (!member.Bot.IsDead && member.Player?.HealthController?.IsAlive == true && CorpseEscort.InFlight(member)) return;
-        if (member.Objective.Location == point)
+        if (!Orbit.Interop.InkBridge.IsInkHeld(member) && member.Objective.Location == point)
         {
             member.Objective.Location = null; member.Objective.SplinterParent = null;
             member.Objective.Status = ObjectiveStatus.None; member.Guard.CoverPoint = null; member.Look.Target = null;

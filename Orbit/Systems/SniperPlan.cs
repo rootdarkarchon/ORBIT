@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using EFT;
+using Orbit.Interop;
 using Orbit.Entities;
 using Orbit.Helpers;
 using Orbit.Navigation;
@@ -57,6 +58,13 @@ internal sealed partial class SniperPlan : IObjectiveWork
         && _squad != null && !_squad.ExtractRequested && Near(_actor.Position, _post, 4f)
             ? _actor : null;
 
+    internal bool TryPost(Agent agent, Waypoint goal, out Vector3 post, out bool there)
+    {
+        post = _post;
+        there = _arrived && !_returningToPost;
+        return agent == _actor && !_departing && _orders.TryGetValue(agent, out var order) && order == goal;
+    }
+
     internal SniperPlan(RushPoint site, RushStyle style)
     { _site = site; _duration = Random.Range(style.SniperHoldMin, style.SniperHoldMax); }
 
@@ -99,19 +107,22 @@ internal sealed partial class SniperPlan : IObjectiveWork
                 main.Position = _post; main.CellCoords = w.WorldToCell(_post); SetStatus(squad, "leaving post");
             }
         }
-        if (combat || now < squad.GhostFightUntil || _actor != null && !_actor.IsActive)
+        var avoided = !_departing
+            && WaypointSystem.PlanPausesForAreas(squad, _resolved || _arrived ? _post : new Vector3(_site.X, _site.Y, _site.Z),
+                actor: _actor);
+        if (combat || now < squad.GhostFightUntil || _actor != null && !_actor.IsActive || avoided)
         {
             _recorded.Suspend();
             w.CancelOperationWork(this);
             if (!_paused)
             {
                 _pointRepair = null;
-                InterruptPostShift("combat");
-                Release(squad, w, keepCombatLease: _arrived);
+                InterruptPostShift(avoided ? "avoided area" : "combat");
+                Release(squad, w, keepCombatLease: _arrived && !avoided);
                 _paused = true;
                 SetStatus(squad, "paused");
             }
-            if (_arrived && _actor != null) SniperCombat.Refresh(_actor, _post, now + 2);
+            if (_arrived && _actor != null && !avoided) SniperCombat.Refresh(_actor, _post, now + 2);
             return false;
         }
         if (!_arrived && !_departing && !_returningToPost && RushPlan.HasPendingOwnKill(squad, w))
@@ -498,6 +509,7 @@ internal sealed partial class SniperPlan : IObjectiveWork
     {
         final = false;
         if (_recorded.Active && !_recorded.Complete) return _recorded.Find(_actor.Position, out _leg);
+        _route.LeftOut = AvoidAreas.LegsOf(_squad);
         return _route.Find(_actor.Position, target, out _leg, out final, _retries, _approachHistory,
             floorAware: true, finalHeightTolerance: 1.25f);
     }
@@ -628,7 +640,7 @@ internal sealed partial class SniperPlan : IObjectiveWork
         foreach (var pair in _orders)
         {
             var member = pair.Key;
-            if (member.Objective.Location == pair.Value)
+            if (!Orbit.Interop.InkBridge.IsInkHeld(member) && member.Objective.Location == pair.Value)
             {
                 member.Objective.Location = null; member.Objective.SplinterParent = null; member.Objective.Status = ObjectiveStatus.None;
                 member.Guard.CoverPoint = null; member.Look.Target = null;

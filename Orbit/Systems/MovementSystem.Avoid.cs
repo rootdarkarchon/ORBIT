@@ -1,4 +1,5 @@
 using Orbit.Entities;
+using Orbit.Interop;
 using Orbit.Navigation;
 using UnityEngine;
 using UnityEngine.AI;
@@ -236,7 +237,8 @@ public partial class MovementSystem
             if (agent.Squad?.Rush?.Sniper?.AllowPostShiftPath(agent, job.Target, combined, job.Status) == false) continue;
             var danger = agent.GrenadeInterruptions;
             if (!agent.IsDormant && danger != null && danger.Armed(Time.time)
-                && !GrenadeDetourPlan.Clears(agent.Position, combined, danger.Danger)) continue;
+                && !GrenadeInterruptions.Clears(agent.Position, combined, danger.Danger)) continue;
+            if (!AvoidWalk.Walkable(agent, origin, combined)) continue;
             if (DirectionalMineSafety.Blocks(origin, combined, out _)) continue;
             job.Path = combined;
             // The styled-travel plan describes the old corners.

@@ -6,6 +6,7 @@ using EFT;
 using Orbit.Core;
 using Orbit.Entities;
 using Orbit.Helpers;
+using Orbit.Interop;
 using Orbit.Looting;
 using Orbit.Navigation;
 using Orbit.Systems;
@@ -87,6 +88,8 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
             var squad = ActiveEntities[i];
             using var timing = PerformanceJournal.Measure(TransitionPhase.StrategySquad, "strategy-squad", this, squad.Id);
             var squadObjective = squad.Objective;
+            squad.Avoid.Tick++;
+            SendOutFirst(squad);
             GhostNoiseInvestigation.Revalidate(squad, waypointSystem);
 
             if (squad.Camp.Active)
@@ -203,7 +206,8 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
             if (ServerConfig.General.SquadRally)
             {
                 DetectAndUpdateCombatCaller(squad);
-                if (squad.CombatCallerMemberIdx >= 0)
+                // Supporters are not routed into an avoided area.
+                if (squad.CombatCallerMemberIdx >= 0 && !AvoidAreas.Holds(squad, squad.CombatCallerPosition))
                 {
                     // Reuse the rally waypoint until the caller has moved meaningfully. A fresh instance every
                     // tick broke reference alignment for every supporter, re-dispatching them all (move order +
@@ -229,6 +233,7 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
             }
 
             RaidTimeExtraction.Check(squad);
+            DropAvoidedMemberGoals(squad);
 
             if (waypointSystem.TickRush(squad, SquadAnyMemberInCombat(squad)))
             {
@@ -270,6 +275,12 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
 
             // Finish the newly accessible interior before sending the opener on another patrol.
             if (squad.CombatCallerMemberIdx < 0 && !squad.ExtractRequested && HasReadyUnlockedRoom(squad))
+            {
+                UpdateAgents(squad, out _);
+                continue;
+            }
+
+            if (WaitsOutsideAvoidedArea(squad))
             {
                 UpdateAgents(squad, out _);
                 continue;
@@ -383,6 +394,8 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
                 AssignNewObjective(squad);
                 continue;
             }
+
+            RefuseAvoidedSquadGoal(squad);
 
             if (squadObjective.RepickRequested)
             {
@@ -596,6 +609,7 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
 
         if (agent.SoloExtractRequested && agent.SoloExtractIsEmergency)
         {
+            // With INK, which holds still while the exit's timer or countdown runs, he goes through with it.
             var recovery = EmergencyRecovery.Observe(agent, Time.time, cur);
             if (recovery == RecoveryStatus.Healed)
                 ClearEmergencyExtract(agent, $"HP recovered to {cur:P0}");
@@ -712,6 +726,230 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
         return false;
     }
 
+    /// <summary>A rejoin waypoint is moved once the INK-held squadmate has moved this far from it.</summary>
+    /// <summary>
+    /// First dispatch of an active member after a wait outside an avoided area: drops the made-up goal of that wait. The
+    /// alignment check below gives it the squad's again.
+    /// </summary>
+    private static void ResumeAfterInkHold(Squad squad, Agent agent)
+    {
+        agent.InkHoldWaypoint = null;
+        var objective = agent.Objective;
+        if (CorpseEscort.InFlight(agent) || objective.Location is not { Category: WaypointCategory.Synthetic }) return;
+        objective.Location = null;
+        objective.SplinterParent = null;
+        objective.Status = ObjectiveStatus.None;
+        agent.Guard.CoverPoint = null;
+    }
+
+    // A running squad goal in an avoided area is picked anew like any repick request: the saved goal after a body, the
+    // re-align after an INK hold and an area that appeared later all pass here. In the dispatch backoff it stays.
+    private void RefuseAvoidedSquadGoal(Squad squad)
+    {
+        var objective = squad.Objective;
+        if (!AvoidAreas.Refuses(squad, objective.Location)) return;
+        // The body of an interruption: the saved goal comes back, and the next look judges that one.
+        if (objective.Location.Category == WaypointCategory.Corpse && squad.PreInterruptObjectiveLocation is { } saved)
+        {
+            Log.Debug($"{squad} avoided area: dropping {objective.Location}, resuming {saved}");
+            squad.PreInterruptObjectiveLocation = null;
+            objective.LocationPrevious = objective.Location;
+            objective.Location = saved;
+            objective.Status = SquadObjectiveState.Active;
+            objective.CoverPoints.Clear();
+            objective.CoverPoints.AddRange(saved.CoverPoints);
+            ResetDuration(objective, _moveTimeout.SampleGaussian());
+            return;
+        }
+        if (objective.RepickRequested || Time.time < squad.NextDispatchAttemptAt) return;
+        if (!waypointSystem.DispatchPending(squad))
+            Log.Debug($"{squad} avoided area: dropping squad goal {objective.Location}");
+        objective.RepickRequested = true;
+    }
+
+    /// <summary>
+    /// Drops a member's own goal and cover point that lie in an avoided area, and forgets the goal the squad walked
+    /// through to once the squad goal moved on. A loot session in progress finishes; members of a plan keep the plan's
+    /// orders.
+    /// </summary>
+    private void DropAvoidedMemberGoals(Squad squad)
+    {
+        if (!AvoidAreas.Any(squad)) return;
+        var state = squad.Avoid;
+        if (state.WalkGoalId is { } walked && squad.Objective.Location?.Id != walked
+            && squad.PreInterruptObjectiveLocation?.Id != walked && !waypointSystem.DispatchPending(squad))
+            state.WalkGoalId = null;
+        for (var i = 0; i < squad.Members.Count; i++)
+        {
+            var agent = squad.Members[i];
+            var objective = agent.Objective;
+            var goal = objective.Location;
+            if (!agent.IsActive || InkBridge.IsInkHeld(agent) || squad.CombatCallerMemberIdx == i || CorpseEscort.InFlight(agent)
+                || squad.CorpseEscort.Owns(agent) || squad.BossLoot.Owns(agent) || squad.Camp.Owns(agent)
+                || squad.Camp.Approach?.Owns(agent) == true
+                || squad.Operation?.Owns(agent) == true || squad.Rush?.Owns(agent) == true
+                || squad.MainApproach.Owns(agent) || ExtractCampApproach.Owns(squad, agent)) continue;
+            if (agent.Guard.CoverPoint is { } cover && AvoidAreas.MustLeave(squad, cover.Position))
+            {
+                agent.Guard.CoverPoint = null;
+                // Standing at that cover: back to the goal, which lies outside.
+                if (objective.Status == ObjectiveStatus.Finished && AvoidAreas.MustLeave(squad, agent.Position))
+                    objective.Status = ObjectiveStatus.None;
+            }
+            if (goal == null || goal == agent.InkHoldWaypoint || !AvoidAreas.Refuses(squad, goal)) continue;
+            Log.Debug($"{agent} avoided area: dropping {goal}");
+            waypointSystem.ReleaseClaim(goal.Id, agent.Id);
+            waypointSystem.CancelMemberAccess(agent);
+            objective.Location = null;
+            objective.SplinterParent = null;
+            objective.Status = ObjectiveStatus.None;
+        }
+    }
+
+    // True while the squad waits outside an avoided area. A change of the set of areas ends the wait by itself; a new
+    // wish to leave the map, a goal another system set and the end of an INK hold end it here.
+    private bool WaitsOutsideAvoidedArea(Squad squad)
+    {
+        if (!AvoidAreas.Waiting(squad)) return false;
+        var state = squad.Avoid;
+        var objective = squad.Objective;
+        if (objective.Location != null && AvoidAreas.Refuses(squad, objective.Location)) objective.Location = null;
+        for (var i = 0; i < squad.Members.Count; i++)
+            if (InkBridge.IsInkHeld(squad.Members[i]))
+            {
+                state.WaitSawInk = true;
+                return true;
+            }
+        if (objective.Location == null && !state.WaitSawInk
+            && !(squad.ExtractRequested
+                && (!state.WaitBeganLeaving || waypointSystem.FindNearestEligibleExfil(squad) != null)))
+            return true;
+        AvoidAreas.EndWait(squad);
+        return false;
+    }
+
+    // Whether a bot with nothing else to walk to is held: it stands where nobody should, or the squad's goal is refused
+    // and not yet replaced.
+    private static bool MustHold(Squad squad, Agent agent)
+    {
+        if (AvoidAreas.MustLeave(squad, agent.Position)) return true;
+        var goal = squad.Objective.Location;
+        return goal != null && AvoidAreas.Refuses(squad, goal);
+    }
+
+    // True while the bot's goal is a place chosen for this wait, this set of areas and this squad goal.
+    private static bool HoldIsCurrent(Squad squad, Agent agent)
+    {
+        var state = agent.Avoid;
+        return state.WaitHold != null && agent.Objective.Location == state.WaitHold && agent.InkHoldWaypoint == state.WaitHold
+            && state.HoldWait == squad.Avoid.WaitId && state.HoldRevision == squad.Avoid.Revision
+            && state.HoldGoal == squad.Objective.Location?.Id;
+    }
+
+    /// <summary>
+    /// Keeps a member with nothing to walk to (a waiting squad's, or one without a goal of its own) on the same kind of
+    /// virtual goal as the INK squad hold. One inside an avoided area walks the way out that keeps it farthest from the
+    /// danger; where every way leads past the man, or it stands outside already, it takes cover and watches
+    /// (<see cref="AvoidExit"/>).
+    /// </summary>
+    private void HoldOutsideAvoidedArea(Squad squad, Agent agent)
+    {
+        var state = agent.Avoid;
+        var held = HoldIsCurrent(squad, agent);
+        // Judged anew when the set of areas changes, or when the bot was elsewhere meanwhile.
+        var anew = state.StayRevision != squad.Avoid.Revision
+                   || agent.Objective.Location != state.WaitHold && (agent.Position - state.StayFrom).sqrMagnitude > 9f;
+        if (anew) AvoidExit.Begin(squad, agent);
+        var walk = held ? agent.Objective.Status : ObjectiveStatus.None;
+        var moved = AvoidExit.Step(squad, agent, walk == ObjectiveStatus.Finished, walk == ObjectiveStatus.Failed, waypointSystem);
+        if (held && !moved && !anew) return;
+        var name = state.Stay == StayPhase.WalkingOut ? "AvoidExit" : "AvoidWait";
+        var stored = agent.Objective.Location;
+        if (stored != null) waypointSystem.ReleaseClaim(stored.Id, agent.Id);
+        waypointSystem.CancelMemberAccess(agent);
+        state.WaitHold = HoldAt(agent, state.StaySpot, name);
+        state.HoldWait = squad.Avoid.WaitId;
+        state.HoldRevision = squad.Avoid.Revision;
+        state.HoldGoal = squad.Objective.Location?.Id;
+        agent.InkHoldRejoin = false;
+        Log.Debug($"{agent} avoided area: {(name == "AvoidExit" ? "leaving it to wait at" : "waiting at")} {state.StaySpot}, replaced {stored}");
+    }
+
+    // A bot inside an area whose goal has no free way from there walks out first, whoever gave it the goal. This is the
+    // one step that sends it out and gives the goal back, before any plan, camp or sweep of the tick: those only ask.
+    private void SendOutFirst(Squad squad)
+    {
+        for (var i = 0; i < squad.Members.Count; i++)
+        {
+            var agent = squad.Members[i];
+            // Where INK moved it, its stay is judged anew.
+            if (!AvoidAreas.LeavingFirst(squad, agent))
+            {
+                if (agent.Avoid.LeftGoal != null && !InkBridge.IsInkHeld(agent)) ResumeAfterLeaving(agent);
+                continue;
+            }
+            // A fighting member keeps its own sequence, as in UpdateAgents.
+            if (!agent.IsActive || InkBridge.IsInkHeld(agent) || CorpseEscort.InFlight(agent) || squad.CombatCallerMemberIdx == i
+                || squad.CombatCallerMemberIdx >= 0 && agent.Bot?.Memory is { HaveEnemy: true } or { IsUnderFire: true })
+                continue;
+            LeaveAvoidedArea(squad, agent);
+        }
+    }
+
+    // The goal is kept, not refused: whoever gave it sees it again once the bot is out.
+    private void LeaveAvoidedArea(Squad squad, Agent agent)
+    {
+        var state = agent.Avoid;
+        var objective = agent.Objective;
+        if (objective.Location != null && objective.Location != state.WaitHold)
+        {
+            // Set aside, not given up: it keeps its claim. A plan that gave its order again doesn't restart the walk out.
+            state.LeftGoal = objective.Location;
+            state.LeftSplinterParent = objective.SplinterParent;
+            objective.Location = agent.InkHoldWaypoint == state.WaitHold ? state.WaitHold : null;
+            if (objective.Location != null && agent.Movement.Status == MovementStatus.Moving)
+                objective.Status = ObjectiveStatus.Moving;
+        }
+        HoldOutsideAvoidedArea(squad, agent);
+    }
+
+    private void ResumeAfterLeaving(Agent agent)
+    {
+        var state = agent.Avoid;
+        var goal = state.LeftGoal;
+        state.LeftGoal = null;
+        // Out is out: a later step back inside is judged by its own walk.
+        state.LeaveFirst = state.StayRevision = -1;
+        var objective = agent.Objective;
+        // Someone else chose meanwhile.
+        if (objective.Location != state.WaitHold)
+        {
+            if (goal != objective.Location) waypointSystem.ReleaseClaim(goal.Id, agent.Id);
+            return;
+        }
+        agent.InkHoldWaypoint = null;
+        objective.Location = goal;
+        objective.SplinterParent = state.LeftSplinterParent;
+        objective.Status = ObjectiveStatus.None;
+        objective.DispatchTime = Time.time;
+        agent.Guard.CoverPoint = null;
+    }
+
+    // A hold is a virtual goal of the member's own, so that GotoObjectiveAction drops the old destination.
+    private Waypoint HoldAt(Agent agent, Vector3 spot, string name)
+    {
+        var waypoint = waypointSystem.CreateVirtualWaypoint(spot, name);
+        agent.InkHoldWaypoint = waypoint;
+        var objective = agent.Objective;
+        objective.Location = waypoint;
+        objective.SplinterParent = null;
+        objective.Status = ObjectiveStatus.None;
+        objective.DispatchTime = Time.time;
+        // Guard stands at this spot and never goes back to the cover of the goal just given up.
+        agent.Guard.CoverPoint = new CoverPoint(spot, Vector3.zero, CoverCategory.None, CoverLevel.Stay);
+        return waypoint;
+    }
+
     // True if any alive member is outside ORBIT control (IsActive=false, SAIN combat / healing has the bot).
     private static bool SquadAnyMemberInCombat(Squad squad)
     {
@@ -805,12 +1043,18 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
         locallyExhaustedLootCount = 0;
         _splinterScratch.Clear();
 
+        var avoidWait = AvoidAreas.Waiting(squad);
+
         // Independent-dispatch mode: each member picks their own roam splinter (extended radius + category
         // mask) instead of all converging on the squad anchor. Triggered during Kills roam and LootValue
         // active phases, but disabled when a combat caller is set (everyone converges on the caller instead),
         // AND disabled once the squad has decided to extract — letting members pick splinter loot on the way
         // to the exfil delays the whole extract chain indefinitely.
         var activeMain = squad.CombatCallerMemberIdx < 0 && !squad.ExtractRequested ? ActiveIndependentMain(squad) : null;
+        // A sweep left for a goal outside its cell, because what was left in it is avoided: all members take that goal.
+        if (activeMain?.FullLootSweep == true && squad.Avoid.SweepLeftGoalId is { } leftFor
+            && squadObjective.Location?.Id == leftFor)
+            activeMain = null;
         var useRoam = activeMain != null;
         var fullSweep = activeMain?.FullLootSweep == true;
         if (fullSweep)
@@ -839,7 +1083,6 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
         {
             var agent = squad.Members[i];
             var agentObjective = agent.Objective;
-
             // Skip every member who is themselves engaged. The caller's objective is a virtual waypoint at his
             // own feet (realigning would "reach" it instantly then reassign forever), and any other in-combat
             // member has a live SAIN sequence we'd queue a stale destination behind. Only non-combat members
@@ -907,6 +1150,11 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
                         agentObjective.SplinterParent = null;
                         agentObjective.Status = ObjectiveStatus.None;
                         agentObjective.DispatchTime = Time.time;
+                        if (agent.InkHoldWaypoint != null)
+                        {
+                            agent.InkHoldWaypoint = null;
+                            agent.Guard.CoverPoint = null;
+                        }
                         if (firstDispatch)
                             Log.Info($"{agent} solo extract ({agent.SoloExtractReason}) → bee-lining to {agent.SoloExtractTarget}");
                         else
@@ -922,6 +1170,8 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
                 agent.SoloExtractReason = null;
             }
 
+            if (AvoidAreas.LeavingFirst(squad, agent)) continue; // it walks out first (SendOutFirst)
+
             if (squad.CorpseEscort.UpdateMember(squad, agent, i, waypointSystem)) continue;
             if (squad.BossLoot.Owns(agent)) continue;
             if (squad.Camp.ReservesPendingAirdrop || squad.Camp.RetryMain != null || squad.Camp.Owns(agent)) continue;
@@ -930,6 +1180,21 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
                 && waypointSystem.TickUnlockedRoom(agent)) continue;
             if (squad.Operation?.Owns(agent) == true || squad.Rush?.Owns(agent) == true
                 || squad.MainApproach.Owns(agent) || ExtractCampApproach.Owns(squad, agent)) continue;
+            if (avoidWait)
+            {
+                // No squad goal to align with; a loot session in progress finishes.
+                if (agent.IsActive && !CorpseEscort.InFlight(agent)) HoldOutsideAvoidedArea(squad, agent);
+                continue;
+            }
+            // A bot walking out of an avoided area, or waiting for a refused squad goal to be replaced, keeps its hold
+            // until something changes; one still without a way out tries the next.
+            if (HoldIsCurrent(squad, agent) && MustHold(squad, agent))
+            {
+                if (agent.IsActive) HoldOutsideAvoidedArea(squad, agent);
+                continue;
+            }
+            if (agent.IsActive && agent.InkHoldWaypoint != null)
+                ResumeAfterInkHold(squad, agent);
 
             // An agent is "aligned" with the squad if their location IS the squad's main objective, OR if
             // they're working a splinter that was picked around the squad's current main objective. Without
@@ -952,6 +1217,8 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
             var finishedAnchorInRoam = (i == 0 || fullSweep || activeType == MainObjectiveType.Kills) && useRoam
                                              && agentObjective.SplinterParent == null
                                              && agentObjective.Location != null
+                                             // Inside an area walked through he stays with the squad (see below).
+                                             && !AvoidAreas.Crossing(squad, agent.Position)
                                              && agentObjective.Location == squadObjective.Location
                                              && agentObjective.Status == ObjectiveStatus.Finished;
             // Cross-anchor sticky: when the squad anchor flips (current main completed, leader switched
@@ -976,10 +1243,10 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
             var ownKillReroute = waypointSystem.TryGetNextOwnKillCorpseForAgent(squad, agent);
             var visibleAirdrop = ownKillReroute == null ? waypointSystem.TryFindOpportunisticAirdrop(agent) : null;
             var hasPendingAccess = waypointSystem.TryResumeMemberWaypoint(agent, out var pendingPick, out var pendingParent);
-            var aligned = !splinterAlreadyDone && !finishedAnchorInRoam
-                          && !hasPendingAccess
+            var aligned = !hasPendingAccess
                           && visibleAirdrop == null
                           && (ownKillReroute == null || agentObjective.Location == ownKillReroute)
+                          && !splinterAlreadyDone && !finishedAnchorInRoam
                           && (agentObjective.Location == squadObjective.Location
                               || (agentObjective.SplinterParent != null
                                   && agentObjective.SplinterParent == squadObjective.Location)
@@ -1025,7 +1292,7 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
                 // Dispatch priority:
                 //   1. Own-kill direct: the specific agent who landed the
                 // corpse kill goes to its nearest eligible pending body, not a random splinter.
-                //   2. Anchor-first for the leader (i=0): exactly one
+                //   2. Anchor-first for the leader : exactly one
                 // member works the anchor itself, others get splinters. Solo squads naturally end up here
                 // too, so the bot loots the anchor before its splinters. Falls through to the splinter branch
                 // once the anchor is in CompletedPoiIds.
@@ -1159,8 +1426,7 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
                 {
                     var excludeForLoot = UnionWithAgentSkips(_splinterScratch, agent);
                     var splinter = waypointSystem.FindLootSplinterForFollower(
-                        squadObjective.Location, squad, excludeForLoot,
-                        squad.Personality != null
+                        squadObjective.Location, squad, excludeForLoot, squad.Personality != null
                             ? squad.Personality.SplinterSearchRadius
                             : Orbit.Sain.PersonalityFallback.SplinterSearchRadius);
                     if (splinter != null)
@@ -1212,6 +1478,21 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
                     }
                 }
 
+                // A refused squad goal stays refused until it is picked anew: no member is offered it.
+                if (targetLoc != null && targetLoc == squadObjective.Location && AvoidAreas.Refuses(squad, targetLoc))
+                {
+                    targetLoc = null;
+                    splinterParent = null;
+                }
+
+                // Nothing of his own inside an area the squad walks through: he walks with the squad, not standing in it.
+                if (targetLoc == null && !anchorTaken && squadObjective.Location != null
+                    && AvoidAreas.Crossing(squad, agent.Position))
+                {
+                    targetLoc = squadObjective.Location;
+                    splinterParent = null;
+                }
+
                 // Splinters do not pass through the shared waypoint's assignment gate. Authorize the
                 // selected target's doors before either moving or taking the already-in-radius shortcut.
                 if (targetLoc != null && !waypointSystem.TryPrepareMemberWaypoint(agent, targetLoc, splinterParent, out var accessPending))
@@ -1223,6 +1504,13 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
                         Log.Debug($"{agent} member waypoint access rejected: {targetLoc}; selecting another target");
                     targetLoc = null;
                     splinterParent = null;
+                }
+
+                // Nothing to walk to: a bot inside an avoided area leaves it, one whose squad goal is refused waits.
+                if (targetLoc == null && agent.IsActive && !CorpseEscort.InFlight(agent) && MustHold(squad, agent))
+                {
+                    HoldOutsideAvoidedArea(squad, agent);
+                    continue;
                 }
 
                 // Keep searching on later ticks (claims can be released and corpses can appear), but do not
@@ -1276,8 +1564,8 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
                 // back here once they're done.
                 if (squadObjective.Location != null && squadObjective.CoverPoints.Count > 0)
                 {
-                    var coverPointIdx = i % squadObjective.CoverPoints.Count;
-                    agent.Guard.CoverPoint = squadObjective.CoverPoints[coverPointIdx];
+                    var cover = squadObjective.CoverPoints[i % squadObjective.CoverPoints.Count];
+                    agent.Guard.CoverPoint = AvoidAreas.MustLeave(squad, cover.Position) ? null : cover;
                 }
                 else
                 {
@@ -1357,6 +1645,7 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
             }
         }
 
+        // INK reads where each bot is being sent, after everything that could change it this tick.
         return finishedCount;
     }
 
@@ -1530,7 +1819,9 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
                             break;
                         }
                     }
-                    var engaged = anyMemberInCell && squad.CombatCallerMemberIdx < 0;
+                    // Waiting outside an avoided area uses up none of the area's time.
+                    var waiting = AvoidAreas.Waiting(squad);
+                    var engaged = anyMemberInCell && squad.CombatCallerMemberIdx < 0 && !waiting;
                     if (engaged)
                     {
                         if (main.LootValueLastEngagedAt > 0f)
@@ -1551,7 +1842,8 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
                         {
                             main.LootValueInterrupted = true;
                             Orbit.Api.OrbitTelemetry.MainObjectivesRevision++;
-                            var cause = !anyMemberInCell ? "out of cell" : "in combat (SAIN took over)";
+                            var cause = !anyMemberInCell ? "out of cell"
+                                : waiting ? "waiting outside an avoided area" : "in combat (SAIN took over)";
                             Log.Info($"{squad} LootValue main at {main.CellCoords} interrupted — {cause} (engaged-time so far {main.LootValueElapsedEngaged:F0}s)");
                         }
                     }
@@ -1790,14 +2082,17 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
         // Synthetic POIs get a short-term visit cooldown so the squad doesn't ping-pong on the same
         // patrol-filler coordinate between wait timers. Quest is handled separately (permanent squad
         // blacklist via CompletedPoiIds). Loot POIs already have their own mechanisms.
+        // A goal dropped for an avoided area was not visited.
         if (objective.Location != null
-            && objective.Location.Category == WaypointCategory.Synthetic)
+            && objective.Location.Category == WaypointCategory.Synthetic
+            && !AvoidAreas.Refuses(squad, objective.Location))
         {
             squad.RecentlyVisitedPoiCooldowns[objective.Location.Id] =
                 Time.time + ServerConfig.MainObjectives.SyntheticVisitCooldownSeconds;
         }
 
         Waypoint newLocation;
+        var requestPos = squad.Leader.Bot.Position;
         // Loot-value extract: a squad that's hit its threshold ignores normal cell dispatch and bee-lines to
         // the nearest eligible exfil. ALWAYS re-route to the exfil while ExtractRequested is set. Re-picking
         // the same exfil is a no-op alignment-wise (UpdateAgents sees the same reference and skips
@@ -1816,7 +2111,7 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
                 // No eligible exfil left on the map. Fall back to normal dispatch so the squad doesn't stall
                 // forever.
                 Log.Warning($"{squad} ExtractRequested but no eligible exfil found, falling back to normal dispatch");
-                newLocation = waypointSystem.RequestNear(squad, squad.Leader.Bot.Position, objective.LocationPrevious);
+                newLocation = waypointSystem.RequestNear(squad, requestPos, objective.LocationPrevious);
             }
         }
         else
@@ -1825,9 +2120,7 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
             // roam radius. Inside the leash the leader's current position drives RequestNear so the squad
             // keeps drifting freely on splinter loot / nearby POIs. Outside the leash, bias the next dispatch
             // toward the main's anchor so the squad doesn't permanently wander off.
-            var leaderPos = squad.Leader.Bot.Position;
             var pinAnchor = GetInProgressMainAnchor(squad);
-            Vector3 requestPos;
             if (pinAnchor.HasValue)
             {
                 var leash = ServerConfig.MainObjectives.RoamSplinterRadius;
@@ -1835,12 +2128,8 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
                 // wrongly snap the leader back the moment a height mismatch crosses the leash threshold (a
                 // bot looting in a Resort basement is "50m away" from the cell anchor at Y=0 in 3D, but 0m
                 // horizontally).
-                var distSqr = WaypointSystem.XzDistanceSqr(leaderPos, pinAnchor.Value);
-                requestPos = distSqr > leash * leash ? pinAnchor.Value : leaderPos;
-            }
-            else
-            {
-                requestPos = leaderPos;
+                var distSqr = WaypointSystem.XzDistanceSqr(requestPos, pinAnchor.Value);
+                if (distSqr > leash * leash) requestPos = pinAnchor.Value;
             }
             newLocation = waypointSystem.RequestNear(squad, requestPos, objective.LocationPrevious);
 
@@ -1870,6 +2159,14 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
                 return;
             }
             squad.PendingDispatchCompletedCurrent = false;
+            // The squad waits for an avoided goal: not a failed dispatch, no backoff and no island pin.
+            if (AvoidAreas.Waiting(squad))
+            {
+                objective.LocationPrevious = objective.Location ?? objective.LocationPrevious;
+                objective.Location = null;
+                objective.Status = SquadObjectiveState.Active;
+                return;
+            }
             squad.ConsecutiveDispatchFailures++;
             var delay = squad.ConsecutiveDispatchFailures == 1 ? .5f
                 : squad.ConsecutiveDispatchFailures == 2 ? 1f
@@ -1882,6 +2179,7 @@ public class GotoObjectiveStrategy(SquadData squadData, WaypointSystem waypointS
             return;
         }
 
+        AvoidAreas.EndWait(squad);
         // Successful dispatch — reset the islanded counter so we don't pin a squad to its cell forever after
         // one good streak of failures.
         squad.ConsecutiveDispatchFailures = 0;

@@ -5,6 +5,7 @@ using EFT;
 using Orbit.Config;
 using Orbit.Entities;
 using Orbit.Helpers;
+using Orbit.Interop;
 using Orbit.Navigation;
 using Orbit.Systems;
 using Orbit.Tasks;
@@ -380,7 +381,8 @@ public class OrbitManager
             var atExfil = target != null && (agent.Position - target.Position).sqrMagnitude <= EmergencyExtractExfilProximitySqr;
             var moved = (agent.Position - agent.EmergencyExtractLastPos).sqrMagnitude > EmergencyExtractStuckMoveRadiusSqr;
             // Any state other than sitting still at the exfil resets the clock, so it's never despawned elsewhere.
-            if (!atExfil || inCombat || moved)
+            // A bot INK holds leaves only from inside its exit (ExtractAction), never from near it.
+            if (!atExfil || inCombat || moved || InkBridge.IsInkHeld(agent) || MovementSystem.IsTravelPaused(agent))
             {
                 agent.EmergencyExtractLastPos = agent.Position;
                 agent.EmergencyExtractStillSince = now;

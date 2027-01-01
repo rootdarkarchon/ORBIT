@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using Orbit.Entities;
 using Orbit.Helpers;
+using Orbit.Interop;
 using Orbit.Navigation;
 using Orbit.Sain;
 using Orbit.Settings;
@@ -27,7 +28,7 @@ internal sealed class CorpseEscort
         public int Layout;
         public int Failures;
         public int ArrivalFailures;
-        public bool WaitingFallback;
+        public bool WaitingFallback, LeftToWalkOut;
         public readonly List<Vector3> Rejected = new();
     }
 
@@ -93,6 +94,12 @@ internal sealed class CorpseEscort
                 End(squad, waypoints, "owner or mission changed");
                 return false;
             }
+            // A loot session in progress finishes.
+            if (!InFlight(Looter) && AvoidAreas.Refuses(squad, Returning ? _returnWaypoint : Target))
+            {
+                End(squad, waypoints, "avoided area");
+                return false;
+            }
 
             if (Returning)
             {
@@ -144,7 +151,8 @@ internal sealed class CorpseEscort
         {
             foreach (var member in squad.Members)
             {
-                if (!Available(member)) continue;
+                // One walking out of an avoided area takes a body up again once he is out.
+                if (!Available(member) || AvoidAreas.LeavingFirst(squad, member)) continue;
                 var candidate = pass == 2 ? waypoints.TryGetNextOwnKillCorpseForAgent(squad, member)
                     : member.Objective.Location;
                 var waitingForOtherLoot = pass == 3 && InFlight(member)
@@ -154,6 +162,7 @@ internal sealed class CorpseEscort
                 if ((!waitingForOtherLoot && candidate?.Category != WaypointCategory.Corpse) || candidate.Target == null
                     || !GotoObjectiveAction.IsLootableForAgent(member, candidate)) continue;
                 if (pass == 0 && !InFlight(member)) continue;
+                if (!InFlight(member) && AvoidAreas.Refuses(squad, candidate)) continue;
                 if (pass is 1 or 2 && (InFlight(member) || squad.CompletedPoiIds.Contains(candidate.Id)
                     || member.ValueSkippedPoiIds.Contains(candidate.Id)
                     || waypoints.IsClaimedByOther(candidate.Id, member.Id)
@@ -225,7 +234,11 @@ internal sealed class CorpseEscort
         if (!_slots.TryGetValue(agent, out var slot))
             _slots[agent] = slot = new Slot { Layout = memberIndex + Random.Range(0, 16) };
         if (!slot.CheckedLoot && TryNearbyLoot(squad, agent, slot, waypoints)) return true;
-        if (Time.time < slot.NextUpdate) return true;
+        // Pick again at once when an avoided area took his spot, and when he has walked out of one.
+        var dropped = slot.LeftToWalkOut
+            ? !AvoidAreas.MustLeave(squad, agent.Position)
+            : slot.Assigned != null && agent.Objective.Location == null;
+        if (Time.time < slot.NextUpdate && !dropped) return !slot.LeftToWalkOut;
 
         var holding = Mode == SquadLootWaitMode.HoldCover;
         var atBody = holding || Looter.Objective.Status == ObjectiveStatus.Looting
@@ -239,8 +252,9 @@ internal sealed class CorpseEscort
             && slot.AtBody == atBody && (slot.Anchor - anchor).sqrMagnitude < 36f)
             return true;
 
-        if (slot.WaitingFallback && (slot.Anchor - anchor).sqrMagnitude < 225f) return true;
+        if (slot.WaitingFallback && !dropped && (slot.Anchor - anchor).sqrMagnitude < 225f) return true;
         slot.WaitingFallback = false;
+        slot.LeftToWalkOut = false;
         slot.NextUpdate = Time.time + Random.Range(2.5f, 4f);
         if ((slot.Anchor - anchor).sqrMagnitude > 225f)
         {
@@ -252,6 +266,7 @@ internal sealed class CorpseEscort
             if (slot.Rejected.Count < 8) slot.Rejected.Add(slot.Assigned.Position);
             if (++slot.ArrivalFailures >= 3)
             {
+                if (LeaveToWalkOut(squad, agent, slot)) return false;
                 WaitLocally(squad, agent, slot, anchor, atBody, waypoints);
                 return true;
             }
@@ -270,11 +285,12 @@ internal sealed class CorpseEscort
                 _occupied.Add(pair.Value.Assigned.Position);
         if (!waypoints.TryPickCorpseEscortPosition(agent, holding ? _holdAnchor : Looter.Position,
                 anchor, useCover ? _covers : null,
-                _occupied, slot.Rejected, slot.Layout, out var cover, maxPaths: 6))
+                _occupied, slot.Rejected, slot.Layout, out var cover, maxPaths: 6, keepOut: true))
         {
             // Do not send an escort to an unvalidated point or keep pathfinding every tick.
             slot.NextUpdate = Time.time + 4f;
             slot.Anchor = anchor;
+            if (LeaveToWalkOut(squad, agent, slot)) return false;
             // Stop the previous mission's move order even during the delay before our one retry.
             slot.Failures++;
             WaitLocally(squad, agent, slot, anchor, atBody, waypoints, final: slot.Failures >= 2);
@@ -376,6 +392,17 @@ internal sealed class CorpseEscort
         Assign(agent, slot.Assigned, new CoverPoint(agent.Position, Vector3.zero,
             CoverCategory.None, CoverLevel.Stay), waypoints);
         Log.Debug($"{agent} corpse escort local wait: cover route unavailable, anchor={anchor}, retry={!final}");
+    }
+
+    // A follower without a spot does not wait inside an avoided area: he gives the slot up until the next try,
+    // and the ordinary dispatch walks him out.
+    private static bool LeaveToWalkOut(Squad squad, Agent agent, Slot slot)
+    {
+        if (!AvoidAreas.MustLeave(squad, agent.Position)) return false;
+        ForgetSlot(squad, agent, slot);
+        slot.Assigned = null;
+        slot.LeftToWalkOut = true;
+        return true;
     }
 
     private static void ForgetSlot(Squad squad, Agent agent, Slot slot)
@@ -494,9 +521,14 @@ internal sealed class CorpseEscort
 
     private static void Resume(Squad squad, Agent agent, WaypointSystem waypoints)
     {
+        if (Orbit.Interop.InkBridge.IsInkHeld(agent)) return;
         var index = squad.Members.IndexOf(agent);
-        CoverPoint? cover = squad.Objective.Location != null && squad.Objective.CoverPoints.Count > 0
+        var goal = squad.Objective.Location;
+        // A refused mission is not handed back; the ordinary dispatch decides what he does instead.
+        if (goal != null && AvoidAreas.Refuses(squad, goal)) goal = null;
+        CoverPoint? cover = goal != null && squad.Objective.CoverPoints.Count > 0
             ? squad.Objective.CoverPoints[index % squad.Objective.CoverPoints.Count] : null;
-        Assign(agent, squad.Objective.Location, cover, waypoints);
+        if (cover is { } spot && AvoidAreas.MustLeave(squad, spot.Position)) cover = null;
+        Assign(agent, goal, cover, waypoints);
     }
 }

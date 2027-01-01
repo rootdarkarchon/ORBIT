@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using Orbit.Interop;
 using Orbit.Entities;
 using Orbit.Helpers;
 using Orbit.Navigation;
@@ -123,6 +124,14 @@ internal sealed partial class AmbushDirector(WaypointSystem waypoints)
             squad.Camp.End(squad, reason);
             return false;
         }
+        // Kept pending: nothing is given up while the areas last.
+        if (WaypointSystem.SiteAvoided(squad, site.Position))
+        {
+            CancelFormation(squad);
+            // Paused, the drop no longer holds the members back from the squad's goal.
+            squad.Camp.SuspendAirdrop(squad, "avoided area");
+            return false;
+        }
         if (!squad.Camp.ResumeCheckDue()) return false;
         var busy = AirdropBusyReason(squad, waypoints);
         if (busy != null)
@@ -132,6 +141,13 @@ internal sealed partial class AmbushDirector(WaypointSystem waypoints)
             return false;
         }
         squad.Camp.ResumeAirdrop(squad);
+        if (WaypointSystem.CampWaits(squad, site.Position, actor: null, everybody: true))
+        {
+            // The approach gives no orders meanwhile and starts its clocks anew.
+            squad.Camp.Approach?.Release();
+            squad.Camp.Approach = null;
+            return true;
+        }
         var approach = squad.Camp.Approach ??= new AirdropApproach(squad, site, waypoints);
         if (!approach.Tick())
         {
@@ -193,9 +209,16 @@ internal sealed partial class AmbushDirector(WaypointSystem waypoints)
                 var delta = main.Position - squad.Leader.Position;
                 var distance = delta.x * delta.x + delta.z * delta.z;
                 if (!rule.Enabled || distance > rule.SearchRadius * rule.SearchRadius || distance >= nearest) continue;
+                if (WaypointSystem.SiteAvoided(squad, main.CampSite?.Position ?? main.Position)) continue;
                 nearest = distance;
                 pending = main;
             }
+        // A retry whose place became avoided is let go without counting; the main stays.
+        if (retry != null && WaypointSystem.SiteAvoided(squad, retry.CampSite?.Position ?? retry.Position))
+        {
+            squad.Camp.CancelMainRetry();
+            return false;
+        }
         if (pending != null)
         {
             // Finish the staged approach before consuming the local cover attempts.
@@ -226,7 +249,8 @@ internal sealed partial class AmbushDirector(WaypointSystem waypoints)
         if (Time.time < squad.Camp.NextCheck) return false;
         squad.Camp.NextCheck = Time.time + cfg.CheckInterval * Random.Range(.8f, 1.2f);
         waypoints.CollectAmbushSites(squad, CampSiteKind.Airdrop, cfg.Airdrops.SearchRadius, _candidates);
-        _candidates.RemoveAll(site => squad.Camp.VisitedAirdrops.Contains(site));
+        _candidates.RemoveAll(site => squad.Camp.VisitedAirdrops.Contains(site)
+            || WaypointSystem.SiteAvoided(squad, site.Position));
         if (_candidates.Count == 0) { Decision(squad, null, "periodic", "no unvisited candidate in range"); return false; }
         var roll = Random.value;
         if (roll >= Style(squad).AirdropChance) { Decision(squad, null, "periodic", "roll rejected", roll); return false; }
@@ -240,7 +264,8 @@ internal sealed partial class AmbushDirector(WaypointSystem waypoints)
 
     private bool TryFormation(Squad squad, AmbushSite site, MainObjective main)
     {
-        if (!waypoints.IsAmbushSiteAvailable(site, squad.Leader.BotCategory)) return false;
+        if (!waypoints.IsAmbushSiteAvailable(site, squad.Leader.BotCategory)
+            || WaypointSystem.SiteAvoided(squad, site.Position)) return false;
         var search = new CampFormationSearch(waypoints, squad, site, main);
         _formations.Add(squad, search); waypoints.ScheduleFrameSearch(search);
         return ContinueFormation(squad);

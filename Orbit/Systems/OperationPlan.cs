@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using EFT;
 using EFT.Interactive;
+using Orbit.Interop;
 using Orbit.Entities;
 using Orbit.Helpers;
 using Orbit.Navigation;
@@ -115,7 +116,9 @@ internal sealed partial class OperationPlan : IObjectiveWork
             || ServerConfig.MultiStep.Weight(Definition.Id) <= 0
             || (!Definition.Extraction && squad.ExtractRequested)) return End(squad, waypoints, "cancelled");
         // Paused orders may be replaced by the combat rally. Rebuild from current positions on resume.
-        if (combat || now < squad.GhostFightUntil)
+        if (combat || now < squad.GhostFightUntil
+            || WaypointSystem.PlanPausesForAreas(squad, Current.Position, Definition.Extraction, _actor,
+                everybody: Current.Kind == OperationStepKind.Regroup))
         {
             _nativeInteraction.Reset();
             _hermeticRecovery.Reset();
@@ -216,6 +219,8 @@ internal sealed partial class OperationPlan : IObjectiveWork
             // Set per search from the current actor: a ghost or a replacement operator must not inherit it.
             step.MaxFlatReach = _closerTried && !_actor.IsDormant ? AwakeReach : 0f;
 #endif
+            _route.LeftOut = AvoidAreas.LegsOf(squad);
+            _route.ExitWay = Definition.Extraction;
             var found = !_searchingRecorded && waypoints.TryOperationPoint(_actor, step, _route, out _anchor, out final, _retries, _approachHistory);
             if (_searchingRecorded)
             {
@@ -558,6 +563,9 @@ internal sealed partial class OperationPlan : IObjectiveWork
         return true;
     }
 
+    /// <summary>Where an extraction mission leaves the map.</summary>
+    internal Vector3 ExitPosition => _steps[_steps.Count - 1].Position;
+
     internal bool IsExit(Waypoint point) => Active && Current.Kind == OperationStepKind.Extract && Current.Exit == point;
 
     internal bool CanExtractOpenSaferoom(Agent agent, ExfiltrationPoint exit)
@@ -671,7 +679,7 @@ internal sealed partial class OperationPlan : IObjectiveWork
         _interactionLookActor = null;
         foreach (var pair in _orders)
         {
-            if (pair.Key.Objective.Location == pair.Value)
+            if (!Orbit.Interop.InkBridge.IsInkHeld(pair.Key) && pair.Key.Objective.Location == pair.Value)
             {
                 pair.Key.Objective.Location = null; pair.Key.Objective.SplinterParent = null;
                 pair.Key.Objective.Status = ObjectiveStatus.None; pair.Key.Guard.CoverPoint = null;

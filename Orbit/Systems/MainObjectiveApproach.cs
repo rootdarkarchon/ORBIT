@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using Orbit.Entities;
+using Orbit.Interop;
 using Orbit.Helpers;
 using Orbit.Navigation;
 using UnityEngine;
@@ -70,11 +71,18 @@ internal sealed class MainObjectiveApproach : IObjectiveWork
         if (combat || !leader.IsActive || now < squad.GhostFightUntil || squad.Operation != null
             || squad.Camp.Active || squad.Camp.PendingAirdrop != null || squad.Camp.RetryMain != null
             || squad.InvestigateNoisePosition.HasValue || squad.PreInterruptObjectiveLocation != null
-            || RushPlan.HasPendingOwnKill(squad, waypoints))
+            || RushPlan.HasPendingOwnKill(squad, waypoints) || waypoints.MainApproachAvoided(squad, _target)
+            // An area main has no point of its own to ask; its anchors are asked above.
+            // A pending main is only asked about; once the approach holds the squad it pauses or walks through.
+            || (_active ? WaypointSystem.PlanPausesForAreas(squad, _target.HasAreaAnchor ? null : _target.Position,
+                    actor: squad.Leader)
+                : AvoidAreas.HoldsPlan(squad, squad.Leader)
+                  || !_target.HasAreaAnchor && WaypointSystem.AvoidsPlace(squad, _target.Position)))
         {
             Release(squad, waypoints); _paused = true; return false;
         }
         if (_paused) { _paused = false; dt = 0; _route.Reset(); }
+        if (MovementSystem.IsTravelPaused(leader)) dt = 0;
         _elapsed += dt;
         if (_progress.Observe(leader.Position, _target.Position, _elapsed, _target.HasAreaAnchor)) _lastProgress = _elapsed;
         if (!_active)
@@ -121,6 +129,7 @@ internal sealed class MainObjectiveApproach : IObjectiveWork
                 return Retry(squad, waypoints, "no ground destination in main area");
             _routeTarget = destination;
         }
+        _route.LeftOut = AvoidAreas.LegsOf(squad);
         if (!_route.Find(leader.Position, _routeTarget.Value, out _leg, out _, _failures, _history,
             floorAware: !_target.HasAreaAnchor))
         {
@@ -178,7 +187,7 @@ internal sealed class MainObjectiveApproach : IObjectiveWork
         waypoints.CancelOperationWork(this);
         foreach (var pair in _orders)
         {
-            if (pair.Key.Objective.Location == pair.Value)
+            if (!Orbit.Interop.InkBridge.IsInkHeld(pair.Key) && pair.Key.Objective.Location == pair.Value)
             {
                 pair.Key.Objective.Location = null; pair.Key.Objective.SplinterParent = null;
                 pair.Key.Objective.Status = ObjectiveStatus.None;

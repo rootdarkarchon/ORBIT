@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using Orbit.Entities;
 using Orbit.Helpers;
+using Orbit.Interop;
 using Orbit.Navigation;
 using UnityEngine;
 using UnityEngine.AI;
@@ -59,6 +60,8 @@ public partial class WaypointSystem
         state.RetryAt = Time.time + 3f;
         if (!search.Valid) return null;
         var point = search.Result;
+        // An area that appeared while the search ran: the point is not handed out and not remembered.
+        if (point != null && AvoidAreas.Refuses(agent.Squad, point)) point = null;
         if (point != null)
         {
             state.Recent.Add((search.Origin, Time.time + 20f));
@@ -113,7 +116,8 @@ public partial class WaypointSystem
             var radius = 8f * (1 + index / 16);
             var candidate = Origin + new Vector3(Mathf.Cos(angle) * radius, 0, Mathf.Sin(angle) * radius);
             if (!NavMesh.SamplePosition(candidate, out var hit, 2f, NavMesh.AllAreas)
-                || !Allowed(hit.position) || (hit.position - Origin).sqrMagnitude < 25f) return true;
+                || !Allowed(hit.position) || (hit.position - Origin).sqrMagnitude < 25f
+                || AvoidAreas.Holds(_squad, hit.position)) return true;
             foreach (var previous in _recent)
                 if ((previous.Point - hit.position).sqrMagnitude < 16f) return true;
             foreach (var other in _squad.Members)
@@ -127,6 +131,7 @@ public partial class WaypointSystem
                 || PathHelper.TotalLength(corners) > 64f) return true;
             foreach (var corner in corners)
                 if (!Allowed(corner)) return true;
+            if (!AvoidAreas.FreeWalk(_squad, Origin, corners)) return true;
             // Patrol never opens an access shortcut through a locked room. A mesh can be
             // carved open for somebody else's unlock roll while the leaf is still locked.
             var locked = _owner.CollectNearbyLockedDoors(Origin, 76f);

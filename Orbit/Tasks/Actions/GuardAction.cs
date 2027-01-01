@@ -151,7 +151,8 @@ public class GuardAction(AgentData dataset, MovementSystem movementSystem, float
                     // Sprint to cover honours the same faction / personality gate as objective dispatch
                     // (scavs and Timmy never sprint).
                     var sprintAllowed = SprintGate.IsAllowedByFaction(agent);
-                    movementSystem.MoveToByPath(agent, coverPoint.Position, sprint: sprintAllowed, urgency: MovementUrgency.Low);
+                    movementSystem.MoveToByPath(agent, coverPoint.Position, sprint: sprintAllowed, urgency: MovementUrgency.Low,
+                        errand: true);
                     guard.Status = GuardStatus.Moving;
                     Log.Debug($"{agent} guarding: moving to cover point (sprint={sprintAllowed})");
                     break;
@@ -168,7 +169,10 @@ public class GuardAction(AgentData dataset, MovementSystem movementSystem, float
 
                     // Sleeping guards need no sweep. Extract campers check a walkable approach
                     // from their actual eye position when awake.
-                    if (agent.IsDormant || (camping && camp.Site.Kind is CampSiteKind.Extract or CampSiteKind.Airdrop))
+                    // A bot waiting out an avoided area crouches and looks only where the man would come from.
+                    var waiting = Orbit.Interop.AvoidAreas.IsWaitGoal(agent);
+                    if (waiting) MovementSystem.ResetGait(agent, pose: 0f);
+                    if (agent.IsDormant || waiting || (camping && camp.Site.Kind is CampSiteKind.Extract or CampSiteKind.Airdrop))
                     {
                         guard.AirdropWatch = default;
                         guard.Status = GuardStatus.Watch;

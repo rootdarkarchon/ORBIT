@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using Orbit.Entities;
 using Orbit.Helpers;
+using Orbit.Interop;
 using Orbit.Navigation;
 using Orbit.Settings;
 using UnityEngine;
@@ -128,6 +129,8 @@ internal sealed partial class CampPlan
     internal bool Tick(Squad squad, WaypointSystem waypoints)
     {
         if (!Active) return false;
+        if (WaypointSystem.SiteAvoided(squad, Site.Position)) { LeaveForAreas(squad); return false; }
+        var sinceTick = Mathf.Max(0f, Time.time - _lastTick);
         PauseMission(squad);
         if (Site.Kind == CampSiteKind.Airdrop)
         {
@@ -151,6 +154,14 @@ internal sealed partial class CampPlan
             else End(squad, reason);
             return false;
         }
+        // While a bot walks out first its place in the camp is not its goal. The camp needs all of them; its clocks stand.
+        if (WaypointSystem.CampWaits(squad, Site.Position, actor: null, everybody: true))
+        {
+            _startedAt += sinceTick;
+            _lootStartedAt += sinceTick;
+            _holdTick = Time.time;
+            return true;
+        }
         // A late member needs a new formation. Release the detour instead of leaving it behind.
         if (Slots.Count != squad.Size) { Interrupt(squad, "group changed"); return false; }
         // Cover failure removes the ambush delay, including when the crate lands during approach.
@@ -163,7 +174,14 @@ internal sealed partial class CampPlan
             if (!squad.Members.Contains(agent) || !Owns(agent))
             { Interrupt(squad, "assignment changed"); return false; }
             if (agent.Objective.Status == ObjectiveStatus.Failed)
-            { End(squad, agent == Looter ? "airdrop loot failed" : "route failed or assignment changed"); return false; }
+            {
+                // A walk an avoided area leaves no way for is no failed route of the camp.
+                var avoided = AvoidAreas.Refuses(squad, agent.Objective.Location);
+                if (avoided) AvoidAreas.NoteNoWaySite(squad, Site.Position);
+                if (avoided) LeaveForAreas(squad);
+                else End(squad, agent == Looter ? "airdrop loot failed" : "route failed or assignment changed");
+                return false;
+            }
             if (agent == Looter)
             {
                 if (agent.Objective.Status == ObjectiveStatus.Finished)
@@ -263,6 +281,13 @@ internal sealed partial class CampPlan
         }
     }
 
+    // An airdrop is kept for when the areas change; any other camp is offered again then.
+    private void LeaveForAreas(Squad squad)
+    {
+        if (AirdropTarget != null) SuspendAirdrop(squad, "avoided area");
+        else End(squad, "avoided area");
+    }
+
     internal void End(Squad squad, string reason)
     {
         CancelMainRetry();
@@ -316,7 +341,7 @@ internal sealed partial class CampPlan
         foreach (var pair in Slots)
         {
             var agent = pair.Key;
-            if (agent.Objective.Location == pair.Value)
+            if (!Orbit.Interop.InkBridge.IsInkHeld(agent) && agent.Objective.Location == pair.Value)
             {
                 agent.Objective.Location = null;
                 agent.Objective.SplinterParent = null;
