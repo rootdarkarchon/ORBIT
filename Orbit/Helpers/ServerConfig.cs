@@ -73,9 +73,13 @@ public static class ServerConfig
     {
 #if SPT5
         [JsonInclude, JsonPropertyName("squad_rally")] public bool SquadRally = true;
+        [JsonInclude, JsonPropertyName("patrol_look_around")] public bool PatrolLookAround = true;
+        [JsonInclude, JsonPropertyName("no_visible_jumps")] public bool NoVisibleJumps = true;
         [JsonInclude, JsonPropertyName("emergency_extract_enabled")] public bool EmergencyExtractEnabled = true;
 #else
         [JsonProperty("squad_rally")] public bool SquadRally = true;
+        [JsonProperty("patrol_look_around")] public bool PatrolLookAround = true;
+        [JsonProperty("no_visible_jumps")] public bool NoVisibleJumps = true;
         [JsonProperty("emergency_extract_enabled")] public bool EmergencyExtractEnabled = true;
 #endif
     }

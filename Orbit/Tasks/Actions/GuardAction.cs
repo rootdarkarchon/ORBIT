@@ -194,6 +194,16 @@ public class GuardAction(AgentData dataset, MovementSystem movementSystem, float
                 case GuardStatus.Watch:
                     // Dormant: no gaze to fake (Steering sleeps with the GameObject).
                     if (agent.IsDormant) continue;
+                    if (Orbit.Interop.AvoidAreas.IsWaitGoal(agent))
+                    {
+                        if (guard.WatchTimeout <= Time.time && Orbit.Interop.AvoidAreas.WatchPoint(agent) is { } man)
+                        {
+                            var toward = man + Vector3.up - agent.Player.PlayerBones.Head.position;
+                            LookSystem.LookToDirection(agent, LookSystem.RandomDirectionInEllipse(toward.normalized, 20f, 5f), 90f);
+                            guard.WatchTimeout = Time.time + Random.Range(3f, 8f);
+                        }
+                        continue;
+                    }
                     if (agent.Squad?.Camp.Owns(agent) == true)
                     {
                         if (guard.WatchTimeout <= Time.time)

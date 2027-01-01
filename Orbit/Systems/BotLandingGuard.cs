@@ -375,7 +375,8 @@ internal static class BotLandingGuard
         landing = default;
         var player = bot?.GetPlayer;
         if (player == null || bot.IsDead || !bot.gameObject.activeSelf
-            || GhostBodyTransition.Busy(player) || !BotGroundPlacement.Finite(player.Position)) return false;
+            || GhostBodyTransition.Busy(player) || !BotGroundPlacement.Finite(player.Position)
+            || JumpSight.Enabled && JumpSight.InCombat(bot)) return false;
         RefreshHumans();
         var origin = player.Position;
         // Native handoff can start off-mesh, so no complete path from that invalid start is required.

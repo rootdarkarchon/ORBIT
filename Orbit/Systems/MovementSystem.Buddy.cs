@@ -40,9 +40,6 @@ public partial class MovementSystem
         if (Time.time < movement.DoorInteractHoldUntil
             || !agent.IsDormant && (movement.DoorsNearby || agent.Bot.DoorOpener.Interacting)) return false;
         var corner = movement.CurrentCorner;
-        return !IsSteep(movement.Path[corner] - (corner > 0 ? movement.Path[corner - 1] : agent.Position));
+        return !LookSystem.IsSteep(movement.Path[corner] - (corner > 0 ? movement.Path[corner - 1] : agent.Position));
     }
-
-    private static bool IsSteep(Vector3 segment)
-        => Mathf.Abs(segment.y) > .3f && segment.y * segment.y > .16f * (segment.x * segment.x + segment.z * segment.z);
 }

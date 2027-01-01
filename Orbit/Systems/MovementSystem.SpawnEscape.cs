@@ -181,6 +181,7 @@ public partial class MovementSystem
                 BeginRescueVerification(agent, "spawn-rescue");
                 ResetAfterRescue(agent, resume: false);
                 stuck.SpawnIslandRescued = true;
+                NoWayLog.Moved(agent.Bot, fromPos, "island");
                 Log.Info($"{agent} spawn-island rescue: teleported {Vector3.Distance(fromPos, wpDest):F0}m to a reachable waypoint (off the disconnected spawn chunk) from={fromPos} to={wpDest}");
                 RefreshSquadAfterIslandRescue(agent, wpDest);
                 return;

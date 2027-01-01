@@ -282,6 +282,10 @@ public class Plugin : BaseUnityPlugin
         EnableSafe(new EmptyMainWeaponPatch());
 #endif
         EnableSafe(new OrbitMoverMotionPatch());
+        EnableSafe(new PatrolHeadPatch());
+        EnableSafe(new VanillaJumpPatch());
+        EnableSafe(new PathErrorJumpPatch());
+        EnableSafe(new PathErrorMovePatch());
 
         // Ghost Mode: awake bots must not raycast dormant (deactivated) ones. Inert while the limiter is
         // OFF — the dormant set stays empty and the prefix falls through.
